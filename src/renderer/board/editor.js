@@ -985,6 +985,7 @@ export class BoardEditor {
     const world = (e) => ws.view.view.toWorld(ws.view.local(e));
     c.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
+      this._flushSoon(); // a click acts on the pointer's latest position
       const w = world(e);
       this.setAlt(e.altKey);
       if (this.tool === 'origin') { this.placeOrigin(w); return; }
@@ -1044,7 +1045,7 @@ export class BoardEditor {
         const via = !e.shiftKey && grouped && (this.board.vias || []).find((v) => v.id === grouped.id);
         if (via) {
           this.trackSel = new Set([via.id]); this.fpSel.clear(); this.selection.clear(); this.netSel.clear(); this.zoneSel.clear(); this.drawSel.clear();
-          this.trackDrag = { kind: 'via', id: via.id, at: via.at, net: via.net, start: via.at, result: null, pending: true, startPx: [e.clientX, e.clientY], locked: !!via.locked };
+          this.trackDrag = this._newDrag({ kind: 'via', id: via.id, at: via.at, net: via.net, start: via.at, result: null, pending: true, startPx: [e.clientX, e.clientY], locked: !!via.locked });
           try { c.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
           this.refresh();
           return;
@@ -1052,7 +1053,7 @@ export class BoardEditor {
         const free = !e.shiftKey && freeEndAt(this.project, this.board, w, 6 / ws.view.view.scale, this.hidden);
         if (free) {
           this.trackSel = new Set([free.track.id]); this.fpSel.clear(); this.selection.clear(); this.netSel.clear(); this.zoneSel.clear(); this.drawSel.clear();
-          this.trackDrag = { kind: 'end', id: free.track.id, at: free.at, start: free.at, result: null, pending: true, startPx: [e.clientX, e.clientY], locked: !!free.track.locked };
+          this.trackDrag = this._newDrag({ kind: 'end', id: free.track.id, at: free.at, start: free.at, result: null, pending: true, startPx: [e.clientX, e.clientY], locked: !!free.track.locked });
           try { c.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
           this.refresh();
           return;
@@ -1065,7 +1066,7 @@ export class BoardEditor {
             this.trackSel = new Set([tr.id]); this.fpSel.clear(); this.selection.clear(); this.netSel.clear(); this.zoneSel.clear(); this.drawSel.clear();
             if (tr.a) {
               const start = this.snapAt(w);
-              this.trackDrag = corner ? { kind: 'corner', at: corner.at, layer: corner.layer, start, result: null } : { kind: 'segment', id: tr.id, start, result: null };
+              this.trackDrag = this._newDrag(corner ? { kind: 'corner', at: corner.at, layer: corner.layer, start, result: null } : { kind: 'segment', id: tr.id, start, result: null });
               Object.assign(this.trackDrag, { pending: true, startPx: [e.clientX, e.clientY], locked: !!tr.locked });
               try { c.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
             }
@@ -1182,23 +1183,12 @@ export class BoardEditor {
         // V3: a via snaps onto its net's track ends too (not the ones on it now)
         this.cursor = d.kind === 'via' ? this.snapAt(w, new Set(), d.at, (this.board.tracks || []).filter((t) => t.net && t.net === d.net).flatMap((t) => [t.a, t.b]).filter((q) => q[0] !== d.at[0] || q[1] !== d.at[1])) : this.snapAt(w);
         const to = this.cursor;
-        // #96's mode rule: Free stretches at any angle; Shove / Walkaround redraw with the bend style
-        const style = this._editStyle();
-        const r = d.kind === 'via' ? dragVia(this.board, d.id, to, style) : d.kind === 'segment' ? dragSegment(this.project, this.board, d.id, [to[0] - d.start[0], to[1] - d.start[1]], style) : d.kind === 'end' ? dragEnd(this.board, d.id, d.at, to, style) : dragCorner(this.project, this.board, d.at, to, d.layer, style);
-        // everything the drag pushes goes away from where the dragged copper started (#107)
-        const t0 = d.kind === 'segment' && (this.board.tracks || []).find((x) => x.id === d.id);
-        const from = t0 ? [(t0.a[0] + t0.b[0]) / 2, (t0.a[1] + t0.b[1]) / 2] : d.at;
-        // and the whole push travels the way the pointer has moved, cascading through a bundle (#107)
-        const mv = [to[0] - (d.start || d.at)[0], to[1] - (d.start || d.at)[1]], ml = Math.hypot(...mv);
-        // the drag a fraction of the way, so a long one pushes in steps (#108)
-        const st = d.start || d.at;
-        const partial = (f) => { const q = [Math.round(st[0] + mv[0] * f), Math.round(st[1] + mv[1] * f)]; return d.kind === 'via' ? dragVia(this.board, d.id, q, style) : d.kind === 'segment' ? dragSegment(this.project, this.board, d.id, [q[0] - st[0], q[1] - st[1]], style) : d.kind === 'end' ? dragEnd(this.board, d.id, d.at, q, style) : dragCorner(this.project, this.board, d.at, q, d.layer, style); };
-        const res = dragResult(this.project, r, { mode: this.routeMode, index: this.trackDragIndex, from, dir: ml ? [mv[0] / ml, mv[1] / ml] : null, partial, dist: ml });
-        // a drag that can't be pushed clear stays where it last could be
-        if (res.ok) d.result = res; else d.stuck = res.reason || true;
-        if (res.ok) d.stuck = null;
-        if (res.ok) this.liveRats = ratsnest(this.project, { ...this.board, tracks: res.tracks, vias: res.vias }, this.zoneFiller.fills); // the airwires follow the drag
-        ws.view.invalidate();
+        // the work is done once a frame, for the latest pointer position: pointer events come faster
+        // than a push can be worked out on a big board, and each would otherwise queue up (#108)
+        const key = `${to.join(',')}|${this.routeMode}`;
+        if (d.lastKey === key) return;
+        d.lastKey = key;
+        this._soon('drag', () => { if (this.trackDrag === d) this._dragTo(d, to); });
         return;
       }
       if (this.fieldDrag && (e.buttons & 1)) {
@@ -1269,12 +1259,13 @@ export class BoardEditor {
         ws.view.invalidate();
       } else if (this.tool !== 'select') {
         if (this.measure && !this.measure.done) this.measure.b = this.cursor;
-        if (this.route) this._routeMove();
+        if (this.route) this._soon('route', () => this._routeMove()); // once a frame (#108)
         ws.view.invalidate();
       }
     });
     // E1 (#102): a second click on the same spot, with nothing moved, steps to the next item under it
     const up = (e) => {
+      this._flushSoon();
       const moved = (this.trackDrag && !this.trackDrag.pending) || this.drag?.moved || this.marquee?.moved || this.handleDrag?.moved || this.fieldDrag?.moved;
       const press = this._press; this._press = null;
       upInner();
@@ -1910,6 +1901,58 @@ export class BoardEditor {
     return hit.pad.at[0] === p[0] && hit.pad.at[1] === p[1] ? hit.pad : null;
   }
 
+  /** A track drag's result for the pointer at `to` (#31, #108): the dragged copper and what it pushes. */
+  _dragTo(d, to) {
+    const style = this._editStyle();
+    const r = d.kind === 'via' ? dragVia(this.board, d.id, to, style) : d.kind === 'segment' ? dragSegment(this.project, this.board, d.id, [to[0] - d.start[0], to[1] - d.start[1]], style) : d.kind === 'end' ? dragEnd(this.board, d.id, d.at, to, style) : dragCorner(this.project, this.board, d.at, to, d.layer, style);
+    // everything the drag pushes goes away from where the dragged copper started (#107)
+    const t0 = d.kind === 'segment' && (this.board.tracks || []).find((x) => x.id === d.id);
+    const from = t0 ? [(t0.a[0] + t0.b[0]) / 2, (t0.a[1] + t0.b[1]) / 2] : d.at;
+    // and the whole push travels the way the pointer has moved, cascading through a bundle (#107)
+    const mv = [to[0] - (d.start || d.at)[0], to[1] - (d.start || d.at)[1]], ml = Math.hypot(...mv);
+    // the drag a fraction of the way, so a long one pushes in steps (#108)
+    const st = d.start || d.at;
+    const partial = (f) => { const q = [Math.round(st[0] + mv[0] * f), Math.round(st[1] + mv[1] * f)]; return d.kind === 'via' ? dragVia(this.board, d.id, q, style) : d.kind === 'segment' ? dragSegment(this.project, this.board, d.id, [q[0] - st[0], q[1] - st[1]], style) : d.kind === 'end' ? dragEnd(this.board, d.id, d.at, q, style) : dragCorner(this.project, this.board, d.at, q, d.layer, style); };
+    const res = dragResult(this.project, r, { mode: this.routeMode, index: this.trackDragIndex, from, dir: ml ? [mv[0] / ml, mv[1] / ml] : null, partial, dist: ml });
+    // a drag that can't be pushed clear stays where it last could be
+    if (res.ok) d.result = res; else d.stuck = res.reason || true;
+    if (res.ok) d.stuck = null;
+    // the airwires follow the drag: only the dragged Net's can change (a push keeps what's joined)
+    if (res.ok) this.liveRats = ratsnest(this.project, { ...this.board, tracks: res.tracks, vias: res.vias }, this.zoneFiller.fills, { only: new Set(r.changed.map((x) => String(x.net || '').toLowerCase())), base: this._rats });
+    this.ws?.view.invalidate();
+  }
+
+  /** The route's proposal for the pointer: any pointer move still waiting for its frame is worked out first. */
+  get routeView() { if (this._pending?.has('route')) this._flushSoon(); return this._routeView; }
+  set routeView(v) { this._routeView = v; }
+
+  /** A track drag's state; its `result` likewise works out a waiting pointer move first. */
+  _newDrag(d) {
+    let result = d.result ?? null;
+    delete d.result;
+    Object.defineProperty(d, 'result', { get: () => { if (this._pending?.has('drag')) this._flushSoon(); return result; }, set: (v) => { result = v; }, enumerable: true });
+    return d;
+  }
+
+  /** Run `fn` on the next animation frame, the latest one for `key` only. */
+  _soon(key, fn) {
+    this._pending ||= new Map();
+    this._pending.set(key, fn);
+    if (this._raf) return;
+    // the next frame, or shortly when frames aren't coming (a hidden window gets none)
+    this._raf = requestAnimationFrame(() => this._flushSoon());
+    this._soonTimer = setTimeout(() => this._flushSoon(), 20);
+  }
+
+  /** Run what's waiting for the next frame now (before a click or a release acts on it). */
+  _flushSoon() {
+    if (this._raf) { cancelAnimationFrame(this._raf); this._raf = null; }
+    if (this._soonTimer) { clearTimeout(this._soonTimer); this._soonTimer = null; }
+    const fns = [...(this._pending?.values() || [])];
+    this._pending?.clear();
+    for (const fn of fns) fn();
+  }
+
   /** Recompute the proposal for the pointer (live collisions with other Nets). */
   _routeMove() {
     if (!this.route) return;
@@ -1926,7 +1969,8 @@ export class BoardEditor {
     const st = this.route, rv = this.routeView;
     const added = rv.segments.map((sg, i) => ({ id: `route-${i}`, a: sg.a, b: sg.b, ...(sg.mid ? { mid: sg.mid } : {}), width: sg.width || st.width, layer: sg.layer || st.layer, net: st.net }));
     const vias = (st.vias || []).map((v, i) => ({ id: `route-v${i}`, at: v.at, diameter: st.via.diameter, drill: st.via.drill, net: st.net }));
-    this.liveRats = ratsnest(this.project, { ...this.board, tracks: [...(rv.shoved || this.board.tracks), ...added], vias: [...(rv.shovedVias || this.board.vias), ...vias] }, this.zoneFiller.fills);
+    // only the route's Net's airwires can change (what it pushes stays joined as it was)
+    this.liveRats = ratsnest(this.project, { ...this.board, tracks: [...(rv.shoved || this.board.tracks), ...added], vias: [...(rv.shovedVias || this.board.vias), ...vias] }, this.zoneFiller.fills, { only: new Set([String(st.net || '').toLowerCase()]), base: this._rats });
     if (this.ws && had !== `${!!this.routeView.collisions.length}${!!this.routeView.blocked}`) this._hint();
     this.ws?.view.invalidate();
   }

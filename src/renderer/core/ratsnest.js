@@ -57,20 +57,23 @@ const viaProbes = (v) => { const r = v.diameter / 2 + REACH; return [v.at, [v.at
  * Airwires: [{ net, a, b }] (board points), plus per-Net counts { [net]: unrouted } for status.
  * `board` defaults to the Project's (pass a preview while dragging).
  */
-export function ratsnest(project, board = project.board, fills = null) {
+export function ratsnest(project, board = project.board, fills = null, { only = null, base = null } = {}) {
   const nets = padNets(board);
   const view = { ...project, board };
   const byNet = new Map(); // low(net) -> { name, nodes: [{ kind, pts, pad?, item? }] }
+  // `only` (lower-case Net names): just those Nets, the rest's airwires kept from `base` (a drag or
+  // route changes only the Nets it touches, so it needn't redo them all every pointer move)
+  const want = (net) => !only || only.has(low(net));
   const node = (net) => { const k = low(net); if (!byNet.has(k)) byNet.set(k, { name: net, nodes: [] }); return byNet.get(k); };
-  for (const bf of board.footprints) for (const pad of placedPads(view, bf, nets)) if (pad.net) node(pad.net).nodes.push({ kind: 'pad', pts: [pad.at], pad });
-  for (const t of board.tracks || []) if (t.net) node(t.net).nodes.push({ kind: 'track', pts: [t.a, t.b], item: t });
-  for (const v of board.vias || []) if (v.net) node(v.net).nodes.push({ kind: 'via', pts: [v.at], item: v });
+  for (const bf of board.footprints) for (const pad of placedPads(view, bf, nets)) if (pad.net && want(pad.net)) node(pad.net).nodes.push({ kind: 'pad', pts: [pad.at], pad });
+  for (const t of board.tracks || []) if (t.net && want(t.net)) node(t.net).nodes.push({ kind: 'track', pts: [t.a, t.b], item: t });
+  for (const v of board.vias || []) if (v.net && want(v.net)) node(v.net).nodes.push({ kind: 'via', pts: [v.at], item: v });
   if (fills) for (const z of board.zones || []) {
     if (!z.net || !byNet.has(low(z.net))) continue;
     for (const poly of fills.get(z.id)?.polys || []) if (poly[0]?.length > 2) node(z.net).nodes.push({ kind: 'fill', pts: [], layer: z.layer, region: region(poly) });
   }
-  const wires = [];
-  const unrouted = {};
+  const wires = only && base ? base.wires.filter((w) => !only.has(low(w.net))) : [];
+  const unrouted = only && base ? Object.fromEntries(Object.entries(base.unrouted).filter(([n]) => !only.has(low(n)))) : {};
   for (const { name, nodes } of byNet.values()) {
     if (nodes.filter((n) => n.kind === 'pad').length < 2) continue;
     const uf = new UF(nodes.length);

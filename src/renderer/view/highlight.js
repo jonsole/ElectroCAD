@@ -75,14 +75,39 @@ export function highlight(ctx, C, style, drawOnly, boxes = []) {
   // glow: the selection's shapes, blurred into a halo, under a crisp redraw in their own colours
   const [img, x] = layer(ctx);
   drawOnly(x, S);
-  const dpr = ctx.getTransform().a || 1;
+  const T = ctx.getTransform(), dpr = T.a || 1;
+  // only round the selection (its boxes, plus the halo's reach): blurring the whole canvas every
+  // frame made editing a big board crawl while anything was selected (#108)
+  const pad = 30 * dpr, W = ctx.canvas.width, H = ctx.canvas.height;
+  let r = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  for (const b of boxes) { r.x0 = Math.min(r.x0, b.x0); r.y0 = Math.min(r.y0, b.y0); r.x1 = Math.max(r.x1, b.x1); r.y1 = Math.max(r.y1, b.y1); }
+  const sx = Math.max(0, Math.floor(T.a * r.x0 + T.e - pad)), sy = Math.max(0, Math.floor(T.d * r.y0 + T.f - pad));
+  const ex = Math.min(W, Math.ceil(T.a * r.x1 + T.e + pad)), ey = Math.min(H, Math.ceil(T.d * r.y1 + T.f + pad));
+  if (ex <= sx || ey <= sy) { drawOnly(ctx, C); return; }
+  const w = ex - sx, hgt = ey - sy;
+  // thin lines (wires, outlines) are drawn a few px apart first, so their halo is as strong as a
+  // body's: stacked into one image, which is then blurred (twice, for the strength five blurs gave)
+  const d = 1.5 * dpr;
+  const [stack, sc] = scratchOf(1, w, hgt);
+  for (const [ox, oy] of [[0, 0], [d, 0], [-d, 0], [0, d], [0, -d]]) sc.drawImage(img, sx, sy, w, hgt, ox, oy, w, hgt);
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.shadowColor = C.selection; ctx.shadowBlur = 8 * dpr; ctx.globalAlpha = 0.9;
-  // thin lines (wires, outlines) are drawn a few px apart first, so their halo is as strong as a body's
-  const d = 1.5 * dpr;
-  for (const [ox, oy] of [[0, 0], [d, 0], [-d, 0], [0, d], [0, -d]]) ctx.drawImage(img, ox, oy);
+  ctx.drawImage(stack, 0, 0, w, hgt, sx, sy, w, hgt);
+  ctx.drawImage(stack, 0, 0, w, hgt, sx, sy, w, hgt);
   ctx.restore();
   drawOnly(ctx, C);
+}
+
+const scratches = [];
+/** A cleared scratch canvas (number `i`) at least w × h: [canvas, its context]. */
+function scratchOf(i, w, h) {
+  let c = scratches[i];
+  if (!c) c = scratches[i] = document.createElement('canvas');
+  if (c.width < w || c.height < h) { c.width = Math.max(c.width, w); c.height = Math.max(c.height, h); }
+  const x = c.getContext('2d');
+  x.setTransform(1, 0, 0, 1, 0, 0);
+  x.clearRect(0, 0, w, h);
+  return [c, x];
 }
 
 /** Screen box of world box b. */

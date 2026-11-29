@@ -12,6 +12,7 @@ import { shove, fixedItems } from './shove.js';
 
 const STEP = 200_000;  // nm: the longest step a pushing drag takes (#108)
 const MAX_STEPS = 16;
+const WALLS = new Set(['fixed', 'locked', 'arc', 'edge']); // shove failures stepping can't help
 const low = (s) => String(s || '').toLowerCase();
 import { copperLayerNames } from './board.js';
 import { placedPads, padNets } from './footprint.js';
@@ -305,6 +306,8 @@ export function dragResult(project, r, { shove: pushing = false, index = null, m
     prev = res;
   }
   if (res.ok) break;
+  // steps help only where the copper was jumped over: not against what never moves
+  if (WALLS.has(res.reason)) break;
   }
   if (!res.ok) return { ok: false, reason: res.reason };
   // what was dragged must be clear of what can't move too
