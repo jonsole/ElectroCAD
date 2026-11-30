@@ -669,6 +669,8 @@ input, textarea { user-select: text; -webkit-user-select: text; }
 /* toolbar: buttons never squash into each other; on narrower windows labelled tools go icon-only */
 .toolbar .btn, .toolbar .mode-group, .toolbar .segmented { flex-shrink: 0; }
 .toolbar { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+/* toolbars docked into it (#109) can make it too long for one row: it wraps onto more, growing */
+.toolbar:has(.dock-bar > .tool-strip) { height: auto; min-height: 44px; flex-wrap: wrap; row-gap: 2px; padding-top: 3px; padding-bottom: 3px; overflow: visible; }
 .toolbar::-webkit-scrollbar { display: none; }
 @media (max-width: 1500px) { .toolbar .btn:not(.keep-label) .btn-label { display: none; } .toolbar .btn:not(.keep-label) { padding: 0 6px; } }
 body.resizing { cursor: col-resize; user-select: none; -webkit-user-select: none; }
@@ -795,6 +797,16 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .tool-strip.vertical .tool-strip-label { white-space: normal; text-align: center; }
 .tool-strip.vertical .strip-grip { flex-direction: column; align-self: center; margin: -4px 0 0; padding: 0 0 4px; }
 .tool-strip.vertical .strip-grip i { width: 14px; height: 2px; }
+/* a toolbar being dragged follows the pointer over the whole window */
+.tool-strip.lifted { position: fixed; z-index: 1000; }
+/* toolbars docked into the main toolbar (#109): flat, in its row, after the editor's buttons */
+/* the right-hand group stays on the right when the row wraps */
+.toolbar .spacer + * { margin-left: auto; }
+/* the dock itself takes no box: each docked toolbar is an item of the row, wrapping on its own */
+.toolbar .strip-dock.dock-bar { display: contents; pointer-events: auto; }
+.dock-bar > .tool-strip { position: static; max-width: none; box-shadow: none; background: transparent; border: 0; border-left: 1px solid var(--border); border-radius: 0; padding: 0 6px 0 12px; margin-left: 6px; height: 36px; flex-wrap: nowrap; flex: none; }
+.dock-bar .strip-body { flex-wrap: nowrap; }
+.dock-bar .bar-mark { width: 3px; height: 30px; background: var(--accent); border-radius: 2px; margin: 0 3px; flex: none; }
 /* where a toolbar being dragged would dock */
 .dock-hint { position: absolute; z-index: 11; display: none; pointer-events: none; background: var(--accent-soft); border: 2px dashed var(--accent); border-radius: 8px; }
 .dock-hint.on { display: block; }

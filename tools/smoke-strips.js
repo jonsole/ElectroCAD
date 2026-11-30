@@ -114,6 +114,17 @@ check('props-closed', !ed.cards.card('props').isOpen);
       const pos = JSON.parse(localStorage.getItem('electrocad.strip.board.style') || 'null');
       check(`dock-${edge}`, styleStrip.parentElement.classList.contains(`dock-${edge}`) && pos?.dock === edge && styleStrip.classList.contains('vertical') === (edge !== 'bottom'), [styleStrip.parentElement.className, pos]);
     }
+    // into the main toolbar, and torn off again onto the canvas, floating where it's dropped
+    {
+      const tb = document.querySelector('[data-ws="board"] .toolbar').getBoundingClientRect(), b = sg.getBoundingClientRect();
+      const pg = (type, px, py) => (type === 'pointerdown' ? sg : window).dispatchEvent(new PointerEvent(type, { clientX: px, clientY: py, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true, pointerId: 79 }));
+      pg('pointerdown', b.left + 3, b.top + 5); pg('pointermove', tb.left + tb.width / 2, tb.top + tb.height / 2); pg('pointerup', tb.left + tb.width / 2, tb.top + tb.height / 2);
+      check('dock-bar', !!styleStrip.closest('.toolbar') && JSON.parse(localStorage.getItem('electrocad.strip.board.style') || 'null')?.dock === 'bar' && !styleStrip.classList.contains('vertical'));
+      const b2 = sg.getBoundingClientRect(), x = host.left + host.width / 2, y = host.top + host.height / 2;
+      pg('pointerdown', b2.left + 3, b2.top + 5); pg('pointermove', x, y); pg('pointerup', x, y);
+      const pos = JSON.parse(localStorage.getItem('electrocad.strip.board.style') || 'null');
+      check('torn-off', !styleStrip.closest('.toolbar') && styleStrip.parentElement === app.workspace('board').view.el && pos && 'left' in pos && !pos.dock, pos);
+    }
     styleStrip.querySelector('.strip-grip').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
     check('dock-home', styleStrip.parentElement.classList.contains('dock-top') && !localStorage.getItem('electrocad.strip.board.style') && !styleStrip.classList.contains('vertical'));
   }

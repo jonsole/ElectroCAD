@@ -48,15 +48,16 @@ export class ContextStrip {
 const POS = (place) => `electrocad.strip.${place}`;
 const readPos = (place) => { try { return JSON.parse(localStorage.getItem(POS(place)) || 'null'); } catch { return null; } };
 const writePos = (place, v) => { try { if (v) localStorage.setItem(POS(place), JSON.stringify(v)); else localStorage.removeItem(POS(place)); } catch { /* private mode */ } };
-export const EDGES = ['top', 'bottom', 'left', 'right'];
+export const EDGES = ['top', 'bottom', 'left', 'right', 'bar']; // 'bar': in the main toolbar
 const SNAP = 36; // px from an edge where a dropped strip docks
 
 /** The canvas a strip lives on (the element its docks are in). */
 const hostOf = (el) => el._stripHost || (el._stripHost = el.closest('.strip-dock')?.parentElement || el.parentElement);
 
-/** The dock for `edge` on `host`, made the first time. */
+/** The dock for `edge` on `host`, made the first time; 'bar' is the workspace's main toolbar. */
 function dockOf(host, edge) {
   host._docks ||= {};
+  if (edge === 'bar') return host._docks.bar ||= host.closest('.ws-root')?.querySelector(':scope > .toolbar .dock-bar') || dockOf(host, 'top');
   if (!host._docks[edge]) {
     const d = h('div', { class: `strip-dock dock-${edge}`, dataset: { edge } });
     host.append(d);
@@ -86,6 +87,7 @@ function layoutDocks(host) {
 /** Put `el` into the dock at `edge`, ordered by each strip's remembered `order`. */
 function dockInto(el, host, edge, order) {
   const d = dockOf(host, edge);
+  edge = d.dataset.edge || edge;
   el._order = order;
   el.classList.add('docked'); el.classList.toggle('vertical', edge === 'left' || edge === 'right');
   el.style.left = el.style.top = '';
@@ -119,7 +121,7 @@ export function placeStrip(el, place, rank = el._rank ?? 0) {
 
 /** Remember the order of every strip in the dock at `edge`. */
 function saveDock(host, edge) {
-  [...dockOf(host, edge).children].forEach((c, i) => { c._order = i; if (c.dataset.place) writePos(c.dataset.place, { dock: edge, order: i }); });
+  [...dockOf(host, edge).children].filter((c) => c.dataset.place).forEach((c, i) => { c._order = i; writePos(c.dataset.place, { dock: edge, order: i }); });
 }
 
 /**
@@ -135,41 +137,62 @@ export function stripGrip(el, place) {
     e.preventDefault(); e.stopPropagation();
     const host = hostOf(el);
     const from = el.closest('.strip-dock')?.dataset.edge || null;
-    const r = el.getBoundingClientRect(), hr = host.getBoundingClientRect();
+    const bar = dockOf(host, 'bar'), barEl = bar.classList.contains('dock-bar') ? bar.closest('.toolbar') : null;
+    const r = el.getBoundingClientRect();
     const dx = e.clientX - r.left, dy = e.clientY - r.top;
-    // lift it out of its dock, floating where it was, to drag it
-    floatAt(el, host, r.left - hr.left, r.top - hr.top);
-    el.classList.add('moving');
+    // lifted out of wherever it is, it follows the pointer over the whole window (into the main
+    // toolbar too) until it's dropped
+    el.classList.remove('docked', 'vertical');
+    el.classList.add('moving', 'lifted');
+    document.body.append(el);
+    el.style.left = `${r.left}px`; el.style.top = `${r.top}px`;
+    if (from) saveDock(host, from);
     const hint = h('div', { class: 'dock-hint' });
     host.append(hint);
+    const mark = h('div', { class: 'bar-mark' });
+    const inside = (rect, ev) => ev.clientX >= rect.left && ev.clientX <= rect.right && ev.clientY >= rect.top && ev.clientY <= rect.bottom;
     const edgeAt = (ev) => {
+      if (barEl && inside(barEl.getBoundingClientRect(), ev)) return 'bar';
+      const hr = host.getBoundingClientRect();
+      if (!inside(hr, ev)) return null;
       const x = ev.clientX - hr.left, y = ev.clientY - hr.top, W = host.clientWidth, H = host.clientHeight;
       const near = [['top', y], ['bottom', H - y], ['left', x], ['right', W - x]].filter(([, d]) => d < SNAP).sort((p, q) => p[1] - q[1]);
       return near[0]?.[0] || null;
     };
+    /** In the dock at `edge`, the strip the dropped one goes before (by where along it the pointer is). */
+    const beforeIn = (d, edge, ev) => {
+      const along = edge === 'left' || edge === 'right' ? ev.clientY : ev.clientX;
+      return [...d.children].find((c) => { if (c === mark || c.hidden) return false; const cr = c.getBoundingClientRect(); return along < (edge === 'left' || edge === 'right' ? cr.top + cr.height / 2 : cr.left + cr.width / 2); }) || null;
+    };
     let edge = null;
     const move = (ev) => {
-      floatAt(el, host, ev.clientX - hr.left - dx, ev.clientY - hr.top - dy);
+      el.style.left = `${ev.clientX - dx}px`; el.style.top = `${ev.clientY - dy}px`;
       edge = edgeAt(ev);
-      hint.className = edge ? `dock-hint on dock-${edge}` : 'dock-hint';
+      hint.className = edge && edge !== 'bar' ? `dock-hint on dock-${edge}` : 'dock-hint';
+      // in the main toolbar: a marker where it would go
+      if (edge === 'bar') { bar.insertBefore(mark, beforeIn(bar, 'bar', ev)); bar.classList.add('drop-target'); } else { mark.remove(); bar.classList.remove('drop-target'); }
     };
     const up = (ev) => {
       window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
-      el.classList.remove('moving');
-      hint.remove();
+      el.classList.remove('moving', 'lifted');
+      hint.remove(); bar.classList.remove('drop-target');
+      const marked = mark.parentElement ? mark.nextSibling : null;
+      mark.remove();
       if (edge) {
-        // among the strips already there, in order of where it was dropped along the edge
-        const d = dockOf(host, edge), along = edge === 'top' || edge === 'bottom' ? ev.clientX : ev.clientY;
-        const before = [...d.children].find((c) => { const cr = c.getBoundingClientRect(); return along < (edge === 'top' || edge === 'bottom' ? cr.left + cr.width / 2 : cr.top + cr.height / 2); });
+        const d = dockOf(host, edge);
         el.classList.add('docked'); el.classList.toggle('vertical', edge === 'left' || edge === 'right');
         el.style.left = el.style.top = '';
-        d.insertBefore(el, before || null);
+        d.insertBefore(el, edge === 'bar' ? marked : beforeIn(d, edge, ev));
         saveDock(host, edge);
         layoutDocks(host);
       } else {
+        // torn off: floating over the canvas where it was dropped
+        const hr = host.getBoundingClientRect();
+        const left = (parseFloat(el.style.left) || 0) - hr.left, top = (parseFloat(el.style.top) || 0) - hr.top;
+        floatAt(el, host, left, top);
         writePos(place, { left: parseFloat(el.style.left) || 0, top: parseFloat(el.style.top) || 0 });
+        layoutDocks(host);
       }
-      if (from && from !== edge) saveDock(host, from);
       el.dispatchEvent(new CustomEvent('strip-moved', { bubbles: true }));
     };
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);

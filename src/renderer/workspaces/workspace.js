@@ -15,6 +15,16 @@ export function later(opts, ticket) {
 export const sep = () => h('span', { class: 'sep' });
 export const spacer = () => h('span', { class: 'spacer' });
 
+/**
+ * The toolbar's items with the place canvas toolbars dock into (#109) after the editor's own
+ * buttons: before the first spacer, so the right-hand group stays on the right.
+ */
+function withBarDock(items) {
+  const dock = h('div', { class: 'strip-dock dock-bar', dataset: { edge: 'bar' }, role: 'group', 'aria-label': 'Docked toolbars' });
+  const i = items.findIndex((x) => x?.classList?.contains('spacer'));
+  return i < 0 ? [...items, dock] : [...items.slice(0, i), dock, ...items.slice(i)];
+}
+
 /** Collapsible uppercase side-panel section, like the Laser workspace's LAYERS / LASER. */
 export function section(title, ...children) {
   return h('details', { class: 'panel-section', open: true }, h('summary', {}, title), ...children);
@@ -65,7 +75,7 @@ export class Workspace {
     const toolCol = h('div', { class: 'tool-col', role: 'toolbar', 'aria-label': `${cfg.label} tools`, 'aria-orientation': 'vertical' },
       ...cfg.tools.map((t) => t || h('span', { class: 'sep-h' })));
     this.el = h('div', { class: 'ws-root', dataset: { ws: cfg.id }, role: 'tabpanel', 'aria-label': cfg.label },
-      h('div', { class: 'toolbar', role: 'toolbar', 'aria-label': `${cfg.label} toolbar` }, ...cfg.toolbar),
+      h('div', { class: 'toolbar', role: 'toolbar', 'aria-label': `${cfg.label} toolbar` }, ...withBarDock(cfg.toolbar)),
       h('div', { class: 'hint-bar' }, this.hint),
       h('div', { class: 'ws-main' }, toolCol, this.dockL, this.view.el, this.dockR, cfg.side || ''),
       h('div', { class: 'bottom-bar' }, this.chipStrip, this.statusText));
