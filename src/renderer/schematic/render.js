@@ -43,7 +43,7 @@ export function drawUnit(ctx, toScreen, scale, part, unitIndex, sym, fields, C, 
       // text stays upright whatever the Symbol's rotation
       const [tx, ty] = P(g.at);
       const px = g.size * scale;
-      if (px < 3 || opts.bare) continue;
+      if (!textShown(ctx, px, 3) || opts.bare) continue;
       ctx.save(); ctx.fillStyle = C.symbolBody; ctx.font = `${px}px "Segoe UI", system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       fillText(ctx, g.text, tx, ty); ctx.restore();
       continue;
@@ -83,7 +83,10 @@ export function drawUnit(ctx, toScreen, scale, part, unitIndex, sym, fields, C, 
   ctx.strokeStyle = C.pin;
   ctx.lineWidth = Math.max(1, PIN_LINE * scale);
   // pin text: the Unit's own sizes and name gap (#79: Eagle's are 1.778 mm and 1.905 mm), else the defaults
-  const defaultPx = Math.max(7, TEXT * scale * 0.8);
+  // (on screen it shrinks with the drawing, to boxes when tiny; print keeps its 7 px floor)
+  const screen = onScreen(ctx);
+  const defaultPx = screen ? TEXT * scale * 0.8 : Math.max(7, TEXT * scale * 0.8);
+  const pinText = (p) => (screen ? p >= MIN_TEXT_PX : scale * TEXT > 5);
   const namePx = unit.pinNameSize ? unit.pinNameSize * scale : defaultPx;
   const numberPx = unit.pinNumberSize ? unit.pinNumberSize * scale : defaultPx;
   const nameGap = unit.pinNameOffset ?? mm(0.6);
@@ -115,12 +118,12 @@ export function drawUnit(ctx, toScreen, scale, part, unitIndex, sym, fields, C, 
       ctx.beginPath(); ctx.arc(ax, ay, Math.max(2, mm(0.3) * scale), 0, Math.PI * 2); ctx.stroke();
     }
     // names and numbers: the Unit's setting, and the Pin's own (showName / showNumber: false)
-    if (!unit.hidePinNumbers && pin.showNumber !== false && !opts.bare && scale * TEXT > 5) {
+    if (!unit.hidePinNumbers && pin.showNumber !== false && !opts.bare && pinText(numberPx)) {
       ctx.font = `${numberPx}px "Segoe UI", system-ui, sans-serif`;
       ctx.fillStyle = C.pinNumber; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
       fillText(ctx, pin.number, (ax + bx) / 2, (ay + by) / 2 - 2);
     }
-    if (!unit.hidePinNames && pin.showName !== false && !opts.bare && pin.name && pin.name !== '~' && scale * TEXT > 5) {
+    if (!unit.hidePinNames && pin.showName !== false && !opts.bare && pin.name && pin.name !== '~' && pinText(namePx)) {
       ctx.font = `${namePx}px "Segoe UI", system-ui, sans-serif`;
       ctx.fillStyle = C.pinName; ctx.textBaseline = 'middle';
       const gap = nameGap + (clock ? PIN_CLOCK * 1.6 : 0); // past the clock wedge
@@ -190,6 +193,8 @@ export const projectTextStyle = (project) => (project?.schematic?.textFont === '
  * Overbar markup (`~{RD}`, #63) is drawn as a line over its run, the text without the markup.
  */
 export function fillText(ctx, text, x, y) {
+  // too small to read on screen: a box where it would be, as dark as the text would look
+  if (onScreen(ctx) && fontPx(ctx) < GREEK_PX) { greek(ctx, plainText(text), x, y); return; }
   if (!hasOverbar(text)) { fillPlain(ctx, text, x, y); return; }
   const runs = overbarRuns(text), plain = runs.map((r) => r.text).join('');
   fillPlain(ctx, plain, x, y);
@@ -216,6 +221,75 @@ export function fillText(ctx, text, x, y) {
     cx += w;
   }
   ctx.stroke();
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------- text too small to read
+//
+// Zoomed out, text doesn't vanish: down to GREEK_PX it's drawn smaller and smaller, then as a box
+// over where its ink would be, in its colour, as opaque as the share of that box the glyphs would
+// cover (so it shows as dark as the text would, averaged). Only on screen: print and export
+// always draw the text.
+
+const GREEK_PX = 5;      // text this small (font px) is drawn as boxes
+const MIN_TEXT_PX = 0.4; // and on screen nothing smaller is drawn at all
+const REF_PX = 40;       // the size text is measured at for its box and coverage
+const fontPx = (ctx) => { const m = /(\d+(?:\.\d+)?)px/.exec(ctx.font || ''); return m ? Number(m[1]) : 10; };
+const onScreen = (ctx) => typeof CanvasRenderingContext2D !== 'undefined' && ctx instanceof CanvasRenderingContext2D;
+
+/**
+ * Is text of `px` (font px) drawn at all? On screen anything from MIN_TEXT_PX up (as boxes below
+ * GREEK_PX); in print and export, from `printMin` up, as before.
+ */
+export const textShown = (ctx, px, printMin = 3) => px >= (onScreen(ctx) ? MIN_TEXT_PX : printMin);
+
+const inkCache = new Map();
+let inkCanvas = null;
+/**
+ * Where `text`'s ink lies (in font px, from the point it's drawn at, for the context's font style,
+ * alignment and baseline) and the share of that box it covers: { x0, y0, x1, y1, cover } or null.
+ * Measured once by drawing it large off screen.
+ */
+function inkOf(ctx, text) {
+  const style = (ctx.font || '').replace(/(\d+(?:\.\d+)?)px/, '');
+  const key = `${TEXT_STYLE}|${style}|${ctx.textAlign}|${ctx.textBaseline}|${text}`;
+  if (inkCache.has(key)) return inkCache.get(key);
+  if (inkCache.size > 4000) inkCache.clear();
+  inkCanvas ||= document.createElement('canvas');
+  const c = inkCanvas.getContext('2d', { willReadFrequently: true });
+  c.font = (ctx.font || '').replace(/(\d+(?:\.\d+)?)px/, `${REF_PX}px`);
+  const adv = TEXT_STYLE === 'vector' ? vectorWidth(text, REF_PX) : c.measureText(text).width;
+  const W = Math.ceil(2 * adv + 4 * REF_PX), H = 4 * REF_PX;
+  if (inkCanvas.width < W) inkCanvas.width = W;
+  if (inkCanvas.height < H) inkCanvas.height = H;
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.clearRect(0, 0, inkCanvas.width, inkCanvas.height);
+  c.font = (ctx.font || '').replace(/(\d+(?:\.\d+)?)px/, `${REF_PX}px`);
+  c.textAlign = ctx.textAlign; c.textBaseline = ctx.textBaseline; c.fillStyle = '#000';
+  const ox = W / 2, oy = H / 2;
+  fillPlain(c, text, ox, oy);
+  const { data } = c.getImageData(0, 0, W, H);
+  let x0 = W, y0 = H, x1 = -1, y1 = -1, sum = 0;
+  for (let yy = 0; yy < H; yy++) for (let xx = 0; xx < W; xx++) {
+    const a = data[(yy * W + xx) * 4 + 3];
+    if (!a) continue;
+    sum += a;
+    if (xx < x0) x0 = xx; if (xx > x1) x1 = xx; if (yy < y0) y0 = yy; if (yy > y1) y1 = yy;
+  }
+  const out = x1 < 0 ? null : { x0: (x0 - ox) / REF_PX, y0: (y0 - oy) / REF_PX, x1: (x1 + 1 - ox) / REF_PX, y1: (y1 + 1 - oy) / REF_PX, cover: sum / 255 / ((x1 + 1 - x0) * (y1 + 1 - y0)) };
+  inkCache.set(key, out);
+  return out;
+}
+
+/** `text` drawn as the box its ink would fill, as opaque as its ink would be on average. */
+function greek(ctx, text, x, y) {
+  const px = fontPx(ctx);
+  if (!text || px < MIN_TEXT_PX) return;
+  const ink = inkOf(ctx, text);
+  if (!ink) return;
+  ctx.save();
+  ctx.globalAlpha *= Math.min(1, ink.cover);
+  ctx.fillRect(x + ink.x0 * px, y + ink.y0 * px, (ink.x1 - ink.x0) * px, (ink.y1 - ink.y0) * px);
   ctx.restore();
 }
 
@@ -262,7 +336,7 @@ function drawFields(ctx, view, C, project, sheet, placement, selection = new Set
     if (!r || !r.items.length) continue;
     const style = styleFor(project, project.components[sym.componentId]);
     const px = style.text.size * view.scale;
-    if (px < 4) continue;
+    if (!textShown(ctx, px, 4)) continue;
     ctx.font = `${style.text.italic ? 'italic ' : ''}${style.text.bold ? '600 ' : ''}${px}px ${FONT}`;
     ctx.textBaseline = 'middle';
     for (const it of r.items) {
@@ -307,7 +381,7 @@ export function drawLabels(ctx, view, C, labels, { selection = new Set(), alpha 
     for (const pts of [...shape.lines, ...shape.polys]) pts.map(W).forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
     ctx.stroke();
     const px = labelSize(l) * view.scale;
-    if (px < 4) continue;
+    if (!textShown(ctx, px, 4)) continue;
     ctx.fillStyle = color;
     ctx.font = `${isPower(l) || labelLook(l) === 'flag' ? '600 ' : ''}${px}px ${FONT}`;
     ctx.textBaseline = 'middle';
@@ -345,7 +419,7 @@ export function drawDrawings(ctx, view, C, project, sheet, drawings, { selection
       const shown = { ...d, text: expandVariables(d.text, project, sheet) };
       const lay = textLayout(shown, measureText);
       const px = d.size * view.scale;
-      if (px >= 3) {
+      if (textShown(ctx, px, 3)) {
         const [ax, ay] = S(d.at);
         ctx.translate(ax, ay);
         if (d.rot === 90) ctx.rotate(-Math.PI / 2);
@@ -398,13 +472,13 @@ export function drawTitleBlock(ctx, view, C, project, sheet) {
     const [x0, y0] = S([c.box.x0, c.box.y0]), [x1, y1] = S([c.box.x1, c.box.y1]);
     ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
     const lpx = mm(1.1) * view.scale;
-    if (lpx >= 4) {
+    if (textShown(ctx, lpx, 4)) {
       ctx.fillStyle = C.sheetEdge; ctx.globalAlpha = 0.75; ctx.font = `${lpx}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
       fillText(ctx, c.label, x0 + mm(0.8) * view.scale, y0 + mm(0.5) * view.scale);
       ctx.globalAlpha = 1;
     }
     const vpx = c.size * view.scale, value = c.value(project, sheet);
-    if (value && vpx >= 4) {
+    if (value && textShown(ctx, vpx, 4)) {
       ctx.fillStyle = C.sheetEdge; ctx.font = `${c.bold ? '600 ' : ''}${vpx}px ${FONT}`; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
       const small = c.box.y1 - c.box.y0 < mm(5);
       ctx.save(); ctx.beginPath(); ctx.rect(x0, y0, x1 - x0, y1 - y0); ctx.clip();

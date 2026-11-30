@@ -80,6 +80,10 @@ The schematic has no fixed side panel (ported from DabbleCAD's dockable panels, 
 - **Hint bar** (context help): the line of help under the toolbar is off by default. Settings → "Show the hint bar (context help) under the toolbar" turns it on.
 - **Narrow windows:** below 1500 px wide, labelled toolbar buttons show only their icons, except Parts. Toolbars never squash their buttons.
 
+## Text when zoomed out (Schematic)
+
+Zoomed out, Schematic text doesn't vanish early: it is drawn smaller and smaller, then below 5 px as a box over where its ink would be (`schematic/render.js`, `fillText`), in the text's colour. Each box is as opaque as the share of it the glyphs would cover, measured once per string and font style, so a page of pin names reads as grey bars as dark as the text would look. Below 0.4 px nothing is drawn. This is only on screen: print and PDF or SVG export always draw the text, with their minimum sizes as before.
+
 ## Schematic Part picker
 
 The Schematic's right-hand panel works like the fork's **3D Design shape panel**, with Parts in place of shapes:
