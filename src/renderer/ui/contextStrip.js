@@ -82,6 +82,7 @@ const readPos = (place) => { try { return JSON.parse(localStorage.getItem(POS(pl
 const writePos = (place, v) => { try { if (v) localStorage.setItem(POS(place), JSON.stringify(v)); else localStorage.removeItem(POS(place)); } catch { /* private mode */ } };
 export const EDGES = ['top', 'bottom', 'left', 'right', 'bar', 'bar-end', 'side']; // 'bar' / 'bar-end': the main toolbar's left and right parts; 'side': the tool column
 const SNAP = 36; // px from an edge where a dropped strip docks
+const SIDE_ZONE = 12; // px at the canvas's left edge where an empty tool column takes a dropped strip
 
 /** The canvas a strip lives on (the element its docks are in). */
 const hostOf = (el) => el._stripHost || (el._stripHost = el.closest('.strip-dock')?.parentElement || el.parentElement);
@@ -178,6 +179,12 @@ export function stripGrip(el, place) {
     void bar;
     const r = el.getBoundingClientRect();
     const dx = e.clientX - r.left, dy = e.clientY - r.top;
+    // nothing moves while a toolbar is dragged: the tool column (even emptied by lifting this one
+    // out) and the main toolbar keep their sizes until it's dropped
+    const root = host.closest('.ws-root'), col = root?.querySelector(':scope > .ws-main > .tool-col'), gap = barEl?.querySelector(':scope > .spacer');
+    const colShown = !!col?.offsetWidth;
+    if (colShown) { col.style.minWidth = `${col.offsetWidth}px`; col.classList.add('keep'); }
+    if (barEl) barEl.style.minHeight = `${barEl.offsetHeight}px`;
     // lifted out of wherever it is, it follows the pointer over the whole window (into the main
     // toolbar too) until it's dropped
     el.classList.remove('docked', 'vertical');
@@ -189,15 +196,15 @@ export function stripGrip(el, place) {
     host.append(hint);
     const mark = h('div', { class: 'bar-mark' });
     const inside = (rect, ev) => ev.clientX >= rect.left && ev.clientX <= rect.right && ev.clientY >= rect.top && ev.clientY <= rect.bottom;
-    const root = host.closest('.ws-root'), col = root?.querySelector(':scope > .ws-main > .tool-col'), gap = barEl?.querySelector(':scope > .spacer');
-    root?.classList.add('strip-dragging'); // an empty tool column shows, to be dropped on
     const edgeAt = (ev) => {
       // the main toolbar: its left part, or its right part past the middle of the gap between them
       if (barEl && inside(barEl.getBoundingClientRect(), ev)) { const g = gap?.getBoundingClientRect(); return g && ev.clientX > g.left + g.width / 2 ? 'bar-end' : 'bar'; }
-      if (col && inside(col.getBoundingClientRect(), ev)) return 'side';
+      if (colShown && inside(col.getBoundingClientRect(), ev)) return 'side';
       const hr = host.getBoundingClientRect();
       if (!inside(hr, ev)) return null;
       const x = ev.clientX - hr.left, y = ev.clientY - hr.top, W = host.clientWidth, H = host.clientHeight;
+      // an empty tool column doesn't open up: its drop zone is the canvas's very left edge
+      if (col && !colShown && x < SIDE_ZONE) return 'side';
       const near = [['top', y], ['bottom', H - y], ['left', x], ['right', W - x]].filter(([, d]) => d < SNAP).sort((p, q) => p[1] - q[1]);
       return near[0]?.[0] || null;
     };
@@ -210,15 +217,17 @@ export function stripGrip(el, place) {
     const move = (ev) => {
       el.style.left = `${ev.clientX - dx}px`; el.style.top = `${ev.clientY - dy}px`;
       edge = edgeAt(ev);
-      const inBar = edge === 'bar' || edge === 'bar-end' || edge === 'side';
+      const inBar = edge === 'bar' || edge === 'bar-end' || (edge === 'side' && colShown);
       hint.className = edge && !inBar ? `dock-hint on dock-${edge}` : 'dock-hint';
       // in the main toolbar or the tool column: a marker where it would go
-      if (inBar) { const d = dockOf(host, edge); mark.classList.toggle('vertical', edge === 'side'); d.insertBefore(mark, beforeIn(d, edge, ev)); } else mark.remove();
+      if (inBar) { const d = dockOf(host, edge); mark.classList.toggle('vertical', edge === 'side'); if (mark.parentElement !== d || mark.nextSibling !== beforeIn(d, edge, ev)) d.insertBefore(mark, beforeIn(d, edge, ev)); } else mark.remove();
     };
     const up = (ev) => {
       window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
       el.classList.remove('moving', 'lifted');
-      hint.remove(); root?.classList.remove('strip-dragging');
+      hint.remove();
+      if (col) { col.style.minWidth = ''; col.classList.remove('keep'); }
+      if (barEl) barEl.style.minHeight = '';
       const marked = mark.parentElement ? mark.nextSibling : null;
       mark.remove();
       if (edge) {

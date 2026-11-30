@@ -139,7 +139,14 @@ check('props-closed', !ed.cards.card('props').isOpen);
       const root = document.querySelector('.ws-root[data-ws="board"]'), pal = root.querySelector('.tool-palette'), undo = root.querySelector('.toolbar .dock-bar > .tool-strip');
       check('palette-home', pal.parentElement.classList.contains('tool-col') && pal.classList.contains('vertical'));
       const move = (el, x, y) => { const g = el.querySelector(':scope > .strip-grip'), b = g.getBoundingClientRect(); const pe = (type, px, py) => (type === 'pointerdown' ? g : window).dispatchEvent(new PointerEvent(type, { clientX: px, clientY: py, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true, pointerId: 80 })); pe('pointerdown', b.left + 2, b.top + 2); pe('pointermove', x, y); pe('pointerup', x, y); };
-      move(pal, host.left + host.width / 2, host.top + 6);
+      // nothing reflows while it's dragged: the canvas stays where it is until the drop
+      {
+        const before = JSON.stringify(app.workspace('board').view.el.getBoundingClientRect()), g = pal.querySelector(':scope > .strip-grip').getBoundingClientRect();
+        const pe = (type, px, py) => (type === 'pointerdown' ? pal.querySelector(':scope > .strip-grip') : window).dispatchEvent(new PointerEvent(type, { clientX: px, clientY: py, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true, pointerId: 81 }));
+        pe('pointerdown', g.left + 2, g.top + 2); pe('pointermove', host.left + 300, host.top + 300);
+        check('still-while-dragging', JSON.stringify(app.workspace('board').view.el.getBoundingClientRect()) === before);
+        pe('pointermove', host.left + host.width / 2, host.top + 6); pe('pointerup', host.left + host.width / 2, host.top + 6);
+      }
       check('palette-moved', pal.parentElement.classList.contains('dock-top') && !pal.classList.contains('vertical') && !!pal.querySelector('[data-tool], button'));
       const tb = root.querySelector('.toolbar').getBoundingClientRect();
       move(undo, tb.right - 20, tb.top + tb.height / 2);

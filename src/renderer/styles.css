@@ -812,7 +812,7 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .tool-col.strip-dock { position: static; z-index: auto; pointer-events: auto; gap: 0; padding: 6px 0; }
 .tool-col > .tool-strip { position: static; max-width: none; box-shadow: none; background: transparent; border: 0; border-radius: 0; border-bottom: 1px solid var(--border); padding: 2px 4px 8px; }
 .tool-col > .tool-strip:last-child { border-bottom: 0; }
-.ws-root:not(.strip-dragging) .tool-col:not(:has(> .tool-strip:not([hidden]))) { display: none; }
+.tool-col:not(.keep):not(:has(> .tool-strip:not([hidden]))) { display: none; }
 /* a toolbar being dragged follows the pointer over the whole window */
 .tool-strip.lifted { position: fixed; z-index: 1000; }
 /* toolbars docked into the main toolbar (#109): flat, in its row, after the editor's buttons */
@@ -832,6 +832,7 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .dock-hint.dock-bottom { bottom: 2px; left: 24px; right: 2px; height: 44px; }
 .dock-hint.dock-left { top: 24px; bottom: 2px; left: 24px; width: 52px; }
 .dock-hint.dock-right { top: 24px; bottom: 2px; right: 2px; width: 52px; }
+.dock-hint.dock-side { top: 0; bottom: 0; left: 0; width: 46px; }
 .strip-field:has(:disabled) { opacity: .45; }
 .strip-field :disabled { cursor: not-allowed; }
 .strip-btn:disabled { opacity: .4; cursor: not-allowed; }
