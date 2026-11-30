@@ -44,9 +44,10 @@ function board(app) {
     id: 'board', label: 'Board', icon: 'board', title: 'Board: draw the Outline, place Footprints, route Tracks and pour Zones',
     grid: app.project.board.grid.main, home: { x0: -10e6, y0: -10e6, x1: 110e6, y1: 90e6 },
     toolbar: [...editor.toolbar(), sep(),
-      button({ label: 'Update from Schematic', icon: 'annotate', title: 'Forward annotation: list what the Schematic changes on the Board (new parts, removed parts, values, nets), then apply it (F8)', onClick: () => editor.annotate() }),
-      button({ label: 'Board setup', icon: 'settings', title: 'Board setup: Fab preset, Design rules, Fab output settings and Net classes', onClick: () => editor.setup() }),
-      button({ label: 'DRC', icon: 'erc', title: 'Design rule check: clearance, track width, annular ring, holes, edge clearance, courtyards, unrouted nets and Schematic changes (waits for zone fills); click a result to go there', onClick: () => editor.runDrc() }), spacer(),
+      // icons only (their names lead their tooltips), to keep the toolbars short
+      button({ icon: 'annotate', title: 'Update from Schematic (F8): forward annotation, listing what the Schematic changes on the Board (new parts, removed parts, values, nets), then applying it', onClick: () => editor.annotate() }),
+      button({ icon: 'settings', title: 'Board setup: Fab preset, Design rules, Fab output settings and Net classes', onClick: () => editor.setup() }),
+      button({ icon: 'erc', title: 'DRC (design rule check): clearance, track width, annular ring, holes, edge clearance, courtyards, unrouted nets and Schematic changes (waits for zone fills); click a result to go there', onClick: () => editor.runDrc() }), spacer(),
       editor.modeGroup(later),
       sep(), segmented([['2d', '2D', 'twoD', '2D board view'], ['3d', '3D', 'cube', '3D board preview', 40]], '2d')],
     hint: '',

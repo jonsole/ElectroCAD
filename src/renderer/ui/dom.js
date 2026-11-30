@@ -145,6 +145,9 @@ const P = {
   optimise: 'M3 15h18M8 12v6M16 12v6M17 3l1 2 2 1-2 1-1 2-1-2-2-1 2-1z',
   ripup: 'M3 20v-5l4-4M17 7h4M10 10l1-1M13 8h1M16 15l4 4M20 15l-4 4',
   // Eagle's bend styles (#91), from the bottom left to the top right
+  // Mitre's corner styles (#95): a bend cut straight across, and one rounded
+  mitreStraight: 'M4 19h6l9-9V4',
+  mitreRound: 'M4 19h6a9 9 0 0 0 9-9V4',
   bend0: 'M4 18H20V7',
   bend1: 'M4 18h5l11-11',
   bend2: 'M4 18 20 7',

@@ -45,7 +45,7 @@ const props = document.querySelector('[data-ws="board"] .inspector')?.textConten
 check('props', /an arc, radius 6\.63/.test(props), props.slice(0, 300));
 // DRC: a track of another net 0.3 mm above the arc's top (5.7 mm from the chord) is too close
 app.edit('near', (pr) => { pr.board.tracks.push({ id: 'near', a: [12 * MM, 1.7 * MM], b: [14 * MM, 1.7 * MM], width: 250000, layer: 'F.Cu', net: 'X' }); });
-[...document.querySelectorAll('[data-ws="board"] .toolbar button')].find((b) => b.textContent.trim() === 'DRC').click();
+[...document.querySelectorAll('[data-ws="board"] .toolbar button')].find((b) => /^DRC\b/.test(b.title)).click();
 const t0 = Date.now();
 while (!ed.drc && Date.now() - t0 < 5000) await new Promise((r) => setTimeout(r, 50));
 check('drc', !!ed.drc && ed.drc.list.some((v) => v.rule === 'clearance' && v.items.includes('arc') && v.items.includes('near')), ed.drc?.list.map((v) => v.message));

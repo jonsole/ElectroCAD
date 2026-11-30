@@ -23,7 +23,7 @@ ed.annotate();
 app.edit('place', (pr) => { const f = (ref) => pr.board.footprints.find((x) => pr.components[x.componentId].ref === ref); f('R1').at = [5 * MM, 5 * MM]; f('R2').at = [20 * MM, 5 * MM]; });
 const b = () => app.project.board;
 check('generic', b().preset === 'generic-2');
-[...document.querySelectorAll('[data-ws="board"] .toolbar button')].find((x) => x.textContent.includes('Board setup')).click();
+[...document.querySelectorAll('[data-ws="board"] .toolbar button')].find((x) => x.title.startsWith('Board setup')).click();
 const dlg = document.querySelector('.board-setup');
 check('open', !!dlg);
 const fab = dlg.querySelector('select[aria-label="Fab"]'); fab.value = 'OSH Park'; fab.dispatchEvent(new Event('change'));

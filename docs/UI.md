@@ -479,7 +479,7 @@ Everywhere (the Schematic, the Board and both Library editors), an item's **Prop
 
 A small toolbar over the canvas (`ui/contextStrip.js`) shows the options for the tool in use or the actions for what is selected. The main toolbar keeps only what always applies: undo and redo, paste, the cards, the grid, and the workspace's own commands. Delete, rotate, flip, lock, mirror and Fields are off it now.
 - **Board:**
-  - **Track style** (#109, always shown, whatever the tool): **Bend** (the eight bend styles), **Width** for new tracks, **Mitre** (length, Straight or Round) and the **Optimise** toggle. The bend style governs routing and track edits in Shove and Walkaround; Mitre also cuts new rectangles' corners.
+  - **Track style** (#109, always shown, whatever the tool, with no title to keep it short): **Bend** (the eight bend styles), **Width** for new tracks, **Mitre** (the length, then Straight or Round as icons of the corner they make) and the **Optimise** toggle. The bend style governs routing and track edits in Shove and Walkaround; Mitre also cuts new rectangles' corners.
   - **Route** (X): the via layer pair, on 4-layer boards (the Route strip's only option of its own).
   - **Rectangle** (B): how the corners will come out (from Mitre).
   - **Polygon** (P): straight or arc for the next side, and undo corner.

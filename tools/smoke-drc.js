@@ -27,7 +27,7 @@ app.edit('place', (pr) => {
   pr.board.zones.push({ id: 'zz', layer: 'B.Cu', net: '', outline: [[MM, MM], [29 * MM, MM], [29 * MM, 19 * MM], [MM, 19 * MM]], priority: 0, clearance: 0, connect: 'thermal', thermal: { gap: 500000, spoke: 500000 } });
 });
 check('zone-pending', ed.zoneFiller.busy);
-[...document.querySelectorAll('[data-ws="board"] .toolbar button')].find((b) => b.textContent.trim() === 'DRC').click();
+[...document.querySelectorAll('[data-ws="board"] .toolbar button')].find((b) => /^DRC\b/.test(b.title)).click();
 const t0 = Date.now();
 while (!ed.drc && Date.now() - t0 < 5000) await new Promise((r) => setTimeout(r, 50));
 check('ran', !!ed.drc && !ed.zoneFiller.busy && ed.zoneFiller.fills.has('zz'), ed.drc && ed.drc.list.length);

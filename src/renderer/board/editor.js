@@ -203,7 +203,7 @@ export class BoardEditor {
     this.optimiseBtn = this._optimiseToggle();
     const chamfer = h('label', { class: 'chamfer-box', title: 'Auto mitre (as Eagle\'s): Straight cuts bends of 90° or sharper back by this length and joins them at 45°; Round makes every bend an arc of this radius (#95). 0 for none' }, h('span', {}, 'Mitre'), this.chamferIn, h('em', {}, 'mm'));
     this.mitreSeg = h('div', { class: 'segmented corner-seg mitre-seg', role: 'radiogroup', 'aria-label': 'Mitre style' },
-      ...[['straight', 'Straight', 'Bends are cut straight (a chamfer)'], ['round', 'Round', 'Bends are rounded: an arc of the mitre length\'s radius (#95)']].map(([id, label, tip]) => h('button', { class: 'btn' + (id === this.mitre ? ' active' : ''), type: 'button', role: 'radio', 'aria-checked': String(id === this.mitre), title: tip, dataset: { mitre: id }, onClick: () => this.setMitre(id) }, label)));
+      ...[['straight', 'Straight', 'Straight: bends (and rectangle corners) are cut straight across, a chamfer'], ['round', 'Round', 'Round: bends (and rectangle corners) are rounded, an arc of the mitre length\'s radius (#95)']].map(([id, label, tip]) => h('button', { class: 'btn' + (id === this.mitre ? ' active' : ''), type: 'button', role: 'radio', 'aria-checked': String(id === this.mitre), 'aria-label': label, title: tip, dataset: { mitre: id }, onClick: () => this.setMitre(id) }, icon(id === 'round' ? 'mitreRound' : 'mitreStraight', 18))));
     // the Route tool's options pop up over the canvas while it is the tool (see attach)
     this.pairSel = h('select', { class: 'select', 'aria-label': 'Via layer pair', title: 'The two copper layers V switches between while routing (through vias join every layer)' });
     this.pairSel.addEventListener('change', () => { this.pair = this.pairSel.value.split('|'); pref.set('boardLayerPair', this.pair); if (this.route) this.route = { ...this.route, pair: this.pair }; });
@@ -212,7 +212,7 @@ export class BoardEditor {
     // K1 (#109): how tracks are drawn and redrawn (routing, Shove / Walkaround edits) and how
     // rectangle corners are cut: always shown, wherever the user docks it
     this.styleStrip = h('div', { class: 'tool-strip style-strip', role: 'toolbar', 'aria-label': 'Track style' },
-      stripLabel('Track style', 'route'), stripSep(), h('span', { class: 'tool-strip-label strip-sub' }, 'Bend'), this.cornerSeg, h('span', { class: 'sep' }), widthBox, h('span', { class: 'sep' }), chamfer, this.mitreSeg, h('span', { class: 'sep' }), this.optimiseBtn);
+      h('span', { class: 'tool-strip-label strip-sub' }, 'Bend'), this.cornerSeg, h('span', { class: 'sep' }), widthBox, h('span', { class: 'sep' }), chamfer, this.mitreSeg, h('span', { class: 'sep' }), this.optimiseBtn);
     // the Route tool's own options: the via layer pair (4-layer boards)
     this.routeStrip = h('div', { class: 'tool-strip route-strip', role: 'toolbar', 'aria-label': 'Routing options', hidden: true },
       stripLabel('Route', 'route'), h('span', { class: 'sep pair-sep' }), this.pairBox);
