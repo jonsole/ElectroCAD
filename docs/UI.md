@@ -499,6 +499,8 @@ A small toolbar over the canvas (`ui/contextStrip.js`) shows the options for the
 
 The strip rebuilds only when its context changes, so a field being typed in keeps its focus. Clicks on it don't reach the canvas.
 
+**One kind of toolbar** (#109): every toolbar is a `Toolbar` (`ui/contextStrip.js`; the context strip is one too, `ContextStrip`). It is a grip and then a body of items. The grip is drawn the same everywhere: three bars at the leading end, 14 px wide with 6 px before the contents, lying across the top when the toolbar stands vertically. How a toolbar is framed depends on where it is docked (flat in a bar, a panel over the canvas), never on the toolbar itself.
+
 **Moving and docking a toolbar** (#109, K3): every toolbar can be moved:
 - the workspace's main toolbar, cut into toolbars at its separators (undo and redo, the cards, the workspace's commands, and on its right the routing mode, 2D / 3D, Print and so on);
 - the tool palette;

@@ -40,7 +40,7 @@ import { ZoneFiller } from './zoneFiller.js';
 import { drawHandles, drawSnapMark } from '../view/handles.js';
 import { watchAlt } from '../ui/grid.js';
 import { GridCard } from '../ui/gridCard.js';
-import { ContextStrip, stripLabel, stripSep, stripButton, stripNumber, stripSelect, stripSegmented, stripProps, stripGrip, placeStrip } from '../ui/contextStrip.js';
+import { ContextStrip, Toolbar, stripLabel, stripSep, stripButton, stripNumber, stripSelect, stripSegmented, stripProps, stripGrip, placeStrip } from '../ui/contextStrip.js';
 import { CardSet } from '../ui/cards.js';
 import { highlight, screenBox, revealBox } from '../view/highlight.js';
 import { probeFromBoard, boardTargets } from '../core/probe.js';
@@ -211,11 +211,13 @@ export class BoardEditor {
     this.pairBox = h('label', { class: 'chamfer-box pair-box' }, h('span', {}, 'V switches'), this.pairSel);
     // K1 (#109): how tracks are drawn and redrawn (routing, Shove / Walkaround edits) and how
     // rectangle corners are cut: always shown, wherever the user docks it
-    this.styleStrip = h('div', { class: 'tool-strip style-strip', role: 'toolbar', 'aria-label': 'Track style' },
-      h('span', { class: 'tool-strip-label strip-sub' }, 'Bend'), this.cornerSeg, h('span', { class: 'sep' }), widthBox, h('span', { class: 'sep' }), chamfer, this.mitreSeg, h('span', { class: 'sep' }), this.optimiseBtn);
+    this.styleToolbar = new Toolbar({ label: 'Track style', place: 'board.style', rank: 1, cls: 'style-strip',
+      items: [h('span', { class: 'tool-strip-label strip-sub' }, 'Bend'), this.cornerSeg, h('span', { class: 'sep' }), widthBox, h('span', { class: 'sep' }), chamfer, this.mitreSeg, h('span', { class: 'sep' }), this.optimiseBtn] });
+    this.styleStrip = this.styleToolbar.el;
     // the Route tool's own options: the via layer pair (4-layer boards)
-    this.routeStrip = h('div', { class: 'tool-strip route-strip', role: 'toolbar', 'aria-label': 'Routing options', hidden: true },
-      stripLabel('Route', 'route'), h('span', { class: 'sep pair-sep' }), this.pairBox);
+    this.routeToolbar = new Toolbar({ label: 'Routing options', place: 'board.route', rank: 2, cls: 'route-strip', hidden: true,
+      items: [stripLabel('Route', 'route'), h('span', { class: 'sep pair-sep' }), this.pairBox] });
+    this.routeStrip = this.routeToolbar.el;
     // delete, rotate, flip and lock live on the context strip over the canvas, with what they act on
     return [this.btn.undo, this.btn.redo, h('span', { class: 'sep' }), ...this.cards.buttons(), this.gridCard.button];
   }
@@ -683,7 +685,7 @@ export class BoardEditor {
       const pairs = layerPairs(this.board.stack.copper), four = this.board.stack.copper === 4;
       const wasHidden = this.routeStrip.hidden;
       this.routeStrip.hidden = this.tool !== 'route' || !four;
-      if (wasHidden && !this.routeStrip.hidden) placeStrip(this.routeStrip, 'board.route', 2);
+      if (wasHidden && !this.routeStrip.hidden) this.routeToolbar.place_();
       this.pairBox.hidden = !four; this.routeStrip.querySelector('.pair-sep').hidden = !four;
       const cur = (this.pair && pairs.some((q) => q.join('|') === this.pair.join('|')) ? this.pair : pairs[0]).join('|');
       if (this.pairSel.options.length !== pairs.length) this.pairSel.replaceChildren(...pairs.map((q) => h('option', { value: q.join('|') }, q.join(' ↔ '))));
@@ -1371,12 +1373,7 @@ export class BoardEditor {
     this.gridCard.mount(ws);
     this.cards.mount(ws);
     // the toolbars over the canvas, each docked or floating where the user left it (K3, #109)
-    this.strip.mount(ws.view.el);
-    ws.view.el.append(this.styleStrip, this.routeStrip);
-    this.styleStrip.prepend(stripGrip(this.styleStrip, 'board.style'));
-    this.routeStrip.prepend(stripGrip(this.routeStrip, 'board.route'));
-    for (const el of [this.styleStrip, this.routeStrip]) for (const ev of ['pointerdown', 'mousedown', 'dblclick', 'wheel']) el.addEventListener(ev, (e) => e.stopPropagation(), { passive: ev === 'wheel' });
-    placeStrip(this.strip.el, 'board', 0); placeStrip(this.styleStrip, 'board.style', 1); placeStrip(this.routeStrip, 'board.route', 2);
+    for (const t of [this.strip, this.styleToolbar, this.routeToolbar]) t.mount(ws.view.el);
     c.addEventListener('pointercancel', up);
     c.addEventListener('pointerleave', () => { if (this.tool !== 'select') { this.cursor = null; ws.view.invalidate(); } });
     this.refresh();

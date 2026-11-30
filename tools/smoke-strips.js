@@ -103,6 +103,14 @@ check('props-closed', !ed.cards.card('props').isOpen);
   pe('pointerdown', g.left + 3, g.top + 5); pe('pointermove', g.left + 203, g.top + 125); pe('pointerup', g.left + 203, g.top + 125);
   const r1 = st.getBoundingClientRect();
   check('strip-moved', Math.abs(r1.left - r0.left - 200) < 2 && Math.abs(r1.top - r0.top - 120) < 2 && !!localStorage.getItem('electrocad.strip.board'), [r0.left, r0.top, r1.left, r1.top]);
+  // one Toolbar class (#109): every toolbar is a grip then a body, the grip the same size and the
+  // same distance from what follows it wherever the toolbar is
+  {
+    const shown = [...document.querySelectorAll('.ws-root[data-ws="board"] .tool-strip')].filter((t) => t.offsetParent && !t.classList.contains('vertical'));
+    const shape = shown.map((t) => { const g = t.children[0], b = t.children[1]; const gr = g?.getBoundingClientRect(), br = b?.getBoundingClientRect(); return { ok: t.children.length === 2 && g.classList.contains('strip-grip') && b.classList.contains('strip-body'), w: Math.round(gr?.width), gap: Math.round(br?.left - gr?.right) }; });
+    check('toolbars-one-kind', shown.length >= 6 && shape.every((x) => x.ok), shape);
+    check('grips-alike', new Set(shape.map((x) => `${x.w}|${x.gap}`)).size === 1, shape);
+  }
   // K3 (#109): a toolbar dropped by an edge docks there (the left and right edges stand it up),
   // remembered; a double-click sends it back to the top
   {

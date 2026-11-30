@@ -4,7 +4,7 @@
 import { h, button, icon } from '../ui/dom.js';
 import { Canvas2D } from '../view/canvas2d.js';
 import { addResizer } from '../ui/resizer.js';
-import { placeStrip, stripGrip } from '../ui/contextStrip.js';
+import { Toolbar } from '../ui/contextStrip.js';
 
 /** A toolbar or palette button that is not built yet: shown, but disabled with a pointer to its ticket. */
 export function later(opts, ticket) {
@@ -83,12 +83,13 @@ export class Workspace {
     // every toolbar can be moved (#109): the main toolbar is cut into toolbars at its separators,
     // and the tool palette is one too; each starts where it always was (the main toolbar's left or
     // right part, the tool column) and can be docked anywhere else or float
-    const palette = h('div', { class: 'tool-strip tool-palette', role: 'toolbar', 'aria-label': `${cfg.label} tools` },
-      ...cfg.tools.map((t) => t || h('span', { class: 'sep-h' })));
     const toolCol = h('div', { class: 'tool-col strip-dock dock-side', dataset: { edge: 'side' } });
     const { start, end } = toolbarGroups(cfg.toolbar);
-    const group = (items, i, part) => h('div', { class: 'tool-strip bar-strip', role: 'toolbar', 'aria-label': `${cfg.label} toolbar ${part === 'bar' ? i + 1 : `right ${i + 1}`}` }, ...items);
-    this.barStrips = [...start.map((g, i) => [group(g, i, 'bar'), `${cfg.id}.bar.${i}`, i, 'bar']), ...end.map((g, i) => [group(g, i, 'bar-end'), `${cfg.id}.bar-end.${i}`, i, 'bar-end']), [palette, `${cfg.id}.tools`, 0, 'side']];
+    this.toolbars = [
+      ...start.map((items, i) => new Toolbar({ label: `${cfg.label} toolbar ${i + 1}`, place: `${cfg.id}.bar.${i}`, rank: i, home: 'bar', cls: 'bar-strip', items })),
+      ...end.map((items, i) => new Toolbar({ label: `${cfg.label} toolbar, right ${i + 1}`, place: `${cfg.id}.bar-end.${i}`, rank: i, home: 'bar-end', cls: 'bar-strip', items })),
+      new Toolbar({ label: `${cfg.label} tools`, place: `${cfg.id}.tools`, home: 'side', cls: 'tool-palette', items: cfg.tools.map((t) => t || h('span', { class: 'sep-h' })) }),
+    ];
     this.el = h('div', { class: 'ws-root', dataset: { ws: cfg.id }, role: 'tabpanel', 'aria-label': cfg.label },
       h('div', { class: 'toolbar', role: 'toolbar', 'aria-label': `${cfg.label} toolbar` },
         h('div', { class: 'strip-dock dock-bar', dataset: { edge: 'bar' }, role: 'group', 'aria-label': 'Toolbars' }), spacer(),
@@ -96,10 +97,7 @@ export class Workspace {
       h('div', { class: 'hint-bar' }, this.hint),
       h('div', { class: 'ws-main' }, toolCol, this.dockL, this.view.el, this.dockR, cfg.side || ''),
       h('div', { class: 'bottom-bar' }, this.chipStrip, this.statusText));
-    for (const [el, place, rank, home] of this.barStrips) {
-      el.prepend(stripGrip(el, place));
-      placeStrip(el, place, rank, home, this.view.el);
-    }
+    for (const t of this.toolbars) t.mount(this.view.el);
     const splitL = addResizer(this.dockL, { side: 'left', key: `${cfg.id}-dock-left`, min: 220, max: 560 });
     const splitR = addResizer(this.dockR, { side: 'right', key: `${cfg.id}-dock-right`, min: 220, max: 560 });
     // a column with no card showing takes no room, nor does its splitter (an empty card, such as
@@ -135,7 +133,7 @@ export class Workspace {
   show(on) {
     this.el.classList.toggle('active', on);
     // floating toolbars are kept inside the canvas once it has a size
-    if (on) requestAnimationFrame(() => { for (const [el, place] of this.barStrips) if (el.parentElement === this.view.el) placeStrip(el, place); });
+    if (on) requestAnimationFrame(() => { for (const t of this.toolbars) if (t.el.parentElement === this.view.el) t.place_(); });
     if (on) requestAnimationFrame(() => this.view.resize());
   }
 }

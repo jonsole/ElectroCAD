@@ -1,24 +1,56 @@
-// The context strip: a small floating toolbar at the top of the canvas with the options for the
-// tool in use (corner style while routing, corner radius for rectangles…) or the actions for what
-// is selected (rotate, flip, delete…), so the main toolbar keeps only what always applies. Each
-// editor says what to show from its refresh(); the strip rebuilds only when that changes, so a
-// field being typed in keeps its focus.
+// Toolbars (#109): one class for every toolbar (Toolbar), the context strip (ContextStrip, the
+// options for the tool in use or the actions for what is selected), docking and moving them, and
+// the pieces they're made of.
 import { h, button, icon } from './dom.js';
 
-export class ContextStrip {
-  /** `place`: the name its position is remembered under (one per editor; the routing strip shares it). */
-  constructor(label = 'Options', place = null, rank = 0) {
-    this.el = h('div', { class: 'tool-strip context-strip', role: 'toolbar', 'aria-label': label, hidden: true });
-    this.body = h('div', { class: 'strip-body' });
+/**
+ * A toolbar (#109): every toolbar in the app is one of these, so they all look and behave alike.
+ * Its element is `.tool-strip`: the grip (drawn the same everywhere: three bars at the leading
+ * end, across the top when it stands vertically) and a body of items. It can be docked (the main
+ * toolbar, the tool column, a canvas edge) or float, wherever the user drags it; where it is is
+ * remembered under `place`. How it looks there (flat in a bar, a panel over the canvas, vertical
+ * at the sides) is the dock's business, not the toolbar's.
+ */
+export class Toolbar {
+  /**
+   * `label`: what it's for (spoken); `place`: the name its place is remembered under; `rank`: its
+   * order among the toolbars that start in the same `home` dock; `items`: its contents; `cls`:
+   * extra classes for its contents' styling; `hidden`: starts hidden.
+   */
+  constructor({ label = 'Toolbar', place = null, rank = 0, home = 'top', items = [], cls = '', hidden = false } = {}) {
+    this.el = h('div', { class: `tool-strip ${cls}`.trim(), role: 'toolbar', 'aria-label': label, hidden });
+    this.body = h('div', { class: 'strip-body' }, ...items.filter(Boolean));
     this.place = place;
-    this.el._rank = rank;
+    this.el._rank = rank; this.el._home = home;
     this.el.append(...(place ? [stripGrip(this.el, place)] : []), this.body);
-    this.key = null;
-    // clicks on the strip aren't clicks on the canvas
+    // clicks on a toolbar aren't clicks on what it's over
     for (const ev of ['pointerdown', 'mousedown', 'dblclick', 'wheel']) this.el.addEventListener(ev, (e) => e.stopPropagation(), { passive: ev === 'wheel' });
   }
 
-  mount(host) { host.append(this.el); return this; }
+  /** Put it on canvas `host` (the canvas it floats over and whose docks it uses), where it was left. */
+  mount(host) {
+    if (!this.el.parentElement) host.append(this.el);
+    if (this.place) placeStrip(this.el, this.place, this.el._rank, this.el._home, host);
+    return this;
+  }
+
+  /** Put it back where it was left (after it's been shown, or its canvas has been sized). */
+  place_() { if (this.place) placeStrip(this.el, this.place); }
+
+  get hidden() { return this.el.hidden; }
+  set hidden(v) { const was = this.el.hidden; this.el.hidden = v; if (was && !v) this.place_(); }
+}
+
+/**
+ * The context strip: the toolbar with the options for the tool in use or the actions for what is
+ * selected, so the main toolbar keeps only what always applies. Each editor says what to show
+ * from its refresh(); it rebuilds only when that changes, so a field being typed in keeps its focus.
+ */
+export class ContextStrip extends Toolbar {
+  constructor(label = 'Options', place = null, rank = 0) {
+    super({ label, place, rank, cls: 'context-strip', hidden: true });
+    this.key = null;
+  }
 
   /**
    * Show the strip for `key` (any string naming the context and the values it shows), built by
@@ -32,7 +64,7 @@ export class ContextStrip {
     if (!kids.length) { this.el.hidden = true; return; }
     this.body.replaceChildren(...kids);
     this.el.hidden = false;
-    if (this.place) placeStrip(this.el, this.place);
+    this.place_();
   }
 
   hide() { this.key = null; this.el.hidden = true; }
