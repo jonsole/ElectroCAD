@@ -82,7 +82,7 @@ The schematic has no fixed side panel (ported from DabbleCAD's dockable panels, 
 
 ## Text when zoomed out (Schematic)
 
-Zoomed out, Schematic text doesn't vanish early: it is drawn smaller and smaller, then below 5 px as a box over where its ink would be (`schematic/render.js`, `fillText`), in the text's colour. Each box is as opaque as the share of it the glyphs would cover, measured once per string and font style, so a page of pin names reads as grey bars as dark as the text would look. Below 0.4 px nothing is drawn. This is only on screen: print and PDF or SVG export always draw the text, with their minimum sizes as before.
+Zoomed out, Schematic text doesn't vanish early: it is drawn smaller and smaller, then below 3.6 px as a box over where its ink would be (`schematic/render.js`, `fillText`), in the text's colour. Each box is as opaque as the share of it the glyphs would cover, measured once per string and font style, so a page of pin names reads as grey bars as dark as the text would look. Below 0.4 px nothing is drawn. This is only on screen: print and PDF or SVG export always draw the text, with their minimum sizes as before.
 
 ## Schematic Part picker
 

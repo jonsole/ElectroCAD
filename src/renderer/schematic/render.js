@@ -231,7 +231,7 @@ export function fillText(ctx, text, x, y) {
 // cover (so it shows as dark as the text would, averaged). Only on screen: print and export
 // always draw the text.
 
-const GREEK_PX = 5;      // text this small (font px) is drawn as boxes
+const GREEK_PX = 3.6;    // text this small (font px) is drawn as boxes (two wheel steps past 5 px)
 const MIN_TEXT_PX = 0.4; // and on screen nothing smaller is drawn at all
 const REF_PX = 40;       // the size text is measured at for its box and coverage
 const fontPx = (ctx) => { const m = /(\d+(?:\.\d+)?)px/.exec(ctx.font || ''); return m ? Number(m[1]) : 10; };
