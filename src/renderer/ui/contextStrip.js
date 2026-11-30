@@ -182,9 +182,10 @@ export function stripGrip(el, place) {
     // nothing moves while a toolbar is dragged: the tool column (even emptied by lifting this one
     // out) and the main toolbar keep their sizes until it's dropped
     const root = host.closest('.ws-root'), col = root?.querySelector(':scope > .ws-main > .tool-col'), gap = barEl?.querySelector(':scope > .spacer');
+    // (their exact sizes: at a compact Density they're fractions of a pixel)
     const colShown = !!col?.offsetWidth;
-    if (colShown) { col.style.minWidth = `${col.offsetWidth}px`; col.classList.add('keep'); }
-    if (barEl) barEl.style.minHeight = `${barEl.offsetHeight}px`;
+    if (colShown) { col.style.minWidth = `${col.getBoundingClientRect().width}px`; col.classList.add('keep'); }
+    if (barEl) barEl.style.minHeight = `${barEl.getBoundingClientRect().height}px`;
     // lifted out of wherever it is, it follows the pointer over the whole window (into the main
     // toolbar too) until it's dropped
     el.classList.remove('docked', 'vertical');

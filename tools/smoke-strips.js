@@ -165,4 +165,27 @@ check('props-closed', !ed.cards.card('props').isOpen);
 // ---- Library: the Footprint editor's strip shows only in Footprint mode
 app.setWorkspace('library'); await raf();
 check('lib-toolbar-slim', !document.querySelector('[data-ws="library"] .toolbar button[title="Delete (Del)"]'));
+// Density (#109): Settings' Comfortable / Compact / Very compact tighten the spacing and controls,
+// not the text; Comfortable is exactly as before; toolbars still drag and go home when compact
+{
+  app.setWorkspace('board'); await raf();
+  const root = document.querySelector('.ws-root[data-ws="board"]'), bar = () => root.querySelector('.toolbar').getBoundingClientRect().height;
+  const font = () => getComputedStyle(document.querySelector('.ws-tab')).fontSize;
+  const h0 = bar(), f0 = font();
+  app.settingsDialog();
+  const pick = async (d) => { document.querySelector(`.density-seg [data-density="${d}"]`).click(); await raf(); return bar(); };
+  const h1 = await pick('compact'), h2 = await pick('dense');
+  check('density-shrinks', h2 < h1 && h1 < h0 && font() === f0 && document.documentElement.dataset.density === 'dense', [h0, h1, h2, f0, font()]);
+  document.querySelector('.modal [aria-label="Close"]')?.click();
+  const sg = root.querySelector('.style-strip > .strip-grip'), host = app.workspace('board').view.el.getBoundingClientRect(), b = sg.getBoundingClientRect();
+  const pe = (type, px, py) => (type === 'pointerdown' ? sg : window).dispatchEvent(new PointerEvent(type, { clientX: px, clientY: py, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true, pointerId: 82 }));
+  pe('pointerdown', b.left + 3, b.top + 3); pe('pointermove', host.left + host.width / 2, host.bottom - 6); pe('pointerup', host.left + host.width / 2, host.bottom - 6);
+  check('dense-drag', root.querySelector('.style-strip').parentElement.classList.contains('dock-bottom'));
+  sg.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+  check('dense-home', root.querySelector('.style-strip').parentElement.classList.contains('dock-top'));
+  app.settingsDialog();
+  const h3 = await pick('comfortable');
+  document.querySelector('.modal [aria-label="Close"]')?.click();
+  check('density-comfortable', h3 === h0 && !document.documentElement.dataset.density && app.settings.density === 'comfortable', [h0, h3]);
+}
 return { fails };

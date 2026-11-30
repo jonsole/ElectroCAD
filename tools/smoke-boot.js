@@ -40,10 +40,13 @@ out.pill = sch.view.coords.textContent;
 check('coord-pill', /X 127\.00\s+Y 63\.50 mm/.test(out.pill), out.pill);
 
 // Zoom the schematic about a point; the world point under it stays put.
-const before = v.toWorld([400, 300]);
+// (a mouse event's position is whole pixels; the canvas can start part-way through one at a
+// compact Density, so the point under the cursor is where the event really is)
+const cr = sch.view.canvas.getBoundingClientRect(), cx = Math.round(cr.left + 400), cy = Math.round(cr.top + 300), local = [cx - cr.left, cy - cr.top];
+const before = v.toWorld(local);
 const scale0 = v.scale;
-sch.view.canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -300, clientX: sch.view.canvas.getBoundingClientRect().left + 400, clientY: sch.view.canvas.getBoundingClientRect().top + 300, bubbles: true, cancelable: true }));
-const after = v.toWorld([400, 300]);
+sch.view.canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -300, clientX: cx, clientY: cy, bubbles: true, cancelable: true }));
+const after = v.toWorld(local);
 check('wheel-zoom', v.scale > scale0 * 1.2, [scale0, v.scale]);
 check('zoom-about-cursor', Math.abs(after[0] - before[0]) < 1 && Math.abs(after[1] - before[1]) < 1, [before, after]);
 const schView = JSON.stringify(v.toJSON());

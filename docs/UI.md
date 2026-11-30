@@ -475,6 +475,15 @@ Everywhere (the Schematic, the Board and both Library editors), an item's **Prop
 - **Show on Board / Show on Schematic:** right-click a part on the Schematic for **Show on Board**, or a footprint on the Board for **Show on Schematic**. It switches to the other view (or focuses its pane in Split view), selects the same component there (on its sheet) and zooms to it. On a wire, track, via, zone or pad, the menu offers the same for the net (**Show the net on Board / on Schematic**). When the other side doesn't have it yet, a message says so (e.g. Update from Schematic first).
 - **Not in Properties:** board information isn't a property. Whether the Outline is closed, with its size, shows at the bottom of the Layers card and in the status bar. The Footprint editor's **New pads** settings are on the Pad tool's context strip.
 
+## Density
+
+**Settings → Density** (#109): Comfortable (the default), Compact or Very compact, remembered.
+- **What shrinks:** padding, margins and gaps (`--d`: 1, 0.7, 0.45) and control heights and widths (`--dh`: 1, 0.88, 0.78, less, so they stay easy to hit).
+- **What stays its size:** text, icons, borders and fixed-size graphics (grips, dots, swatches, thumbnails, drag markers).
+- **Comfortable** is exactly the layout as it was.
+
+The canvases re-fit to the room they get.
+
 ## Context strips
 
 A small toolbar over the canvas (`ui/contextStrip.js`) shows the options for the tool in use or the actions for what is selected. The main toolbar keeps only what always applies: undo and redo, paste, the cards, the grid, and the workspace's own commands. Delete, rotate, flip, lock, mirror and Fields are off it now.
@@ -499,7 +508,7 @@ A small toolbar over the canvas (`ui/contextStrip.js`) shows the options for the
 
 The strip rebuilds only when its context changes, so a field being typed in keeps its focus. Clicks on it don't reach the canvas.
 
-**One kind of toolbar** (#109): every toolbar is a `Toolbar` (`ui/contextStrip.js`; the context strip is one too, `ContextStrip`). It is a grip and then a body of items. The grip is drawn the same everywhere: three bars at the leading end, 14 px wide with 6 px before the contents, lying across the top when the toolbar stands vertically. How a toolbar is framed depends on where it is docked (flat in a bar, a panel over the canvas), never on the toolbar itself.
+**One kind of toolbar** (#109): every toolbar is a `Toolbar` (`ui/contextStrip.js`; the context strip is one too, `ContextStrip`). It is a grip and then a body of items. The grip is drawn the same everywhere: three small dots pressed into the toolbar at its leading end, 6 px wide with 4 px before the contents, side by side across the top when the toolbar stands vertically. How a toolbar is framed depends on where it is docked (flat in a bar, a panel over the canvas), never on the toolbar itself.
 
 **Moving and docking a toolbar** (#109, K3): every toolbar can be moved:
 - the workspace's main toolbar, cut into toolbars at its separators (undo and redo, the cards, the workspace's commands, and on its right the routing mode, 2D / 3D, Print and so on);

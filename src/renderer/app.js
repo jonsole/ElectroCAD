@@ -32,6 +32,7 @@ export class App {
     this.settings = await platform.getSettings();
     this.applyTheme(this.settings.theme);
     this.applyHintBar();
+    this.applyDensity();
     this.project = await this._startupProject();
     setTextStyle(projectTextStyle(this.project));
     this.save = { dirty: false, saving: false, timer: null, pending: null };
@@ -534,6 +535,24 @@ export class App {
   snapDistance() { const v = this.settings.snapDistance; return Number.isFinite(v) ? v : 10; }
 
   /** The hint bar (context help) under each toolbar: off unless turned on in Settings. */
+  /**
+   * Density (#109): how much room the UI takes. 'comfortable' (the default, as it always was),
+   * 'compact' or 'dense' (Very compact) scale its spacing and control sizes (styles.css --d, --dh);
+   * fonts and icons stay their size. The canvases re-fit to the room they get.
+   */
+  applyDensity(d = this.settings.density) {
+    const root = document.documentElement;
+    if (d === 'compact' || d === 'dense') root.dataset.density = d; else delete root.dataset.density;
+    window.dispatchEvent(new Event('resize'));
+    for (const w of this.workspaces || []) requestAnimationFrame(() => w.view.resize());
+  }
+
+  setDensity(d) {
+    this.settings.density = d;
+    platform.setSettings({ density: d });
+    this.applyDensity(d);
+  }
+
   applyHintBar(on = !!this.settings.hintBar) { document.documentElement.classList.toggle('no-hint-bar', !on); for (const w of this.workspaces || []) requestAnimationFrame(() => w.view.resize()); }
 
   /** How selected things are highlighted in every editor (Settings → Highlight). */
@@ -642,7 +661,15 @@ export class App {
     hl.addEventListener('change', () => { this.settings.highlightStyle = hl.value; platform.setSettings({ highlightStyle: hl.value }); for (const w of this.workspaces) w.view.invalidate(); });
     const hint = h('input', { type: 'checkbox', checked: !!this.settings.hintBar, 'aria-label': 'Hint bar' });
     hint.addEventListener('change', () => { this.settings.hintBar = hint.checked; platform.setSettings({ hintBar: hint.checked }); this.applyHintBar(); });
+    const cur = ['compact', 'dense'].includes(this.settings.density) ? this.settings.density : 'comfortable';
+    const dens = h('div', { class: 'segmented density-seg', role: 'group', 'aria-label': 'Density', title: 'How much room the toolbars, panels and cards take: Compact and Very compact tighten their spacing and controls; text and icons stay their size' },
+      ...[['comfortable', 'Comfortable'], ['compact', 'Compact'], ['dense', 'Very compact']].map(([id, label]) => {
+        const b = h('button', { class: 'btn' + (id === cur ? ' active' : ''), type: 'button', 'aria-pressed': String(id === cur), dataset: { density: id } }, label);
+        b.addEventListener('click', () => { this.setDensity(id); for (const x of dens.children) { x.classList.toggle('active', x === b); x.setAttribute('aria-pressed', String(x === b)); } });
+        return b;
+      }));
     m.body.append(h('label', { class: 'field' }, h('span', {}, 'App theme'), sel),
+      h('div', { class: 'field' }, h('span', {}, 'Density'), dens),
       h('label', { class: 'field' }, h('span', {}, 'Snap to objects within'), snap),
       h('label', { class: 'field' }, h('span', {}, 'Highlight selected things with'), hl),
       h('label', { class: 'check-row', title: 'A line of context help under the toolbar: what the tool does and its keys' }, hint, 'Show the hint bar (context help) under the toolbar'),
