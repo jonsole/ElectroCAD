@@ -118,18 +118,34 @@ export function drawUnit(ctx, toScreen, scale, part, unitIndex, sym, fields, C, 
       ctx.beginPath(); ctx.arc(ax, ay, Math.max(2, mm(0.3) * scale), 0, Math.PI * 2); ctx.stroke();
     }
     // names and numbers: the Unit's setting, and the Pin's own (showName / showNumber: false)
+    // a Pin running up or down the screen has its text turned to run along it, reading from the
+    // bottom up (as Eagle and KiCad draw it), so a row of them doesn't run together
+    const vertical = Math.abs(by - ay) > Math.abs(bx - ax);
     if (!unit.hidePinNumbers && pin.showNumber !== false && !opts.bare && pinText(numberPx)) {
       ctx.font = `${numberPx}px "Segoe UI", system-ui, sans-serif`;
       ctx.fillStyle = C.pinNumber; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
-      fillText(ctx, pin.number, (ax + bx) / 2, (ay + by) / 2 - 2);
+      if (vertical) {
+        // beside the line, on its left as the text reads
+        ctx.save(); ctx.translate((ax + bx) / 2, (ay + by) / 2); ctx.rotate(-Math.PI / 2);
+        fillText(ctx, pin.number, 0, -2);
+        ctx.restore();
+      } else fillText(ctx, pin.number, (ax + bx) / 2, (ay + by) / 2 - 2);
     }
     if (!unit.hidePinNames && pin.showName !== false && !opts.bare && pin.name && pin.name !== '~' && pinText(namePx)) {
       ctx.font = `${namePx}px "Segoe UI", system-ui, sans-serif`;
       ctx.fillStyle = C.pinName; ctx.textBaseline = 'middle';
       const gap = nameGap + (clock ? PIN_CLOCK * 1.6 : 0); // past the clock wedge
       const inward = P([end[0] + d[0] * gap, end[1] + d[1] * gap]);
-      ctx.textAlign = inward[0] > bx + 0.5 ? 'left' : inward[0] < bx - 0.5 ? 'right' : 'center';
-      fillText(ctx, pin.name, inward[0], inward[1]);
+      if (vertical) {
+        // into the body from its edge: downwards (a Pin on the top) or upwards (on the bottom)
+        ctx.save(); ctx.translate(inward[0], inward[1]); ctx.rotate(-Math.PI / 2);
+        ctx.textAlign = inward[1] > by + 0.5 ? 'right' : inward[1] < by - 0.5 ? 'left' : 'center';
+        fillText(ctx, pin.name, 0, 0);
+        ctx.restore();
+      } else {
+        ctx.textAlign = inward[0] > bx + 0.5 ? 'left' : inward[0] < bx - 0.5 ? 'right' : 'center';
+        fillText(ctx, pin.name, inward[0], inward[1]);
+      }
     }
   }
   // The placing ghost's fields ("R?", the default Value): above and below the body, upright.
