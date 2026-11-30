@@ -125,6 +125,20 @@ check('props-closed', !ed.cards.card('props').isOpen);
       const pos = JSON.parse(localStorage.getItem('electrocad.strip.board.style') || 'null');
       check('torn-off', !styleStrip.closest('.toolbar') && styleStrip.parentElement === app.workspace('board').view.el && pos && 'left' in pos && !pos.dock, pos);
     }
+    // every toolbar moves (#109): the tool palette onto the canvas's top edge (lying flat), the
+    // undo group to the main toolbar's right part, and both home again
+    {
+      const root = document.querySelector('.ws-root[data-ws="board"]'), pal = root.querySelector('.tool-palette'), undo = root.querySelector('.toolbar .dock-bar > .tool-strip');
+      check('palette-home', pal.parentElement.classList.contains('tool-col') && pal.classList.contains('vertical'));
+      const move = (el, x, y) => { const g = el.querySelector(':scope > .strip-grip'), b = g.getBoundingClientRect(); const pe = (type, px, py) => (type === 'pointerdown' ? g : window).dispatchEvent(new PointerEvent(type, { clientX: px, clientY: py, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true, pointerId: 80 })); pe('pointerdown', b.left + 2, b.top + 2); pe('pointermove', x, y); pe('pointerup', x, y); };
+      move(pal, host.left + host.width / 2, host.top + 6);
+      check('palette-moved', pal.parentElement.classList.contains('dock-top') && !pal.classList.contains('vertical') && !!pal.querySelector('[data-tool], button'));
+      const tb = root.querySelector('.toolbar').getBoundingClientRect();
+      move(undo, tb.right - 20, tb.top + tb.height / 2);
+      check('group-moved', undo.parentElement.classList.contains('dock-bar-end'));
+      for (const el of [pal, undo]) el.querySelector(':scope > .strip-grip').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      check('groups-home', pal.parentElement.classList.contains('tool-col') && undo.parentElement.classList.contains('dock-bar') && undo === root.querySelector('.toolbar .dock-bar > .tool-strip'));
+    }
     styleStrip.querySelector('.strip-grip').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
     check('dock-home', styleStrip.parentElement.classList.contains('dock-top') && !localStorage.getItem('electrocad.strip.board.style') && !styleStrip.classList.contains('vertical'));
   }

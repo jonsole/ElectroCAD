@@ -155,8 +155,8 @@ input, textarea { user-select: text; -webkit-user-select: text; }
 /* ---------- 2D workspace layout (from the Laser workspace) ---------- */
 .hint-bar { height: 40px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 12px; background: var(--panel); border-bottom: 1px solid var(--border); overflow: hidden; white-space: nowrap; }
 .ws-main { flex: 1; min-height: 0; display: flex; }
-.tool-col { width: 46px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 0; background: var(--panel); border-right: 1px solid var(--border); }
-.tool-col .btn { width: 36px; height: 36px; }
+.tool-col { width: auto; min-width: 46px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 0; background: var(--panel); border-right: 1px solid var(--border); }
+.tool-col .btn, .tool-palette .btn { width: 36px; height: 36px; }
 .canvas-wrap { position: relative; flex: 1; min-width: 0; overflow: hidden; background: var(--bg); }
 .ws-canvas { display: block; position: absolute; inset: 0; touch-action: none; outline: none; }
 .coord-pill { position: absolute; left: 30px; bottom: 8px; padding: 3px 8px; font: 11.5px ui-monospace, Consolas, monospace; color: var(--muted); background: var(--panel); border: 1px solid var(--border); border-radius: 6px; pointer-events: none; }
@@ -212,7 +212,8 @@ input, textarea { user-select: text; -webkit-user-select: text; }
 #app > .ws-root { display: none; flex: 1; min-height: 0; flex-direction: column; }
 #app > .ws-root.active { display: flex; }
 .hint-text { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; }
-.tool-col .sep-h { width: 26px; height: 1px; background: var(--border); margin: 4px 0; }
+.tool-col .sep-h, .tool-palette .sep-h { width: 26px; height: 1px; background: var(--border); margin: 4px 0; }
+.tool-palette:not(.vertical) .sep-h { width: 1px; height: 26px; margin: 0 4px; }
 .side-panel { display: flex; flex-direction: column; }
 .side-panel.picker { overflow: hidden; }
 .panel-section .muted, .side-note { color: var(--muted); font-size: 12px; line-height: 1.45; margin: 2px 0 4px; }
@@ -280,7 +281,7 @@ input, textarea { user-select: text; -webkit-user-select: text; }
 .nl-pins { display: flex; flex-wrap: wrap; gap: 4px; }
 .nl-pin { font: 11.5px ui-monospace, Consolas, monospace; padding: 1px 6px; border-radius: 9px; background: var(--panel-2); border: 1px solid var(--border); color: var(--muted); }
 .nl-unconnected .nl-name { color: var(--muted); }
-.tool-col .btn.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+.tool-col .btn.active, .tool-palette .btn.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 
 /* ---------- Field styles (ADR-0012) ---------- */
 .field-style-foot { align-items: center; }
@@ -616,8 +617,9 @@ input, textarea { user-select: text; -webkit-user-select: text; }
 /* Library tab: Symbol | Footprint editors (#19) */
 .lib-mode-bar { display: contents; }
 .lib-mode-bar[hidden] { display: none; }
-.tool-col .lib-mode { display: flex; flex-direction: column; align-items: center; gap: inherit; }
-.tool-col .lib-mode[hidden] { display: none; }
+.tool-col .lib-mode, .tool-palette .lib-mode { display: flex; flex-direction: column; align-items: center; gap: inherit; }
+.tool-palette:not(.vertical) .lib-mode { flex-direction: row; }
+.tool-col .lib-mode[hidden], .tool-palette .lib-mode[hidden] { display: none; }
 .lib-sides { display: flex; flex: none; }
 .lib-sides > [hidden] { display: none; }
 .lib-warnings { margin: 6px 0; padding: 6px 8px; border-radius: 6px; font-size: 12px; border: 1px solid rgba(229, 160, 72, .5); background: rgba(229, 160, 72, .08); }
@@ -797,16 +799,28 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .tool-strip.vertical .tool-strip-label { white-space: normal; text-align: center; }
 .tool-strip.vertical .strip-grip { flex-direction: column; align-self: center; margin: -4px 0 0; padding: 0 0 4px; }
 .tool-strip.vertical .strip-grip i { width: 14px; height: 2px; }
+/* the workspace's own toolbars (#109): the main toolbar's groups and the tool palette */
+.bar-strip { gap: 2px; padding: 4px 8px 4px 10px; }
+.bar-strip .btn { height: 34px; min-width: 36px; }
+.tool-palette { gap: 3px; padding: 6px; }
+.tool-palette.vertical { align-items: center; }
+/* the tool column is a dock: toolbars in it are flat; empty, it goes (but shows while dragging) */
+.tool-col.strip-dock { position: static; z-index: auto; pointer-events: auto; gap: 0; padding: 6px 0; }
+.tool-col > .tool-strip { position: static; max-width: none; box-shadow: none; background: transparent; border: 0; border-radius: 0; border-bottom: 1px solid var(--border); padding: 2px 5px 6px; }
+.tool-col > .tool-strip:last-child { border-bottom: 0; }
+.ws-root:not(.strip-dragging) .tool-col:not(:has(> .tool-strip:not([hidden]))) { display: none; }
 /* a toolbar being dragged follows the pointer over the whole window */
 .tool-strip.lifted { position: fixed; z-index: 1000; }
 /* toolbars docked into the main toolbar (#109): flat, in its row, after the editor's buttons */
 /* the right-hand group stays on the right when the row wraps */
-.toolbar .spacer + * { margin-left: auto; }
 /* the dock itself takes no box: each docked toolbar is an item of the row, wrapping on its own */
-.toolbar .strip-dock.dock-bar { display: contents; pointer-events: auto; }
-.dock-bar > .tool-strip { position: static; max-width: none; box-shadow: none; background: transparent; border: 0; border-left: 1px solid var(--border); border-radius: 0; padding: 0 6px 0 12px; margin-left: 6px; height: 36px; flex-wrap: nowrap; flex: none; }
-.dock-bar .strip-body { flex-wrap: nowrap; }
-.dock-bar .bar-mark { width: 3px; height: 30px; background: var(--accent); border-radius: 2px; margin: 0 3px; flex: none; }
+.toolbar .strip-dock.dock-bar, .toolbar .strip-dock.dock-bar-end { display: contents; pointer-events: auto; }
+.dock-bar > .tool-strip:first-child { border-left: 0; margin-left: 0; padding-left: 0; }
+.dock-bar-end > .tool-strip:first-child { margin-left: auto; }
+.dock-bar > .tool-strip, .dock-bar-end > .tool-strip { position: static; max-width: none; box-shadow: none; background: transparent; border: 0; border-left: 1px solid var(--border); border-radius: 0; padding: 0 6px 0 12px; margin-left: 6px; height: 36px; flex-wrap: nowrap; flex: none; }
+.dock-bar .strip-body, .dock-bar-end .strip-body { flex-wrap: nowrap; }
+.bar-mark.vertical { width: 30px; height: 3px; margin: 3px auto; }
+.dock-bar .bar-mark, .dock-bar-end .bar-mark, .tool-col .bar-mark { width: 3px; height: 30px; background: var(--accent); border-radius: 2px; margin: 0 3px; flex: none; }
 /* where a toolbar being dragged would dock */
 .dock-hint { position: absolute; z-index: 11; display: none; pointer-events: none; background: var(--accent-soft); border: 2px dashed var(--accent); border-radius: 8px; }
 .dock-hint.on { display: block; }

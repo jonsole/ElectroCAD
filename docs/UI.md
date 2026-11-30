@@ -499,11 +499,16 @@ A small toolbar over the canvas (`ui/contextStrip.js`) shows the options for the
 
 The strip rebuilds only when its context changes, so a field being typed in keeps its focus. Clicks on it don't reach the canvas.
 
-**Moving and docking a toolbar** (#109, K3): drag the grip at its left end (three bars) to move it.
+**Moving and docking a toolbar** (#109, K3): every toolbar can be moved:
+- the workspace's main toolbar, cut into toolbars at its separators (undo and redo, the cards, the workspace's commands, and on its right the routing mode, 2D / 3D, Print and so on);
+- the tool palette;
+- the context strip, Track style and Route.
+
+Each starts where it always was. Drag the grip at its left (or top) end (three bars) to move it.
 - **Docked:** drop it near an edge of the canvas (the edge lights up) and it docks there. The toolbars docked at one edge sit side by side, in the order they were dropped; on the left and right edges they stand up vertically.
-- **In the main toolbar:** drop it on the workspace's main toolbar (a marker shows where it goes) and it joins that row, after the editor's own buttons, flat like them. Drag it along the row to reorder, or drag it off onto the canvas to tear it off. When the row gets too long it wraps onto another row, the right-hand group (such as the routing mode) staying on the right.
+- **In the main toolbar or the tool column:** drop it on the workspace's main toolbar (its left part, or its right part past the gap between them) or on the tool column at the left. A marker shows where it goes; it joins them, drawn flat (vertical in the tool column). The tool column goes when nothing is in it, and shows again while a toolbar is being dragged. Drag it along the row to reorder, or drag it off onto the canvas to tear it off. When the row gets too long it wraps onto another row, the right-hand group (such as the routing mode) staying on the right.
 - **Floating:** drop it anywhere else and it floats there, kept inside the canvas.
-- **Remembered:** each toolbar's place (dock and order, or position) is remembered per editor. Double-clicking the grip sends it back to its first place: docked at the top, the context strip first, then Track style, then Route.
+- **Remembered:** each toolbar's place (dock and order, or position) is remembered per editor. Double-clicking the grip sends it back to its first place, the toolbars that start there with it back in their first order. On the canvas that is docked at the top: the context strip first, then Track style, then Route. The app's title bar (File, Import, Export and the settings) stays where it is.
 
 ## Routing and editing tracks
 
