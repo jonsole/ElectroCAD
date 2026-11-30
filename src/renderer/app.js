@@ -18,7 +18,7 @@ import { fieldStylesSection } from './ui/fieldStyles.js';
 import { setDefaultFieldStyle } from './core/fields.js';
 import { DEFAULT_DISPLAY, setTextStyle, projectTextStyle } from './schematic/render.js';
 import { buildWorkspaces } from './workspaces/index.js';
-import { importEagle, eagleKind, importLog } from './io/eagle/index.js';
+import { importEagle, importEagleBoardInto, eagleKind, importLog } from './io/eagle/index.js';
 import { runDrc, drcCounts } from './core/drc.js';
 import { later, sep, spacer } from './workspaces/workspace.js';
 
@@ -298,6 +298,13 @@ export class App {
     const sch = pick('sch'), brd = pick('brd');
     if (!sch && !brd) { toast(`${files.map((f) => f.name).join(', ')}: not an Eagle 6+ schematic or board (XML). Older binary Eagle files need opening and saving in Eagle 6 or later first.`, 'error', 9000); return null; }
     const name = (sch || brd).name.replace(/\.(sch|brd)$/i, '');
+    // a board on its own while a Project with a Schematic is open: it belongs with that Schematic
+    // (its .sch imported earlier), unless the user says it's a new Project
+    if (!sch && brd && Object.keys(this.project.components || {}).length) {
+      const into = await this._boardImportChoice(brd.name);
+      if (into === null) return null;
+      if (into) return this._importBoardInto(brd);
+    }
     let r;
     try {
       r = importEagle({ sch: sch?.text, brd: brd?.text, name });
@@ -318,7 +325,46 @@ export class App {
     return r;
   }
 
-  _importReport(r, { sch, brd }) {
+  /** Ask where a board imported on its own goes: true (into this Project), false (a new one), null (cancel). */
+  _boardImportChoice(file) {
+    return new Promise((resolve) => {
+      let done = false;
+      const m = modal({ title: 'Import the board into this project?', width: 480, cls: 'board-import-choice', onClose: () => { if (!done) resolve(null); } });
+      const pick = (v) => { done = true; resolve(v); m.close(); };
+      const b = this.project.board, has = (b.footprints?.length || 0) + (b.tracks?.length || 0) + (b.outline?.length || 0);
+      m.body.append(
+        h('p', { class: 'modal-text' }, `${file} is a board on its own. Add it to ${this.project.name}, matching its parts to the Schematic's by reference, or make a new project from it?`),
+        has ? h('p', { class: 'side-note' }, `${this.project.name}'s board (${b.footprints.length} footprints, ${b.tracks.length} track segments) is replaced. Undo takes it back.`) : null,
+        h('div', { class: 'modal-actions' },
+          button({ label: 'Cancel', cls: 'btn-outline', onClick: () => m.close() }),
+          button({ label: 'New project', cls: 'btn-outline', onClick: () => pick(false) }),
+          button({ label: `Add to ${this.project.name}`, cls: 'btn-primary', onClick: () => pick(true) })));
+    });
+  }
+
+  /** Import an Eagle board into the open Project (replacing its board), as one undo step. */
+  async _importBoardInto(brd) {
+    let r = null;
+    try {
+      // tried on a copy first, so a board that won't import leaves the Project as it was
+      const trial = deserialize(serialize(this.project));
+      importEagleBoardInto(trial, brd.text);
+      deserialize(serialize(trial));
+      this.edit(`Import ${brd.name}`, (p) => { r = importEagleBoardInto(p, brd.text); });
+    } catch (err) {
+      console.error(err);
+      toast(`Couldn't import ${brd.name}: ${err.message || err}`, 'error', 9000);
+      return null;
+    }
+    r = { ...r, project: this.project };
+    await this.saveNow();
+    this.projects?.hide();
+    this.setWorkspace('board');
+    this._importReport(r, { sch: null, brd, into: true });
+    return r;
+  }
+
+  _importReport(r, { sch, brd, into = false }) {
     const p = r.project, b = p.board;
     const m = modal({ title: `Imported ${p.name}`, width: 640, cls: 'import-report' });
     const nl = r.check.schematic.netlist;
@@ -336,7 +382,7 @@ export class App {
     m.body.append(...[
       ...facts.map((t) => h('p', { class: 'modal-text' }, t)),
       sch ? row(r.check.schematic.ok ? 'ok' : 'bad', r.check.schematic.ok ? 'The Netlist matches Eagle\'s nets, pin for pin.' : `${r.check.schematic.mismatches.length} net${r.check.schematic.mismatches.length === 1 ? '' : 's'} differ from Eagle's (see the log).`) : null,
-      brd && sch ? row(r.check.signals.length ? 'bad' : 'ok', r.check.signals.length ? `${r.check.signals.length} board signal${r.check.signals.length === 1 ? '' : 's'} don't match the Schematic (see the log).` : 'Every board signal matches the Schematic\'s nets.') : null,
+      brd && (sch || into) ? row(r.check.signals.length ? 'bad' : 'ok', r.check.signals.length ? `${r.check.signals.length} board signal${r.check.signals.length === 1 ? '' : 's'} don't match the Schematic (see the log).` : 'Every board signal matches the Schematic\'s nets.') : null,
       brd ? drcRow : null,
       r.report.length ? h('div', { class: 'import-notes' }, h('div', { class: 'set-group-title' }, 'Not carried over, or changed'), h('ul', {}, ...r.report.map((t) => h('li', {}, t)))) : h('p', { class: 'side-note' }, 'Nothing was left out.'),
       h('p', { class: 'side-note' }, 'The import log has all of this as text, with the DRC results once they are in: copy it or save it to report a problem. Import → Show the last import log brings it back.'),

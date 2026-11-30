@@ -2,7 +2,7 @@
 // loss report. Formats other than ElectroCAD's own are lossy converters (ADR-0004): what can't be
 // carried over is said, not guessed.
 import { parseXml } from '../xml.js';
-import { newProject } from '../../core/project.js';
+import { newProject, newBoard } from '../../core/project.js';
 import { Report } from './common.js';
 import { importEagleSchematic } from './schematic.js';
 import { importEagleBoard } from './board.js';
@@ -38,4 +38,20 @@ export function importEagle({ sch = null, brd = null, name = 'Imported from Eagl
   project.schematic.textFont = 'vector';
   project.board.textFont = 'vector';
   return { project, report: report.list(), check: { schematic: verify, signals: board.mismatched || [], signalDetails: board.details || [] } };
+}
+
+/**
+ * Import an Eagle board into `project`, an existing Project with a Schematic (one imported from the
+ * matching .sch earlier): its Board is replaced by the board's (footprints matched to the
+ * Schematic's parts by reference), the Schematic is kept. Changes `project` in place; returns
+ * { project, report, check } as importEagle does.
+ */
+export function importEagleBoardInto(project, brd) {
+  const report = new Report();
+  const copper = project.board?.stack?.copper || 2;
+  project.board = newBoard(copper);
+  // `eagle` given: the Schematic is there already, so no stub is made for the board's parts
+  const board = importEagleBoard(parseXml(brd), project, { report, eagle: { fromProject: true } });
+  project.board.textFont = 'vector';
+  return { project, report: report.list(), check: { schematic: { ok: true, mismatches: [] }, signals: board.mismatched || [], signalDetails: board.details || [] } };
 }
