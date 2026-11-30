@@ -49,7 +49,7 @@ This is a full-window page over the app, ported from the fork's "Your designs" d
 | Area | Schematic | Board |
 |---|---|---|
 | **Tool palette** (left, icon buttons, active = accent) | Select, Wire, Net label, Global label, Power, No-connect, Text, Measure | Select, Route, Rip up, Via, Zone, Outline, Text, Measure |
-| **Toolbar** | Undo/redo, paste, the cards (Parts, Grid, Sheets, Netlist, ERC), Print; selection actions (rotate, mirror, Fields, duplicate, copy, delete) are on the **context strip** | Undo/redo, the cards, Grid, Update from Schematic, Board setup, DRC, plus the **Routing mode** `.mode-group` (Shove / Walkaround / Free); tool options and selection actions are on the **context strip** |
+| **Toolbar** | Undo/redo, paste, the cards (Parts, Grid, Sheets, Netlist, ERC), Print; selection actions (rotate, mirror, Fields, duplicate, copy, delete) are on the **context strip** | Undo/redo, the cards, Grid, Update from Schematic, Board setup, DRC, plus the **Routing mode** `.mode-group` (Shove / Walkaround / Free, as icons) and 2D / 3D (icons); tool options and selection actions are on the **context strip** |
 | **Right side panel** | **Part picker**, modelled on the fork's 3D Design shape panel (see below) | Collapsible uppercase sections like the Laser workspace's LAYERS / LASER: LAYERS (rows with a coloured chip, name, visibility, active), PROPERTIES, NET CLASSES, DRC |
 | **Inspector** | Floating card at the top-right of the canvas, like the 3D Design inspector ("Box" card). It shows the selected Component's Reference designator, Value, MPN, Footprint and fields, and hides when nothing is selected | PROPERTIES section: the same Component fields, including **Footprint**, plus position, rotation, side and lock. A Footprint change from either inspector swaps the Footprint in place on the Board at once (ADR-0008) |
 | **Bottom chips** (like the Laser workspace's colour palette) | One chip per Sheet; click to switch | One chip per Copper layer (and silk/mask); click to set the active layer |
@@ -479,7 +479,7 @@ Everywhere (the Schematic, the Board and both Library editors), an item's **Prop
 
 A small toolbar over the canvas (`ui/contextStrip.js`) shows the options for the tool in use or the actions for what is selected. The main toolbar keeps only what always applies: undo and redo, paste, the cards, the grid, and the workspace's own commands. Delete, rotate, flip, lock, mirror and Fields are off it now.
 - **Board:**
-  - **Track style** (#109, always shown, whatever the tool, with no title to keep it short): **Bend** (the eight bend styles), **Width** for new tracks, **Mitre** (the length, then Straight or Round as icons of the corner they make) and the **Optimise** toggle. The bend style governs routing and track edits in Shove and Walkaround; Mitre also cuts new rectangles' corners.
+  - **Track style** (#109, always shown, whatever the tool; icons and fields only, no titles, to keep it short): the eight **bend** styles, the **width** for new tracks (a track-width icon and the box), **Mitre** (Straight or Round as icons of the corner they make, then the length) and the **Optimise** toggle. Every icon's tooltip names it. The bend style governs routing and track edits in Shove and Walkaround; Mitre also cuts new rectangles' corners.
   - **Route** (X): the via layer pair, on 4-layer boards (the Route strip's only option of its own).
   - **Rectangle** (B): how the corners will come out (from Mitre).
   - **Polygon** (P): straight or arc for the next side, and undo corner.

@@ -198,10 +198,10 @@ export class BoardEditor {
     this.widthIn = h('input', { class: 'input', type: 'number', min: '0.01', max: '20', step: '0.05', value: '', placeholder: 'class', 'aria-label': 'Track width (mm)' });
     this.widthIn.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') this.widthIn.blur(); });
     this.widthIn.addEventListener('change', () => { const v = parseFloat(this.widthIn.value); this.setRouteWidth(Number.isFinite(v) && v > 0 ? mm(v) : null); });
-    const widthBox = h('label', { class: 'chamfer-box', title: 'Track width (mm). A route starts at its net class\'s width; change it mid-route and the leg in progress and later legs take it (legs already fixed keep theirs). With no route in progress it sets the next route\'s width; empty: the net class\'s' }, h('span', {}, 'Width'), this.widthIn, h('em', {}, 'mm'));
+    const widthBox = h('label', { class: 'chamfer-box', title: 'Track width (mm). A route starts at its net class\'s width; change it mid-route and the leg in progress and later legs take it (legs already fixed keep theirs). With no route in progress it sets the next route\'s width; empty: the net class\'s' }, icon('trackWidth', 18), this.widthIn, h('em', {}, 'mm'));
     // T1, T8 (#104): the board's Optimise toggle, and optimising existing tracks now
     this.optimiseBtn = this._optimiseToggle();
-    const chamfer = h('label', { class: 'chamfer-box', title: 'Auto mitre (as Eagle\'s): Straight cuts bends of 90° or sharper back by this length and joins them at 45°; Round makes every bend an arc of this radius (#95). 0 for none' }, h('span', {}, 'Mitre'), this.chamferIn, h('em', {}, 'mm'));
+    const chamfer = h('label', { class: 'chamfer-box', title: 'Mitre length (as Eagle\'s auto mitre): Straight cuts bends of 90° or sharper back by this length and joins them at 45°; Round makes every bend an arc of this radius (#95); new rectangles\' corners too. 0 for none' }, this.chamferIn, h('em', {}, 'mm'));
     this.mitreSeg = h('div', { class: 'segmented corner-seg mitre-seg', role: 'radiogroup', 'aria-label': 'Mitre style' },
       ...[['straight', 'Straight', 'Straight: bends (and rectangle corners) are cut straight across, a chamfer'], ['round', 'Round', 'Round: bends (and rectangle corners) are rounded, an arc of the mitre length\'s radius (#95)']].map(([id, label, tip]) => h('button', { class: 'btn' + (id === this.mitre ? ' active' : ''), type: 'button', role: 'radio', 'aria-checked': String(id === this.mitre), 'aria-label': label, title: tip, dataset: { mitre: id }, onClick: () => this.setMitre(id) }, icon(id === 'round' ? 'mitreRound' : 'mitreStraight', 18))));
     // the Route tool's options pop up over the canvas while it is the tool (see attach)
@@ -212,7 +212,7 @@ export class BoardEditor {
     // K1 (#109): how tracks are drawn and redrawn (routing, Shove / Walkaround edits) and how
     // rectangle corners are cut: always shown, wherever the user docks it
     this.styleToolbar = new Toolbar({ label: 'Track style', place: 'board.style', rank: 1, cls: 'style-strip',
-      items: [h('span', { class: 'tool-strip-label strip-sub' }, 'Bend'), this.cornerSeg, h('span', { class: 'sep' }), widthBox, h('span', { class: 'sep' }), chamfer, this.mitreSeg, h('span', { class: 'sep' }), this.optimiseBtn] });
+      items: [this.cornerSeg, h('span', { class: 'sep' }), widthBox, h('span', { class: 'sep' }), this.mitreSeg, chamfer, h('span', { class: 'sep' }), this.optimiseBtn] });
     this.styleStrip = this.styleToolbar.el;
     // the Route tool's own options: the via layer pair (4-layer boards)
     this.routeToolbar = new Toolbar({ label: 'Routing options', place: 'board.route', rank: 2, cls: 'route-strip', hidden: true,
@@ -230,8 +230,11 @@ export class BoardEditor {
       free: 'Free routing mode: tracks go where you draw them; collisions with other nets show in red',
     };
     this.modeBtn = {};
+    // icons only (#109): the name leads the tooltip and is what's spoken
+    const icons = { shove: 'modeShove', walkaround: 'modeWalk', free: 'modeFree' };
     for (const [id, label] of ROUTE_MODES) {
-      this.modeBtn[id] = button({ label, title: tips[id], onClick: () => this.setRouteMode(id) });
+      this.modeBtn[id] = button({ icon: icons[id], title: tips[id], onClick: () => this.setRouteMode(id) });
+      this.modeBtn[id].setAttribute('aria-label', label);
       this.modeBtn[id].dataset.mode = id;
       this.modeBtn[id].setAttribute('role', 'radio');
     }

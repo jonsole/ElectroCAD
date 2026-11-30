@@ -145,6 +145,12 @@ const P = {
   optimise: 'M3 15h18M8 12v6M16 12v6M17 3l1 2 2 1-2 1-1 2-1-2-2-1 2-1z',
   ripup: 'M3 20v-5l4-4M17 7h4M10 10l1-1M13 8h1M16 15l4 4M20 15l-4 4',
   // Eagle's bend styles (#91), from the bottom left to the top right
+  // routing modes: Shove (the other track bumped aside), Walkaround (round an obstacle), Free (straight through)
+  modeShove: 'M3 7h18M3 13h5l2.500 4h3l2.500-4h5',
+  modeWalk: 'M3 17h4l3-6h4l3 6h4M12 16a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3z',
+  modeFree: 'M4 20 20 4M9 13a3 3 0 1 0 6 0 3 3 0 0 0-6 0z',
+  // a track's width: its two edges, an arrow across between them
+  trackWidth: 'M3 6h18M3 18h18M12 8.500v7M10 10.500l2-2 2 2M10 13.500l2 2 2-2',
   // Mitre's corner styles (#95): a bend cut straight across, and one rounded
   mitreStraight: 'M4 19h6l9-9V4',
   mitreRound: 'M4 19h6a9 9 0 0 0 9-9V4',
