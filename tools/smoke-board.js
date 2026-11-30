@@ -24,13 +24,17 @@ check('empty-hint', /No board yet/.test(ws.hint.textContent), ws.hint.textConten
 check('stack-4', board().stack.copper === 4);
 check('panel-4', [...document.querySelectorAll('[data-ws="board"] .ll-row')].some((r) => r.dataset.layer === 'In2.Cu'));
 check('chips-4', [...ws.chipStrip.querySelectorAll('.chip')].map((c) => c.dataset.layer).join() === 'F.Cu,In1.Cu,In2.Cu,B.Cu,Edge.Cuts');
-// rounded rectangle 0,0 – 50,40 with 3 mm corners
+// rounded rectangle 0,0 – 50,40 with 3 mm corners: Mitre in the Track style toolbar sets them (#109)
 key('b');
-const r = document.querySelector('[data-ws="board"] input[aria-label="Corner radius"]');
+const r = document.querySelector('[data-ws="board"] .style-strip input[aria-label="Mitre (mm)"]');
 r.value = '3'; r.dispatchEvent(new Event('change'));
+document.querySelector('[data-ws="board"] .style-strip [data-mitre="round"]').click();
 check('active-edge', ed.activeLayer === 'Edge.Cuts');
 click(0, 0); click(50, 40);
 check('rounded', board().outline.length === 8 && board().outline.filter((s) => s.type === 'arc').length === 4, board().outline.length);
+// back to no mitre, straight (what later routing expects)
+r.value = '0'; r.dispatchEvent(new Event('change'));
+document.querySelector('[data-ws="board"] .style-strip [data-mitre="straight"]').click();
 check('closed', /Outline closed · 50 × 40 mm/.test(document.querySelector('[data-ws="board"] .outline-state').textContent));
 // a hole
 key('c'); click(10, 10); click(11.5, 10);

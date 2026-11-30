@@ -37,7 +37,10 @@ check('free-mode', ed.routeMode === 'free');
 const strip = document.querySelector('[data-ws="board"] .route-strip');
 check('strip-hidden', strip.hidden && !document.querySelector('[data-ws="board"] .toolbar .corner-seg'));
 key('x');
-check('strip-shown', !strip.hidden && strip.contains(document.querySelector('[data-ws="board"] .corner-seg')));
+// the bends are in the Track style toolbar, shown whatever the tool (#109); a 2-layer board's
+// Route strip has nothing of its own to show
+const style = document.querySelector('[data-ws="board"] .style-strip');
+check('strip-shown', !style.hidden && style.contains(document.querySelector('[data-ws="board"] .corner-seg')) && strip.hidden);
 key('Escape');
 check('strip-hides', strip.hidden);
 // 90° with a 1 mm chamfer

@@ -778,6 +778,30 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .tool-strip.moving { cursor: grabbing; opacity: .95; }
 .tool-strip.moving .strip-grip { cursor: grabbing; }
 .strip-body { display: flex; align-items: center; gap: inherit; flex-wrap: wrap; }
+/* docked toolbars (#109): each edge of a canvas holds a row (top, bottom) or a column (left,
+   right) of toolbars; the dock itself lets clicks through to the canvas */
+.strip-dock { position: absolute; z-index: 12; display: flex; gap: 6px; pointer-events: none; }
+.strip-dock > .tool-strip { position: static; pointer-events: auto; max-width: none; }
+.strip-dock.dock-top { top: 30px; left: 30px; right: 8px; flex-flow: row wrap; align-items: flex-start; }
+.strip-dock.dock-bottom { bottom: 8px; left: 30px; right: 8px; flex-flow: row wrap; align-items: flex-end; }
+.strip-dock.dock-left { top: 30px; left: 30px; bottom: 8px; flex-flow: column wrap; align-items: flex-start; }
+.strip-dock.dock-right { top: 30px; right: 8px; bottom: 8px; flex-flow: column wrap; align-items: flex-end; }
+.tool-strip.vertical { flex-direction: column; align-items: stretch; padding: 8px 5px 6px; }
+.tool-strip.vertical .strip-body { flex-direction: column; align-items: stretch; }
+.tool-strip.vertical .sep { width: auto; height: 1px; margin: 2px 0; }
+.tool-strip.vertical .segmented { flex-direction: column; }
+.tool-strip.vertical .corner-seg:not(.mitre-seg) { display: grid; grid-template-columns: 1fr 1fr; }
+.tool-strip.vertical .chamfer-box, .tool-strip.vertical .strip-field { flex-direction: column; align-items: flex-start; gap: 2px; margin-left: 0; }
+.tool-strip.vertical .tool-strip-label { white-space: normal; text-align: center; }
+.tool-strip.vertical .strip-grip { flex-direction: column; align-self: center; margin: -4px 0 0; padding: 0 0 4px; }
+.tool-strip.vertical .strip-grip i { width: 14px; height: 2px; }
+/* where a toolbar being dragged would dock */
+.dock-hint { position: absolute; z-index: 11; display: none; pointer-events: none; background: var(--accent-soft); border: 2px dashed var(--accent); border-radius: 8px; }
+.dock-hint.on { display: block; }
+.dock-hint.dock-top { top: 24px; left: 24px; right: 2px; height: 44px; }
+.dock-hint.dock-bottom { bottom: 2px; left: 24px; right: 2px; height: 44px; }
+.dock-hint.dock-left { top: 24px; bottom: 2px; left: 24px; width: 52px; }
+.dock-hint.dock-right { top: 24px; bottom: 2px; right: 2px; width: 52px; }
 .strip-field:has(:disabled) { opacity: .45; }
 .strip-field :disabled { cursor: not-allowed; }
 .strip-btn:disabled { opacity: .4; cursor: not-allowed; }

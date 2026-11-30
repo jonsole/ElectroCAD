@@ -62,10 +62,12 @@ const arc = (start, mid, end) => ({ type: 'arc', start, mid, end, layer: 'Edge.C
  * A rectangle from two corners, with corners rounded to `radius` (0 for square). Square ones are
  * a single rect shape; rounded ones are four lines and four quarter arcs.
  */
-export function rectOutline(a, b, radius = 0) {
+export function rectOutline(a, b, radius = 0, style = 'round') {
   const x0 = Math.min(a[0], b[0]), y0 = Math.min(a[1], b[1]), x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]);
   const r = Math.max(0, Math.min(radius, (x1 - x0) / 2, (y1 - y0) / 2));
   if (!r) return [{ type: 'rect', a: [x0, y0], b: [x1, y1], layer: 'Edge.Cuts' }];
+  // `style` 'straight': each corner cut straight across (a chamfer) by r, as Mitre does (#109)
+  if (style === 'straight') return closedLines(rectRing(a, b, r, 'straight'));
   const k = Math.round(r * (1 - Math.SQRT1_2)); // a corner arc's midpoint, inset from the corner
   return [
     line([x0 + r, y0], [x1 - r, y0]), arc([x1 - r, y0], [x1 - k, y0 + k], [x1, y0 + r]),
@@ -73,6 +75,27 @@ export function rectOutline(a, b, radius = 0) {
     line([x1 - r, y1], [x0 + r, y1]), arc([x0 + r, y1], [x0 + k, y1 - k], [x0, y1 - r]),
     line([x0, y1 - r], [x0, y0 + r]), arc([x0, y0 + r], [x0 + k, y0 + k], [x0 + r, y0]),
   ];
+}
+
+const closedLines = (ring) => ring.map((q, i) => line(q, ring[(i + 1) % ring.length])).filter((l) => l.pts[0][0] !== l.pts[1][0] || l.pts[0][1] !== l.pts[1][1]);
+
+/**
+ * A rectangle from corner a to corner b as a ring of points, its corners cut by Mitre (#109):
+ * 'straight' cuts each corner across by `r` (a chamfer), 'round' rounds it with radius `r` (the arc
+ * as `n` short pieces); 0 leaves them square. Clockwise on screen from the top-left.
+ */
+export function rectRing(a, b, r = 0, style = 'round', n = 8) {
+  const x0 = Math.min(a[0], b[0]), y0 = Math.min(a[1], b[1]), x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]);
+  r = Math.max(0, Math.min(r, (x1 - x0) / 2, (y1 - y0) / 2));
+  if (!r) return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  // each corner: its centre (inset by r) and the angle its arc starts at
+  const corners = [[x1 - r, y0 + r, -Math.PI / 2], [x1 - r, y1 - r, 0], [x0 + r, y1 - r, Math.PI / 2], [x0 + r, y0 + r, Math.PI]];
+  const out = [];
+  for (const [cx, cy, a0] of corners) {
+    const k = style === 'straight' ? 1 : n;
+    for (let i = 0; i <= k; i++) { const t = a0 + (Math.PI / 2) * (i / k); out.push([Math.round(cx + r * Math.cos(t)), Math.round(cy + r * Math.sin(t))]); }
+  }
+  return out.filter((q, i) => !i || q[0] !== out[i - 1][0] || q[1] !== out[i - 1][1]);
 }
 
 export const circleOutline = (c, r) => [{ type: 'circle', c, r: Math.round(r), layer: 'Edge.Cuts', fill: 'none' }];

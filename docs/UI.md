@@ -349,7 +349,7 @@ The Board tab (#15) edits the board's layer stack and its Outline. Footprints, T
   - Visibility is remembered per browser.
 - **Bottom chips:** the copper layers and Edge; click one to make it the active layer.
 - **Outline tools** (on the palette, below the routing tools). Picking one makes Edge.Cuts the active layer. Everything snaps to the 0.5 mm grid.
-  - **B, Outline rectangle:** click two corners. **Corner radius** in PROPERTIES rounds the corners of new rectangles; a rounded rectangle is stored as four lines and four arcs.
+  - **B, Outline rectangle:** click two corners. **Mitre** in the Track style toolbar cuts the corners of new rectangles (#109): Straight cuts them across (stored as eight lines), Round rounds them (stored as four lines and four arcs), 0 leaves them square. The drawing-layer Rectangle follows Mitre too; a cut or rounded one is stored as a polygon.
   - **P, Outline polygon:** click each corner. **A** makes the next side an arc: click a point it passes through, then where it ends. **Backspace** removes the last corner. Clicking the first corner closes the polygon; a ring marks it under the cursor.
   - **C, Circle:** click the centre, then the edge. Use it for a round board or a mounting hole.
   - The shape follows the cursor as a dashed preview. **Esc** cancels it, and a second Esc returns to Select.
@@ -477,10 +477,11 @@ Everywhere (the Schematic, the Board and both Library editors), an item's **Prop
 
 ## Context strips
 
-A small floating toolbar at the top of the canvas (`ui/contextStrip.js`, styled like the routing strip) shows the options for the tool in use or the actions for what is selected. The main toolbar keeps only what always applies: undo and redo, paste, the cards, the grid, and the workspace's own commands. Delete, rotate, flip, lock, mirror and Fields are off it now.
+A small toolbar over the canvas (`ui/contextStrip.js`) shows the options for the tool in use or the actions for what is selected. The main toolbar keeps only what always applies: undo and redo, paste, the cards, the grid, and the workspace's own commands. Delete, rotate, flip, lock, mirror and Fields are off it now.
 - **Board:**
-  - **Route** (X): the routing strip (corners, chamfer, the via layer pair).
-  - **Rectangle** (B): corner radius.
+  - **Track style** (#109, always shown, whatever the tool): **Bend** (the eight bend styles), **Width** for new tracks, **Mitre** (length, Straight or Round) and the **Optimise** toggle. The bend style governs routing and track edits in Shove and Walkaround; Mitre also cuts new rectangles' corners.
+  - **Route** (X): the via layer pair, on 4-layer boards (the Route strip's only option of its own).
+  - **Rectangle** (B): how the corners will come out (from Mitre).
   - **Polygon** (P): straight or arc for the next side, and undo corner.
   - **Zone** (Z): the layer, and the new zone's net (from the first corner, none, or a chosen net). **Close** appears once there are three corners.
   - **Footprints selected:**
@@ -498,7 +499,10 @@ A small floating toolbar at the top of the canvas (`ui/contextStrip.js`, styled 
 
 The strip rebuilds only when its context changes, so a field being typed in keeps its focus. Clicks on it don't reach the canvas.
 
-**Moving a strip:** drag the grip at its left end (three vertical bars) to move the strip anywhere over the canvas. It stays there, kept inside the canvas, and is remembered per editor; on the Board the routing strip shares the place. Double-click the grip to put it back at the top left.
+**Moving and docking a toolbar** (#109, K3): drag the grip at its left end (three bars) to move it.
+- **Docked:** drop it near an edge of the canvas (the edge lights up) and it docks there. The toolbars docked at one edge sit side by side, in the order they were dropped; on the left and right edges they stand up vertically.
+- **Floating:** drop it anywhere else and it floats there, kept inside the canvas.
+- **Remembered:** each toolbar's place (dock and order, or position) is remembered per editor. Double-clicking the grip sends it back to its first place: docked at the top, the context strip first, then Track style, then Route.
 
 ## Routing and editing tracks
 
@@ -508,7 +512,7 @@ How copper is created and edited on the Board, as agreed in **#96** (modelled on
 
 The **routing mode** (the Shove / Walkaround / Free group at the right of the Board toolbar; remembered) governs editing as well as routing:
 - **Free:** geometry stretches and moves at any angle, as in Eagle. Other nets' copper is ignored; collisions show red.
-- **Shove / Walkaround:** geometry that has to change shape is redrawn with the **current bend style** (the routing strip's Bend). Shove pushes other nets' tracks and vias aside; Walkaround stops an edit at the last position that keeps clearance.
+- **Shove / Walkaround:** geometry that has to change shape is redrawn with the **current bend style** (Bend in the Track style toolbar). Shove pushes other nets' tracks and vias aside; Walkaround stops an edit at the last position that keeps clearance.
 - Pads, copper drawings and **locked** copper (Locked, in a track's or via's Properties) never move.
 
 ### Route tool (X)
@@ -516,9 +520,9 @@ The **routing mode** (the Shove / Walkaround / Free group at the right of the Bo
 - **R1 Start:** click a pad on the active copper layer (a through-hole pad is on every layer; pick the layer in Layers or with the bottom chips). Or start on copper that already carries a net (#87, #89): a via (on every layer), a track end on the active layer, or a point along a track (a T-junction; the track is split there on commit). Or click an **airwire** (#90): the route starts at its nearer end, switching the active layer to that end's if it's only on another layer (a toast says so), and the far end is ringed as the target. The route takes the copper's net. A route started from a track end sets off the way that track was going.
 - **R2 Corners:** a click fixes the leg to the pointer. Points snap to the grid (the Alt grid while Alt is held), or within the snap distance onto pad centres, via centres and the route's net's track ends. Freehand isn't snapped.
 - **R3 Bend styles:** see Routing options. **Right-click** (always, with the Route tool) goes to the next style, **Shift+right-click** to the previous. **/** swaps to the mirrored style and holds it for the leg in progress. After a click, the next leg sets off the way the track was going (along its last segment, or an arc's tangent) where the style allows, as schematic wires do; otherwise the style's own order applies.
-- **R4 Width:** the routing strip's Width box. A route starts at its net class's width; changing it mid-route applies to the leg in progress and later legs (fixed legs keep theirs, so a route can mix widths). With no route in progress it sets the next route's width (empty: the net class's). DRC's width rule still checks it.
+- **R4 Width:** the Track style toolbar's Width box. A route starts at its net class's width; changing it mid-route applies to the leg in progress and later legs (fixed legs keep theirs, so a route can mix widths). With no route in progress it sets the next route's width (empty: the net class's). DRC's width rule still checks it.
 - **R5 Square at pads:** with 45° styles a track never leaves or enters a pad at 45°: its first run out of the start pad, and its last run into a pad of its net under the pointer, go straight along the pad's axes, bending a track width beyond the pad's edge (**/** chooses which axis it leaves along). Walkaround keeps the rule.
-- **R6 Layers:** **V** fixes the leg to the pointer, drops a **through via** there (ADR-0015) and carries on from it on the other layer of the **layer pair**; the active layer follows. On a 4-layer board the routing strip adds **V switches: A ↔ B** to choose the pair. Vias take their size from the net class. The middle button pans.
+- **R6 Layers:** **V** fixes the leg to the pointer, drops a **through via** there (ADR-0015) and carries on from it on the other layer of the **layer pair**; the active layer follows. On a 4-layer board the Route strip adds **V switches: A ↔ B** to choose the pair. Vias take their size from the net class. The middle button pans.
 - **R7 Finish:** a click on copper of the net (a pad, a via, a track end or a point along a track; what a click would finish on is ringed) commits the route, and the tool waits for the next start. **Double-click** or **Enter** ends the route at its last fixed corner, also staying in the tool.
 - **R8 Esc:** while routing, ends the route (its fixed corners kept, the leg to the pointer dropped) and stays in Route. With no route in progress, Esc goes to Select.
 - **R9 Undo:** while routing, **Ctrl+Z**, **Backspace** and the toolbar's Undo take back the last leg (a freehand stretch whole), or the last via and back to the layer before, down to the route's start, and routing carries on; redo waits until the route is done. A committed route, with anything it shoved, is one undo step.
@@ -534,7 +538,7 @@ A strip at the top of the canvas while the Route tool is active (remembered per 
 - **Width** (mm): R4.
 - **Mitre** (mm) and **Straight | Round** (#95): Straight (Eagle's negative mitre) cuts every bend of 90° or sharper back by that length and joins it at 45°; Round (Eagle's positive mitre) makes every bend an arc of that radius tangent to both segments. It shrinks where a segment is too short (at most half of one); 0 for none. Freehand strokes are only chamfered; arc ends are left as they are.
 - **V switches** (4-layer boards): R6.
-- **Optimise** (#104, T1–T8, Eagle's optimizing): an icon toggle (lit while on), in the routing strip and in every Select strip (with nothing selected the Select tool shows a strip of its own for it), saved with the board (on by default; a board without the setting counts as on; changing it is an undo step). While it's on, every copper edit (a route, a drag, a footprint or group move, rotate or flip, rip-up, delete, a width or layer change) tidies the tracks it touched, in the same undo step: at a **free join** (two track ends meeting on a layer with no other track, no via and no pad there), two segments of one net, layer and width merge when they run on in a straight line (T3), fold back on themselves (T5: the spike goes) or are arcs of one circle turning the same way (T6); zero-length segments go (T4). Locked tracks are never touched (T7). **Optimise tracks** (the right-click menu: on empty canvas for every track, on selected tracks for those) does it now to the selected tracks, or every track with none selected, as one undo step whatever the toggle says (T8).
+- **Optimise** (#104, T1–T8, Eagle's optimizing): an icon toggle (lit while on) in the Track style toolbar (#109), saved with the board (on by default; a board without the setting counts as on; changing it is an undo step). While it's on, every copper edit (a route, a drag, a footprint or group move, rotate or flip, rip-up, delete, a width or layer change) tidies the tracks it touched, in the same undo step: at a **free join** (two track ends meeting on a layer with no other track, no via and no pad there), two segments of one net, layer and width merge when they run on in a straight line (T3), fold back on themselves (T5: the spike goes) or are arcs of one circle turning the same way (T6); zero-length segments go (T4). Locked tracks are never touched (T7). **Optimise tracks** (the right-click menu: on empty canvas for every track, on selected tracks for those) does it now to the selected tracks, or every track with none selected, as one undo step whatever the toggle says (T8).
 
 ### Routing modes in detail
 

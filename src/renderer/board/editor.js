@@ -10,7 +10,7 @@ import { mm, toMm } from '../core/units.js';
 import {
   boardLayers, setCopperLayers, setThickness, BOARD_THICKNESSES, LAYER_HELP, copperLayerNames,
   GRID_CHOICES, gridLabel, setGrid, snapToGrid,
-  rectOutline, circleOutline, polygonOutline, checkOutline, outlineBounds, hitOutline, moveOutline,
+  rectOutline, rectRing, circleOutline, polygonOutline, checkOutline, outlineBounds, hitOutline, moveOutline,
 } from '../core/board.js';
 import { drawBoard, drawLabels, drawBoardDrawings } from './render.js';
 import { openAnnotateDialog } from './annotate-dialog.js';
@@ -92,7 +92,6 @@ export class BoardEditor {
     this.tool = 'select';
     this.activeLayer = 'F.Cu';
     this.hidden = new Set(pref.get('boardHidden', []));
-    this.radius = mm(pref.get('boardCornerRadius', 0));
     this.selection = new Set(); // indices into board.outline
     this.fpSel = new Set();     // ids of selected board Footprints
     this.netSel = new Set();    // Net names (as on the Board) selected by double-clicking a pad
@@ -111,6 +110,11 @@ export class BoardEditor {
     this.bend = bendFromPref(pref.get('boardBend', pref.get('boardCorner', 1))); // Eagle's bend style (#91, BENDS)
     this.chamfer = mm(pref.get('boardChamfer', 0));         // Eagle-style auto mitre length (0: none)
     this.mitre = pref.get('boardMitre', 'straight');        // 'straight' (chamfer) | 'round' (#95)
+    // K2 (#109): Mitre now cuts rectangle corners too; the outline tool's old Corner radius, if
+    // set and no Mitre is, becomes a round Mitre of that length the first time
+    const oldRadius = pref.get('boardCornerRadius', 0);
+    if (oldRadius > 0 && pref.get('boardChamfer', null) == null) { this.chamfer = mm(oldRadius); this.mitre = 'round'; pref.set('boardChamfer', oldRadius); pref.set('boardMitre', 'round'); }
+    if (oldRadius) pref.set('boardCornerRadius', 0);
     this.rotStep = pref.get('boardRotStep', 90);           // degrees R and the strip's rotate buttons turn by
     this.zoneNet = 'auto';                                 // the Zone tool's net: 'auto' (from the first corner), '' or a name
     this.strip = new ContextStrip('Tool options and selection actions', 'board');
@@ -205,8 +209,13 @@ export class BoardEditor {
     this.pairSel.addEventListener('change', () => { this.pair = this.pairSel.value.split('|'); pref.set('boardLayerPair', this.pair); if (this.route) this.route = { ...this.route, pair: this.pair }; });
     this.pairSel.addEventListener('keydown', (e) => e.stopPropagation());
     this.pairBox = h('label', { class: 'chamfer-box pair-box' }, h('span', {}, 'V switches'), this.pairSel);
+    // K1 (#109): how tracks are drawn and redrawn (routing, Shove / Walkaround edits) and how
+    // rectangle corners are cut: always shown, wherever the user docks it
+    this.styleStrip = h('div', { class: 'tool-strip style-strip', role: 'toolbar', 'aria-label': 'Track style' },
+      stripLabel('Track style', 'route'), stripSep(), h('span', { class: 'tool-strip-label strip-sub' }, 'Bend'), this.cornerSeg, h('span', { class: 'sep' }), widthBox, h('span', { class: 'sep' }), chamfer, this.mitreSeg, h('span', { class: 'sep' }), this.optimiseBtn);
+    // the Route tool's own options: the via layer pair (4-layer boards)
     this.routeStrip = h('div', { class: 'tool-strip route-strip', role: 'toolbar', 'aria-label': 'Routing options', hidden: true },
-      stripLabel('Route', 'route'), stripSep(), h('span', { class: 'tool-strip-label strip-sub' }, 'Bend'), this.cornerSeg, h('span', { class: 'sep' }), widthBox, h('span', { class: 'sep' }), chamfer, this.mitreSeg, h('span', { class: 'sep' }), this.optimiseBtn, h('span', { class: 'sep pair-sep' }), this.pairBox);
+      stripLabel('Route', 'route'), h('span', { class: 'sep pair-sep' }), this.pairBox);
     // delete, rotate, flip and lock live on the context strip over the canvas, with what they act on
     return [this.btn.undo, this.btn.redo, h('span', { class: 'sep' }), ...this.cards.buttons(), this.gridCard.button];
   }
@@ -670,11 +679,11 @@ export class BoardEditor {
     }
     if (this.toolBtn) for (const [id, b] of Object.entries(this.toolBtn)) b.classList.toggle('active', this.tool === id);
     if (this.routeStrip) {
-      const wasHidden = this.routeStrip.hidden;
-      this.routeStrip.hidden = this.tool !== 'route';
-      if (wasHidden && !this.routeStrip.hidden) placeStrip(this.routeStrip, 'board');
-      // layer pairs: only a 4-layer board has a choice
+      // layer pairs: only a 4-layer board has a choice, so only it has a Route strip (K1, #109)
       const pairs = layerPairs(this.board.stack.copper), four = this.board.stack.copper === 4;
+      const wasHidden = this.routeStrip.hidden;
+      this.routeStrip.hidden = this.tool !== 'route' || !four;
+      if (wasHidden && !this.routeStrip.hidden) placeStrip(this.routeStrip, 'board.route', 2);
       this.pairBox.hidden = !four; this.routeStrip.querySelector('.pair-sep').hidden = !four;
       const cur = (this.pair && pairs.some((q) => q.join('|') === this.pair.join('|')) ? this.pair : pairs[0]).join('|');
       if (this.pairSel.options.length !== pairs.length) this.pairSel.replaceChildren(...pairs.map((q) => h('option', { value: q.join('|') }, q.join(' ↔ '))));
@@ -704,7 +713,7 @@ export class BoardEditor {
     const p = this.pts;
     let t;
     switch (this.tool) {
-      case 'outline': t = p ? 'Outline rectangle: click the opposite corner · Esc cancel' : `Outline rectangle: click a corner${this.radius ? ` (corners rounded ${fmt(this.radius)} mm)` : ''} · set Corner radius in Properties`; break;
+      case 'outline': t = p ? 'Outline rectangle: click the opposite corner · Esc cancel' : `Outline rectangle: click a corner${this._cornerNote()} · Mitre in Track style cuts the corners`; break;
       case 'polygon': t = !p ? 'Outline polygon: click the first corner'
         : this.arcNext ? (p.mid ? 'Arc: click where it ends' : 'Arc: click a point the side passes through · A for a straight side')
           : 'Outline polygon: click the next corner · A arc side · Backspace undo corner · click the first corner to close · Esc cancel'; break;
@@ -719,7 +728,7 @@ export class BoardEditor {
       case 'origin': t = 'Grid origin: click where the grid, rulers and coordinates should measure from (outline corners attract it) · Esc back to Select'; break;
       case 'text': t = `Text on ${this.drawLayer}: click to place "${String(this.drawText || '').trim() || 'TEXT'}" (set the text, size and layer in the strip) · Esc back to Select`; break;
       case 'gline': t = this.pts?.line ? `Line on ${this.drawLayer}: click the next point · double-click or Enter to finish · Backspace undo point · Esc cancel` : `Line on ${this.drawLayer}: click the first point`; break;
-      case 'grect': t = this.pts ? 'Rectangle: click the opposite corner · Esc cancel' : `Rectangle on ${this.drawLayer}: click a corner`; break;
+      case 'grect': t = this.pts ? 'Rectangle: click the opposite corner · Esc cancel' : `Rectangle on ${this.drawLayer}: click a corner${this._cornerNote()}`; break;
       case 'gcircle': t = this.pts ? 'Circle: click a point on the edge · Esc cancel' : `Circle on ${this.drawLayer}: click the centre`; break;
       case 'measure': t = this.measure && !this.measure.done ? 'Measure: click the second point' : 'Measure: click two points · Esc to stop'; break;
       default: t = this.drawSel.size
@@ -915,6 +924,9 @@ export class BoardEditor {
   _showOptimise() { if (this.optimiseBtn) { const fresh = this._optimiseToggle(); this.optimiseBtn.className = fresh.className; this.optimiseBtn.title = fresh.title; this.optimiseBtn.setAttribute('aria-pressed', fresh.getAttribute('aria-pressed')); } }
 
   /** T1: the Optimise toggle, an icon lit while it's on (in the routing strip and the Select strips). */
+  /** How new rectangles' corners come out (Mitre, K2 #109), for the hints. */
+  _cornerNote() { return this.chamfer ? ` (corners ${this.mitre === 'round' ? 'rounded' : 'cut'} ${fmt(this.chamfer)} mm)` : ''; }
+
   _optimiseToggle() {
     const on = this.board?.optimise !== false;
     const b = button({ icon: 'optimise', cls: 'btn-ghost strip-btn optimise-toggle' + (on ? ' active' : ''), title: `Optimise tracks: ${on ? 'on' : 'off'} (saved with the board). After each copper edit, straight runs of one net, layer and width are merged, arcs of one circle joined, and zero-length pieces and doubled-back spikes removed; never at a via, a pad or a junction, and locked tracks are left alone. Click to turn it ${on ? 'off' : 'on'}. To tidy existing tracks now: right-click → Optimise tracks`, onClick: () => this.setOptimise(this.board.optimise === false) });
@@ -1358,11 +1370,13 @@ export class BoardEditor {
     watchAlt(ws, (on) => this.setAlt(on));
     this.gridCard.mount(ws);
     this.cards.mount(ws);
-    ws.view.el.append(this.routeStrip);
-    this.routeStrip.prepend(stripGrip(this.routeStrip, 'board')); // moves with the context strip: one place per editor
+    // the toolbars over the canvas, each docked or floating where the user left it (K3, #109)
     this.strip.mount(ws.view.el);
-    ws.view.el.addEventListener('strip-moved', () => { placeStrip(this.strip.el, 'board'); placeStrip(this.routeStrip, 'board'); });
-    this.routeStrip.addEventListener('pointerdown', (e) => e.stopPropagation());
+    ws.view.el.append(this.styleStrip, this.routeStrip);
+    this.styleStrip.prepend(stripGrip(this.styleStrip, 'board.style'));
+    this.routeStrip.prepend(stripGrip(this.routeStrip, 'board.route'));
+    for (const el of [this.styleStrip, this.routeStrip]) for (const ev of ['pointerdown', 'mousedown', 'dblclick', 'wheel']) el.addEventListener(ev, (e) => e.stopPropagation(), { passive: ev === 'wheel' });
+    placeStrip(this.strip.el, 'board', 0); placeStrip(this.styleStrip, 'board.style', 1); placeStrip(this.routeStrip, 'board.route', 2);
     c.addEventListener('pointercancel', up);
     c.addEventListener('pointerleave', () => { if (this.tool !== 'select') { this.cursor = null; ws.view.invalidate(); } });
     this.refresh();
@@ -2047,8 +2061,8 @@ export class BoardEditor {
     if (!this.ws || t === 'route') { s.hide(); return; }
     const copper = copperLayerNames(this.board.stack.copper);
     if (t === 'outline') {
-      s.show(`outline|${this.radius}`, () => [stripLabel('Rectangle', 'outline'), stripSep(),
-        stripNumber({ label: 'Corner radius', value: fmt(this.radius), unit: 'mm', onSet: (v) => { this.radius = mm(Math.max(0, v)); pref.set('boardCornerRadius', toMm(this.radius)); this.refresh(); }, title: 'Round the corners of new rectangles (0 for square)' })]);
+      s.show(`outline|${this.chamfer}|${this.mitre}`, () => [stripLabel('Rectangle', 'outline'), stripSep(),
+        h('span', { class: 'tool-strip-label strip-sub', title: 'Set by Mitre in the Track style toolbar (#109)' }, this.chamfer ? `Corners ${this.mitre === 'round' ? 'rounded' : 'cut'} ${fmt(this.chamfer)} mm` : 'Square corners')]);
       return;
     }
     if (t === 'polygon') {
@@ -2102,7 +2116,7 @@ export class BoardEditor {
         stripButton({ icon: 'rotateLeft', title: `Rotate ${this.rotStep}° anticlockwise (R)`, onClick: () => this.rotateSel(this.rotStep) }),
         stripButton({ icon: 'rotateRight', title: `Rotate ${this.rotStep}° clockwise (Shift+R)`, onClick: () => this.rotateSel(-this.rotStep) }),
         stripButton({ icon: 'flip', label: 'Flip', title: 'Flip to the other side (F)', onClick: () => this.flipSel() }),
-        stripSep(), del(drawings.length === 1 ? 'Delete' : 'Delete them'), stripSep(), this._optimiseToggle(), propsBtn()]);
+        stripSep(), del(drawings.length === 1 ? 'Delete' : 'Delete them'), stripSep(), propsBtn()]);
       return;
     }
     if (fps.length) {
@@ -2119,7 +2133,7 @@ export class BoardEditor {
         stripSep(),
         stripButton({ icon: 'flip', label: 'Flip', title: locked ? 'Locked: unlock to flip' : `Flip to the ${one?.side === 'B' ? 'front' : 'other side'} (F)`, disabled: locked, onClick: () => this.flipSel() }),
         stripButton({ icon: locked ? 'unlock' : 'lock', label: locked ? 'Unlock' : 'Lock', active: locked, title: `${locked ? 'Unlock' : 'Lock'}: a locked footprint doesn't move (L)`, onClick: () => this.lockSel() }),
-        stripSep(), this._optimiseToggle(), propsBtn()]);
+        stripSep(), propsBtn()]);
       return;
     }
     if (tracks.length || vias.length) {
@@ -2134,7 +2148,7 @@ export class BoardEditor {
         vias.length ? stripNumber({ label: '', value: one(vias, 'diameter') == null ? null : fmt(one(vias, 'diameter')), placeholder: 'mixed', unit: 'mm', step: '0.05', min: '0.1', width: 56, title: 'Via diameter (mm)', onSet: (v) => { try { this.app.edit('Via diameter', (p) => setViaSize(p, vids, { diameter: mm(v) })); } catch (e) { toast(e.message, 'error', 3000); } } }) : null,
         stripSep(),
         stripButton({ icon: 'wire', label: 'Connection', title: 'Select the whole connection: every track and via joined to these (U)', onClick: () => this.selectConnection() }),
-        del('Delete'), stripSep(), this._optimiseToggle(), propsBtn()]);
+        del('Delete'), stripSep(), propsBtn()]);
       return;
     }
     if (zones.length) {
@@ -2148,16 +2162,15 @@ export class BoardEditor {
         z ? stripSelect({ label: 'Layer', value: z.layer, options: copper.map((l) => [l, l]), onSet: (v) => set(`Zone to ${v}`, (q) => { q.layer = v; }) }) : null,
         z ? stripNumber({ label: 'Priority', value: z.priority, step: '1', min: '0', width: 48, onSet: (v) => set('Zone priority', (q) => { q.priority = Math.max(0, Math.round(v)); }) }) : null,
         z ? stripSegmented({ label: 'Pads', value: z.connect === 'solid' ? 'solid' : 'thermal', items: [['thermal', 'Thermal', 'Same-net pads join through thermal reliefs'], ['solid', 'Solid', 'Same-net pads are joined solid']], onPick: (id) => set(`Pads ${id}`, (q) => { q.connect = id; }) }) : null,
-        stripSep(), del(zones.length === 1 ? 'Delete the zone' : 'Delete the zones'), stripSep(), this._optimiseToggle(), propsBtn()]);
+        stripSep(), del(zones.length === 1 ? 'Delete the zone' : 'Delete the zones'), stripSep(), propsBtn()]);
       return;
     }
     if (shapes.length) {
       const kind = { rect: 'Rectangle', circle: 'Circle', line: 'Line', arc: 'Arc' };
-      s.show(`outline-sel|${this.board.optimise !== false}|${pOpen}|${[...this.selection].join()}`, () => [stripLabel(shapes.length === 1 ? `${kind[shapes[0].type] || 'Shape'} on Edge.Cuts` : `${shapes.length} outline shapes`, 'outline'), stripSep(), del('Delete'), stripSep(), this._optimiseToggle(), propsBtn()]);
+      s.show(`outline-sel|${this.board.optimise !== false}|${pOpen}|${[...this.selection].join()}`, () => [stripLabel(shapes.length === 1 ? `${kind[shapes[0].type] || 'Shape'} on Edge.Cuts` : `${shapes.length} outline shapes`, 'outline'), stripSep(), del('Delete'), stripSep(), propsBtn()]);
       return;
     }
-    // nothing selected: the Select tool's own strip, with the Optimise toggle (#104)
-    s.show(`select|${this.board.optimise !== false}`, () => [stripLabel('Select', 'select'), stripSep(), this._optimiseToggle()]);
+    s.hide(); // nothing selected: the Track style toolbar has Optimise (K1, #109)
   }
 
   // ---------------------------------------------------------------- DRC (#25)
@@ -2381,7 +2394,8 @@ export class BoardEditor {
       const a = this.pts[0];
       this.pts = null;
       const fill = this.drawFill ? { fill: 'outline' } : {};
-      if (t === 'grect' && a[0] !== p[0] && a[1] !== p[1]) this.addDrawing('Add rectangle', { type: 'rect', a: [Math.min(a[0], p[0]), Math.min(a[1], p[1])], b: [Math.max(a[0], p[0]), Math.max(a[1], p[1])], ...this._penWidth(), ...fill });
+      // its corners cut by Mitre (K2, #109): a plain rectangle when square, else a polygon
+      if (t === 'grect' && a[0] !== p[0] && a[1] !== p[1]) this.addDrawing('Add rectangle', this.chamfer ? { type: 'poly', pts: rectRing(a, p, this.chamfer, this.mitre), ...this._penWidth(), ...fill } : { type: 'rect', a: [Math.min(a[0], p[0]), Math.min(a[1], p[1])], b: [Math.max(a[0], p[0]), Math.max(a[1], p[1])], ...this._penWidth(), ...fill });
       else if (t === 'gcircle' && !same(a, p)) this.addDrawing('Add circle', { type: 'circle', c: a, r: Math.round(Math.hypot(p[0] - a[0], p[1] - a[1])), ...this._penWidth(), ...fill });
       else this.refresh();
       return;
@@ -2396,7 +2410,7 @@ export class BoardEditor {
       if (!this.pts) { this.pts = [p]; this.refresh(); return; }
       const a = this.pts[0];
       this.pts = null;
-      if (a[0] !== p[0] && a[1] !== p[1]) this.addOutline('Outline rectangle', rectOutline(a, p, this.radius));
+      if (a[0] !== p[0] && a[1] !== p[1]) this.addOutline('Outline rectangle', rectOutline(a, p, this.chamfer, this.mitre));
       else this.refresh();
       return;
     }
@@ -2464,10 +2478,10 @@ export class BoardEditor {
     }
     if ((this.tool === 'grect' || this.tool === 'gcircle') && this.pts && cur) {
       const a = this.pts[0];
-      return { ghost: this.tool === 'grect' ? [{ type: 'rect', a, b: cur }] : [{ type: 'circle', c: a, r: Math.hypot(cur[0] - a[0], cur[1] - a[1]) }], ghostPts: [a] };
+      return { ghost: this.tool === 'grect' ? rectOutline(a, cur, this.chamfer, this.mitre) : [{ type: 'circle', c: a, r: Math.hypot(cur[0] - a[0], cur[1] - a[1]) }], ghostPts: [a] };
     }
     if (!this.pts) return {};
-    if (this.tool === 'outline' && cur) return { ghost: rectOutline(this.pts[0], cur, this.radius), ghostPts: [this.pts[0]] };
+    if (this.tool === 'outline' && cur) return { ghost: rectOutline(this.pts[0], cur, this.chamfer, this.mitre), ghostPts: [this.pts[0]] };
     if (this.tool === 'circle' && cur) { const r = Math.hypot(cur[0] - this.pts[0][0], cur[1] - this.pts[0][1]); return { ghost: r ? circleOutline(this.pts[0], r) : [], ghostPts: [this.pts[0]] }; }
     if (this.tool === 'zone' && this.pts.zone) {
       const Z = this.pts.zone;

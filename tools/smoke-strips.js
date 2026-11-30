@@ -40,14 +40,16 @@ ed.annotate();
 [...document.querySelectorAll('.annotate-modal button')].find((b) => b.textContent === 'Apply').click();
 check('board-toolbar-slim', !document.querySelector('[data-ws="board"] .toolbar button[title^="Rotate"]') && !document.querySelector('[data-ws="board"] .toolbar button[title^="Flip"]'));
 ed.setTool('outline');
-check('rect-strip', /Rectangle/.test(strip('board').textContent) && !!strip('board').querySelector('input[aria-label="Corner radius"]'));
+// its corners come from Mitre in the Track style toolbar (#109)
+check('rect-strip', /Rectangle/.test(strip('board').textContent) && /Square corners|Corners/.test(strip('board').textContent) && !strip('board').querySelector('input[aria-label="Corner radius"]'));
 ed.setTool('zone');
 check('zone-strip', /Zone/.test(strip('board').textContent) && !!strip('board').querySelector('select[aria-label="Net"]'));
 ed.setTool('route');
-check('route-own-strip', strip('board').hidden && !document.querySelector('[data-ws="board"] .route-strip').hidden);
+const styleStrip = document.querySelector('[data-ws="board"] .style-strip');
+check('route-own-strip', strip('board').hidden && !styleStrip.hidden && !!styleStrip.querySelector('.corner-seg'));
 ed.setTool('select');
-// nothing selected: the Select tool's own strip, with the Optimise toggle (#104)
-check('select-none', !strip('board').hidden && !!strip('board').querySelector('.optimise-toggle') && !strip('board').querySelector('.strip-props'));
+// nothing selected: no context strip; the Track style toolbar, with Optimise, stays (#109)
+check('select-none', strip('board').hidden && !styleStrip.hidden && !!styleStrip.querySelector('.optimise-toggle'));
 const fp = app.project.board.footprints[0];
 ed.fpSel = new Set([fp.id]); ed.refresh();
 check('fp-strip', !strip('board').hidden && !!btn('board', 'Rotate 90° anticlockwise'), strip('board').textContent);
@@ -79,7 +81,7 @@ check('track-props-open', ed.cards.card('props').isOpen && /1 track/.test(ed.pro
 const w = strip('board').querySelector('input[aria-label="Width"]'); w.value = '0.4'; w.dispatchEvent(new Event('change'));
 check('track-width', app.project.board.tracks[0].width === 400000);
 btn('board', 'Delete').click();
-check('track-deleted', app.project.board.tracks.length === 0 && !strip('board').querySelector('.strip-props') && !!strip('board').querySelector('.optimise-toggle'));
+check('track-deleted', app.project.board.tracks.length === 0 && strip('board').hidden && !styleStrip.hidden);
 // right-click a footprint → Properties… opens its Properties; selecting something else closes it
 check('props-closed', !ed.cards.card('props').isOpen);
 {
@@ -101,13 +103,20 @@ check('props-closed', !ed.cards.card('props').isOpen);
   pe('pointerdown', g.left + 3, g.top + 5); pe('pointermove', g.left + 203, g.top + 125); pe('pointerup', g.left + 203, g.top + 125);
   const r1 = st.getBoundingClientRect();
   check('strip-moved', Math.abs(r1.left - r0.left - 200) < 2 && Math.abs(r1.top - r0.top - 120) < 2 && !!localStorage.getItem('electrocad.strip.board'), [r0.left, r0.top, r1.left, r1.top]);
-  ed.setTool('route');
-  const rs = document.querySelector('[data-ws="board"] .route-strip').getBoundingClientRect();
-  // the routing strip takes the same place, kept inside the canvas (it may be wider than the context strip)
-  const rsEl = document.querySelector('[data-ws="board"] .route-strip'), host = rsEl.offsetParent.getBoundingClientRect();
-  const wantLeft = Math.min(r1.left, host.left + Math.max(0, host.width - rs.width));
-  check('route-strip-follows', Math.abs(rs.left - wantLeft) < 2 && Math.abs(rs.top - r1.top) < 2, [rs.left, rs.top, wantLeft]);
-  ed.setTool('select'); ed.fpSel = new Set([app.project.board.footprints[0].id]); ed.refresh();
+  // K3 (#109): a toolbar dropped by an edge docks there (the left and right edges stand it up),
+  // remembered; a double-click sends it back to the top
+  {
+    const sg = styleStrip.querySelector('.strip-grip'), host = app.workspace('board').view.el.getBoundingClientRect();
+    for (const [edge, x, y] of [['bottom', host.left + host.width / 2, host.bottom - 6], ['left', host.left + 6, host.top + host.height / 2], ['right', host.right - 6, host.top + host.height / 2]]) {
+      const b = sg.getBoundingClientRect();
+      const pg = (type, px, py) => (type === 'pointerdown' ? sg : window).dispatchEvent(new PointerEvent(type, { clientX: px, clientY: py, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true, pointerId: 78 }));
+      pg('pointerdown', b.left + 3, b.top + 5); pg('pointermove', x, y); pg('pointerup', x, y);
+      const pos = JSON.parse(localStorage.getItem('electrocad.strip.board.style') || 'null');
+      check(`dock-${edge}`, styleStrip.parentElement.classList.contains(`dock-${edge}`) && pos?.dock === edge && styleStrip.classList.contains('vertical') === (edge !== 'bottom'), [styleStrip.parentElement.className, pos]);
+    }
+    styleStrip.querySelector('.strip-grip').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    check('dock-home', styleStrip.parentElement.classList.contains('dock-top') && !localStorage.getItem('electrocad.strip.board.style') && !styleStrip.classList.contains('vertical'));
+  }
   grip.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
   const r2 = st.getBoundingClientRect();
   check('strip-home', Math.abs(r2.left - r0.left) < 2 && Math.abs(r2.top - r0.top) < 2 && !localStorage.getItem('electrocad.strip.board'));
