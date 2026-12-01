@@ -62,6 +62,11 @@ export class CardSet {
   buttons() { return this.cards.filter((c) => c.toolbar).map((c) => c.button); }
   card(id) { return this.cards.find((c) => c.id === id); }
 
+  /** Put the cards in a fixed column instead (the Library tab's properties pane, #112): nothing floats. */
+  mountIn(col) {
+    for (const c of this.cards) { c.el.classList.add('fixed-card'); c.el.querySelector('.card-head')?.removeAttribute('title'); col.append(c.el); }
+  }
+
   /** Put the cards over a workspace's canvas, in a column at its top right, dockable at its edges. */
   mount(ws) {
     const stack = h('div', { class: 'float-stack side-cards' });

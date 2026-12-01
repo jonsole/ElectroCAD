@@ -22,7 +22,7 @@ const click = (x, y) => {
   ws.view.canvas.dispatchEvent(new PointerEvent('pointermove', { ...o, buttons: 0 }));
   ws.view.canvas.dispatchEvent(new PointerEvent('pointerdown', o)); ws.view.canvas.dispatchEvent(new PointerEvent('pointerup', { ...o, buttons: 0 }));
 };
-check('libraries-card', !!document.querySelector('.lib-lib[data-library="builtin"]'));
+check('browser', !!document.querySelector('.lib-browser .lb-lib[data-library="builtin"]'));
 // a new Library, opened
 const made = lt.createLibrary(); await answer('My parts'); await made;
 check('library', app.libraries.length === 1 && lt.libId === 'my-parts', app.libraries.map((l) => l.id));
@@ -39,7 +39,7 @@ const symId = page.draft.units[0].symbol;
 page.el.querySelector('.pp-card[data-unit="A"] .pp-link').click();
 await raf();
 const ed = lt.sym;
-check('symbol-editor', app.libMode === 'symbol' && ed.symId === symId && /Dual buffer/.test(document.querySelector('.lib-crumbs').textContent));
+check('symbol-editor', app.libMode === 'symbol' && ed.symId === symId && !!document.querySelector(`.lib-browser .lb-part[data-part="dual-buffer"] + .lb-kids .lb-item.on[data-symbol="${symId}"]`));
 ed.edit('Clear', (d) => { d.graphics = []; });
 key('p'); click(-6, -2); click(-6, 2); click(6, 0);
 check('pins', ed.draft.pins.map((p) => `${p.name}${p.dir}`).join() === '1R,2R,3L', ed.draft.pins.map((p) => `${p.name}${p.dir}`));
@@ -56,7 +56,7 @@ ed.setTool('select'); ed.selection = new Set(['pin:2']); ed.openProperties();
 const pname = ed.propsEl.querySelector('input[aria-label="Name"]'); pname.value = 'OUT'; pname.dispatchEvent(new Event('change'));
 check('pin-named', lib.symbols[symId].pins[2].name === 'OUT');
 // back to the Part (breadcrumb); Unit B shows the same Symbol
-[...document.querySelectorAll('.lib-crumbs .crumb')].find((b) => b.textContent === 'Dual buffer').click();
+document.querySelector('.lib-browser .lb-part[data-part="dual-buffer"]').click(); // back to the Part: one click in the tree
 await raf();
 [...page.el.querySelectorAll('button')].find((b) => b.textContent === 'Add unit').click();
 check('pick-symbol', await menu('Dual buffer (3 pins)'));
@@ -74,7 +74,7 @@ check('connected', /6 \/ 6 pins connected/.test(page.el.querySelector('.pp-card[
 page.el.querySelector('.pp-card[data-variant] .btn-outline').click();
 check('connect-open', await menu('Connect pins to pads'));
 const cv = lt.connect;
-check('connect-mode', app.libMode === 'connect' && !cv.el.hidden && /Connect SOIC-8/.test(document.querySelector('.lib-crumbs').textContent));
+check('connect-mode', app.libMode === 'connect' && !cv.el.hidden && !!document.querySelector('.lib-browser .lb-connect.on'));
 [...cv.el.querySelectorAll('.cv-actions button')].find((b) => b.textContent === 'Clear').click();
 const box = () => cv.canvas.getBoundingClientRect();
 const clickCv = (at) => { const r = box(); cv.canvas.dispatchEvent(new MouseEvent('click', { clientX: r.left + at[0], clientY: r.top + at[1], bubbles: true })); };
@@ -96,8 +96,9 @@ check('connect-auto', /6 \/ 6 pins connected/.test(cv.el.querySelector('.cv-stat
 [...cv.el.querySelectorAll('.cv-actions button')].find((b) => b.textContent === 'Done').click();
 check('back-to-part', app.libMode === 'part');
 // the Project uses the Library: tick it; the picker has the Part
-const use = document.querySelector('.lib-lib[data-library="my-parts"] input[type="checkbox"]');
+const use = document.querySelector('.lib-browser .lb-lib[data-library="my-parts"] .lb-act[title^="Use"]');
 use.click(); await tick();
+check('moved-to-project', !!document.querySelector('.lb-group:first-child .lb-lib[data-library="my-parts"]'));
 check('uses', (app.project.libraries || []).includes('my-parts'));
 await new Promise((r) => setTimeout(r, 400)); // saved
 app.setWorkspace('schematic'); await raf();

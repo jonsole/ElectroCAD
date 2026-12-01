@@ -32,7 +32,7 @@ check('undo-follows', lib.parts.ne555.footprints.every((v) => v.connect.some((c)
 lt.sym.redo(); await tick();
 await lt.flush();
 lt.renderTree();
-check('note', /1 part in this project has a newer version/.test(document.querySelector('.lib-updates')?.textContent || ''), document.querySelector('.lib-updates')?.textContent);
+check('note', /1 part of this project has a newer version/.test(document.querySelector('.lib-updates')?.textContent || ''), document.querySelector('.lib-updates')?.textContent);
 document.querySelector('.lib-updates button').click(); await tick();
 const m = document.querySelector('.updates-modal');
 check('dialog', /NE555/.test(m?.textContent || '') && /renamed: DIS → DISCH/.test(m?.textContent || ''), m?.textContent);

@@ -9,6 +9,7 @@ import { SchematicEditor } from '../schematic/editor.js';
 import { LibraryTab } from '../libedit/library.js';
 import { openPrintDialog } from '../print/dialog.js';
 import { GerberPanel } from '../gerber/panel.js';
+import { addResizer } from '../ui/resizer.js';
 
 
 function schematic(app) {
@@ -94,8 +95,10 @@ function library(app) {
   if (!['part', 'symbol', 'footprint', 'connect'].includes(app.libMode)) app.libMode = 'part';
   const cur = () => lt.editor;
   const part = (cls, kids) => h('div', { class: `lib-mode ${cls}` }, ...kids.map((k) => k || h('span', { class: 'sep-h' })));
-  // the Libraries and Contents cards, and each editor's own cards, over the canvas
-  const treeCards = lt.buildSide(), symCards = sym.buildSide(), fpCards = fpe.buildSide();
+  // left: the Library browser; right: the open editor's cards, in a fixed pane (#112)
+  const browser = lt.buildSide(), symCards = sym.buildSide(), fpCards = fpe.buildSide();
+  const propsPane = h('aside', { class: 'lib-props-pane', 'aria-label': 'Properties' });
+  symCards.mountIn(propsPane); fpCards.mountIn(propsPane);
   const bar = (ed, cards) => h('div', { class: 'lib-mode-bar' }, ...ed.toolbar(), ...(cards ? [sep(), ...cards.buttons()] : []));
   const conn = lt.connect;
   const pageBar = bar(page), symBar = bar(sym, symCards), fpBar = bar(fpe, fpCards), connBar = bar(conn);
@@ -107,6 +110,7 @@ function library(app) {
     symTools.hidden = m !== 'symbol'; fpTools.hidden = m !== 'footprint';
     symCards.setVisible(m === 'symbol'); fpCards.setVisible(m === 'footprint');
     page.el.hidden = m !== 'part'; conn.el.hidden = m !== 'connect';
+    propsPane.hidden = m !== 'symbol' && m !== 'footprint';
     if (ws) {
       ws.editor = cur();
       ws.view.canvas.style.cursor = '';
@@ -123,7 +127,7 @@ function library(app) {
     onRefresh: () => { cur().refresh(); lt.refresh(); },
     id: 'library', label: 'Library', icon: 'library', title: 'Library: your Libraries, with their Parts, Symbols and Footprints',
     grid: SCH_GRID, home: { x0: -20e6, y0: -15e6, x1: 20e6, y1: 15e6 },
-    toolbar: [lt.crumbs(), sep(), pageBar, symBar, fpBar, connBar],
+    toolbar: [pageBar, symBar, fpBar, connBar],
     hint: '',
     tools: [symTools, fpTools],
     side: '', // the cards float over the canvas
@@ -136,9 +140,9 @@ function library(app) {
   page.host = lt;
   lt.ws = ws;
   ws.view.onContextMenu = (e) => cur().contextMenu?.(e); // right-click: the shown editor's menu
-  treeCards.mount(ws);
-  symCards.mount(ws);
-  fpCards.mount(ws);
+  ws.el.querySelector('.ws-main').prepend(browser);
+  ws.view.el.after(propsPane);
+  addResizer(browser, { side: 'left', key: 'library-browser', min: 220, max: 520 });
   // the Library to show: one this Project uses (its own, e.g. an import's, before Built-in), else
   // the one open before, else the first of the user's
   const used = (app.project?.libraries || []).filter((id) => id !== 'builtin' && app.libraries.some((l) => l.id === id));

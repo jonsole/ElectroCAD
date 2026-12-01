@@ -129,7 +129,7 @@ export class PartPage {
     this.el.replaceChildren(
       h('div', { class: 'pp-head' }, h('h2', {}, lib.name, ro ? h('span', { class: 'pp-ro' }, 'Built-in, read-only') : null),
         ro ? null : button({ label: 'New part…', icon: 'plus', cls: 'btn-primary', onClick: () => this.host.newPartWizard() })),
-      h('p', { class: 'side-note' }, `${parts.length} part${parts.length === 1 ? '' : 's'}, ${Object.keys(lib.symbols || {}).length} symbols, ${Object.keys(lib.footprints || {}).length} footprints. Click a part to open it; the Contents card lists its symbols and footprints too.`),
+      h('p', { class: 'side-note' }, `${parts.length} part${parts.length === 1 ? '' : 's'}, ${Object.keys(lib.symbols || {}).length} symbols, ${Object.keys(lib.footprints || {}).length} footprints. Click a part to open it; the tree on the left has its symbols and footprints too.`),
       parts.length ? h('div', { class: 'pp-tiles' }, ...parts.map(tile)) : h('div', { class: 'pp-empty' }, ro ? 'No parts.' : 'No parts yet: New part… makes one.'));
   }
 

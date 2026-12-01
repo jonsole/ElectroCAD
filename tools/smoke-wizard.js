@@ -28,9 +28,8 @@ check('types', sym?.pins.find((p) => p.name === 'VCC').type === 'power_in');
 const v = part?.footprints[0];
 check('connected', v?.name === 'SOIC-8' && v.connect.length === 8 && v.connect.find((c) => c.pin === 'VCC').pads[0] === '8', v?.connect);
 // a generated op-amp from the Symbols + menu
-const plus = document.querySelector('[data-ws="library"] .lib-contents .lib-group[data-kind="symbol"] .lib-kind button');
-plus.click(); await tick();
-[...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent.includes('Op-amp')).click(); await tick();
+[...document.querySelectorAll('[data-ws="library"] .lb-actions button')].find((b) => b.textContent.includes('New')).click(); await tick();
+[...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent.includes('Symbol: Op-amp')).click(); await tick();
 check('opamp', app.libMode === 'symbol' && lt.sym.draft?.pins.map((p) => p.name).join() === '-,+,OUT');
 await lt.flush();
 return { fails };

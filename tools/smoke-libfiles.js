@@ -7,7 +7,7 @@ const check = (name, cond, info) => { if (!cond) fails.push(name + (info !== und
 const native = window.electroNative;
 const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 const answer = async (text) => { await tick(); const m = [...document.querySelectorAll('.modal')].at(-1); const i = m.querySelector('input'); i.value = text; [...m.querySelectorAll('button')].find((b) => b.textContent === 'OK').click(); await tick(); };
-const add = async (label) => { document.querySelector('[data-ws="library"] .lib-actions button:last-child').click(); await tick(); [...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent.includes(label)).click(); };
+const add = async (label) => { [...document.querySelectorAll('[data-ws="library"] .lb-actions button')].find((b) => b.textContent.includes('Add')).click(); await tick(); [...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent.includes(label)).click(); };
 app.setWorkspace('library');
 await tick(100);
 const lt = app.libraryTab;
