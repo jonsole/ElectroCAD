@@ -17,6 +17,7 @@ import { SymbolEditor } from './symeditor.js';
 import { FootprintEditor } from './fpeditor.js';
 import { ConnectView } from './connect.js';
 import { newPartWizard } from './wizard.js';
+import { openUpdates, updateCount } from './updates.js';
 import { SYMBOL_KINDS, generateSymbol } from '../core/symgen.js';
 
 const KINDS = { part: 'Part', symbol: 'Symbol', footprint: 'Footprint' };
@@ -29,7 +30,7 @@ export class LibraryTab {
     this.fpe = new FootprintEditor(app);
     this.fpe.host = this;
     this.connect = new ConnectView(app, this);
-    this.sym.onChange = (lib, id) => this.changed(lib, { symbol: id });
+    this.sym.onChange = (lib, id, renames) => { if (renames?.length) this.pinsRenamed(lib, id, renames); this.changed(lib, { symbol: id }); };
     this.fpe.onChange = (lib, id) => this.changed(lib, { footprint: id });
     this.libId = null;       // the open Library
     this.from = null;        // the Part a Symbol or Footprint was opened from (the breadcrumb)
@@ -96,6 +97,17 @@ export class LibraryTab {
     clearTimeout(this._save);
     this._save = setTimeout(() => this.app.saveLibrary(lib), 300);
     this.renderTree();
+  }
+
+  /** Pins of Symbol `symId` renamed ([[from, to]]): every Part showing it connects them by the new names. */
+  pinsRenamed(lib, symId, renames) {
+    const map = new Map(renames);
+    const fix = (part) => {
+      const units = new Set(part.units.filter((u) => u.symbol === symId).map((u) => u.name));
+      for (const v of part.footprints || []) for (const c of v.connect || []) if (units.has(c.unit) && map.has(c.pin)) c.pin = map.get(c.pin);
+    };
+    for (const part of symbolUsers(lib, symId)) fix(part);
+    if (this.page.lib === lib && this.page.draft) fix(this.page.draft); // the open Part page's copy too
   }
 
   /** Save now (Ctrl+S; switching Library). */
@@ -424,6 +436,7 @@ export class LibraryTab {
       ...this.libraries.map((l) => row(l, l === BUILTIN_LIBRARY)),
       ...missing.map((id) => h('div', { class: 'lib-row lib-missing', title: 'This Project uses a Library that isn\'t on this computer; the Parts it placed still work' }, icon('library', 15), h('span', { class: 'lib-name' }, `${id} (missing)`),
         button({ icon: 'close', title: 'Take it off this Project\'s list', cls: 'btn-ghost btn-xs', onClick: () => this.setUse(id, false) }))),
+      (() => { const n = proj ? updateCount(this.app) : 0; return n ? h('div', { class: 'lib-updates' }, `${n} part${n === 1 ? '' : 's'} in this project ${n === 1 ? 'has' : 'have'} a newer version`, button({ label: 'Update…', cls: 'btn-outline btn-xs', onClick: () => openUpdates(this.app) })) : ''; })(),
       proj ? h('p', { class: 'side-note' }, 'Tick the Libraries this Project uses: the part picker shows their Parts.') : '');
   }
 

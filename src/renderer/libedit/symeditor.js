@@ -87,8 +87,11 @@ export class SymbolEditor {
   /** Write the draft back into its Library. */
   _commit() {
     if (!this.draft || this.readOnly || !this.lib?.symbols?.[this.symId]) return;
+    // a pin renamed (the same pin, a new name; undo too): the Parts' Connect tables follow it
+    const old = this.lib.symbols[this.symId].pins, now = this.draft.pins;
+    const renames = old.length === now.length ? old.map((p, i) => [p.name, now[i].name]).filter(([a, b]) => a !== b) : [];
     this.lib.symbols[this.symId] = structuredClone(this.draft);
-    this.onChange?.(this.lib, this.symId);
+    this.onChange?.(this.lib, this.symId, renames);
   }
 
   get unitObj() { return this.draft; }

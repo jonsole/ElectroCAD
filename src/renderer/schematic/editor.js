@@ -23,6 +23,7 @@ import { hitDrawing, drawingDefaults, paperRect, titleBlockLayout, PAPER_SIZES, 
 import { pinPositions, nextRef, partOf } from '../core/project.js';
 import { librarySource, libraryOf, projectSource, variantsOf, isInline } from '../core/parts.js';
 import { isPowerUnit } from '../core/library.js';
+import { openUpdates } from '../libedit/updates.js';
 import { onSegment, eq } from '../core/geom.js';
 import { hitBus, busAt } from '../core/bus.js';
 import { SCH_GRID, mm } from '../core/units.js';
@@ -147,6 +148,7 @@ export class SchematicEditor {
       this.librariesChanged(); lt?.renderTree();
     };
     popupMenu([...all.map((l) => ({ label: l.name, checked: uses(l.id), onClick: () => toggle(l.id) })), 'sep',
+      { label: 'Update parts from their libraries…', icon: 'undo2', onClick: () => openUpdates(this.app) },
       { label: 'Open the Library tab', icon: 'library', onClick: () => this.app.setWorkspace('library') }], anchor);
   }
 
