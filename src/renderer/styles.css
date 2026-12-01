@@ -989,3 +989,9 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .pp-tile img { width: 100%; height: 110px; object-fit: contain; border-radius: 6px; }
 .pp-tile-name { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pp-tile-meta { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-crumbs .crumb-lib { color: var(--text); font-weight: 600; border: 1px solid var(--border); }
+.lib-crumbs .crumb-caret { font-size: 10px; color: var(--muted); margin-left: 2px; }
+.lib-cols { display: grid; grid-template-columns: 28px 1fr; gap: 6px; font-size: 11px; color: var(--muted); padding: 0 8px 4px; }
+.lib-lib .lib-open { font-size: 11px; color: var(--accent); opacity: 0; padding: 1px 6px; border-radius: 999px; }
+.lib-lib:hover .lib-open { opacity: 1; }
+.lib-lib .lib-open.is-open { opacity: 1; color: var(--text); background: color-mix(in srgb, var(--accent) 30%, transparent); }

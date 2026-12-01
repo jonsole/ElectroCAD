@@ -385,6 +385,17 @@ export class LibraryTab {
     return this.cards;
   }
 
+  /** The breadcrumb's Library menu: every Library (the open one ticked), then New library and Add…. */
+  libraryMenu(anchor) {
+    popupMenu([
+      ...this.libraries.map((l) => ({ label: `${l.name} (${Object.keys(l.parts || {}).length} parts)${l === BUILTIN_LIBRARY ? ', read-only' : ''}`, icon: l === BUILTIN_LIBRARY ? 'library' : 'folder', checked: l.id === this.libId, onClick: () => this.openLibrary(l.id) })),
+      'sep',
+      { label: 'New library…', icon: 'plus', onClick: () => this.createLibrary() },
+      { label: 'Open library file (.ecadlib)…', icon: 'folder', onClick: () => this.openFiles() },
+      { label: 'Import Eagle library (.lbr)…', icon: 'import', onClick: () => this.importLbr() },
+    ], anchor);
+  }
+
   /** The toolbar's breadcrumb: Library ▸ Part ▸ Symbol (each a button back). */
   crumbs() {
     this.crumbEl = h('div', { class: 'lib-crumbs', role: 'navigation', 'aria-label': 'Where you are' });
@@ -396,7 +407,8 @@ export class LibraryTab {
     if (!el) return;
     const lib = this.lib;
     if (!lib) { el.replaceChildren(h('span', { class: 'crumb-note' }, 'No library open')); return; }
-    const parts = [h('button', { class: 'crumb', type: 'button', title: 'The Library (its Contents card lists it)', onClick: () => this.cards.card('contents').toggle(true) }, icon('library', 15), lib.name)];
+    // the Library: a menu to switch to another one
+    const parts = [h('button', { class: 'crumb crumb-lib', type: 'button', title: 'Switch library', 'aria-haspopup': 'menu', onClick: (e) => this.libraryMenu(e.currentTarget) }, icon(lib === BUILTIN_LIBRARY ? 'library' : 'folder', 15), lib.name, h('span', { class: 'crumb-caret' }, '▾'))];
     const sep = () => h('span', { class: 'crumb-sep' }, '▸');
     const mode = this.app.libMode;
     const partId = mode === 'part' || mode === 'connect' ? this.page.partId : this.from;
@@ -421,9 +433,11 @@ export class LibraryTab {
       use.addEventListener('change', () => this.setUse(lib.id, use.checked));
       use.addEventListener('click', (e) => e.stopPropagation());
       const n = Object.keys(lib.parts || {}).length;
-      return h('div', { class: 'lib-row lib-head lib-lib' + (this.libId === lib.id ? ' on' : ''), role: 'treeitem', dataset: { library: lib.id }, title: `Open ${lib.name}`, onClick: () => this.openLibrary(lib.id) },
+      const open = this.libId === lib.id;
+      return h('div', { class: 'lib-row lib-head lib-lib' + (open ? ' on' : ''), role: 'treeitem', 'aria-selected': String(open), dataset: { library: lib.id }, title: open ? `${lib.name} is open: the Contents card lists it` : `Open ${lib.name}`, onClick: () => this.openLibrary(lib.id) },
         h('label', { class: 'lib-use', title: 'In this project' }, use),
-        icon(builtin ? 'library' : 'folder', 15), h('span', { class: 'lib-name' }, lib.name), h('span', { class: 'lib-count' }, String(n)),
+        icon(builtin ? 'library' : 'folder', 15), h('span', { class: 'lib-name' }, lib.name), h('span', { class: 'lib-count' }, `${n}`),
+        h('span', { class: 'lib-open' + (open ? ' is-open' : '') }, open ? 'open' : 'Open'),
         builtin ? h('span', { class: 'lib-ver', title: 'Read-only' }, 'built-in') : button({ icon: 'settings', title: `${lib.name}: rename, delete`, cls: 'btn-ghost btn-xs', onClick: (e) => { e.stopPropagation(); popupMenu([
           { label: 'Rename…', icon: 'pencil', onClick: () => this.renameLibrary(lib) },
           { label: 'Export (.ecadlib)…', icon: 'export', onClick: () => this.exportLibrary(lib) },
@@ -433,17 +447,21 @@ export class LibraryTab {
     const known = new Set(this.libraries.map((l) => l.id));
     const missing = (proj?.libraries || []).filter((id) => !known.has(id));
     el.replaceChildren(
+      h('div', { class: 'lib-cols' }, h('span', { title: 'Tick: this Project uses it (its Parts are in the part picker)' }, 'Use'), h('span', {}, 'Library')),
       ...this.libraries.map((l) => row(l, l === BUILTIN_LIBRARY)),
       ...missing.map((id) => h('div', { class: 'lib-row lib-missing', title: 'This Project uses a Library that isn\'t on this computer; the Parts it placed still work' }, icon('library', 15), h('span', { class: 'lib-name' }, `${id} (missing)`),
         button({ icon: 'close', title: 'Take it off this Project\'s list', cls: 'btn-ghost btn-xs', onClick: () => this.setUse(id, false) }))),
       (() => { const n = proj ? updateCount(this.app) : 0; return n ? h('div', { class: 'lib-updates' }, `${n} part${n === 1 ? '' : 's'} in this project ${n === 1 ? 'has' : 'have'} a newer version`, button({ label: 'Update…', cls: 'btn-outline btn-xs', onClick: () => openUpdates(this.app) })) : ''; })(),
-      proj ? h('p', { class: 'side-note' }, 'Tick the Libraries this Project uses: the part picker shows their Parts.') : '');
+      h('p', { class: 'side-note' }, `Click a Library to open it (or use the ▾ menu by its name at the top left).${proj ? ' Tick the ones this Project uses: the part picker shows their Parts.' : ''}`));
   }
 
   renderContents() {
     const el = this.contentsEl;
     if (!el) return;
     const lib = this.lib;
+    // the card's title says which Library it lists
+    const title = this.cards?.card('contents')?.el.querySelector('.insp-title');
+    if (title) title.firstChild.textContent = lib ? `Contents of ${lib.name}` : 'Contents';
     if (!lib) { el.replaceChildren(h('p', { class: 'side-note' }, 'Open a Library on the Libraries card.')); return; }
     const q = this.query.trim().toLowerCase();
     const ro = this.readOnly;
