@@ -91,28 +91,29 @@ function library(app) {
   // the Library tab's controller lives on the app, so what's open survives switching Projects (#111)
   const lt = (app.libraryTab ||= new LibraryTab(app));
   const page = lt.page, sym = lt.sym, fpe = lt.fpe;
-  if (!['part', 'symbol', 'footprint'].includes(app.libMode)) app.libMode = 'part';
+  if (!['part', 'symbol', 'footprint', 'connect'].includes(app.libMode)) app.libMode = 'part';
   const cur = () => lt.editor;
   const part = (cls, kids) => h('div', { class: `lib-mode ${cls}` }, ...kids.map((k) => k || h('span', { class: 'sep-h' })));
   // the Libraries and Contents cards, and each editor's own cards, over the canvas
   const treeCards = lt.buildSide(), symCards = sym.buildSide(), fpCards = fpe.buildSide();
   const bar = (ed, cards) => h('div', { class: 'lib-mode-bar' }, ...ed.toolbar(), ...(cards ? [sep(), ...cards.buttons()] : []));
-  const pageBar = bar(page), symBar = bar(sym, symCards), fpBar = bar(fpe, fpCards);
+  const conn = lt.connect;
+  const pageBar = bar(page), symBar = bar(sym, symCards), fpBar = bar(fpe, fpCards), connBar = bar(conn);
   const symTools = part('tool-set', sym.tools()), fpTools = part('tool-set', fpe.tools());
   let ws;
   lt.onMode = () => {
     const m = app.libMode;
-    pageBar.hidden = m !== 'part'; symBar.hidden = m !== 'symbol'; fpBar.hidden = m !== 'footprint';
+    pageBar.hidden = m !== 'part'; symBar.hidden = m !== 'symbol'; fpBar.hidden = m !== 'footprint'; connBar.hidden = m !== 'connect';
     symTools.hidden = m !== 'symbol'; fpTools.hidden = m !== 'footprint';
     symCards.setVisible(m === 'symbol'); fpCards.setVisible(m === 'footprint');
-    page.el.hidden = m !== 'part';
+    page.el.hidden = m !== 'part'; conn.el.hidden = m !== 'connect';
     if (ws) {
       ws.editor = cur();
       ws.view.canvas.style.cursor = '';
       ws.refresh(); ws.recolor();
       sym._updateStrip?.(); fpe._updateStrip?.(); // only the shown editor's context strip shows
       fpe.model3d?.sync();
-      page.refresh();
+      page.refresh(); conn.refresh();
       if (m === 'symbol') ws.view.fitHome();
     }
   };
@@ -122,7 +123,7 @@ function library(app) {
     onRefresh: () => { cur().refresh(); lt.refresh(); },
     id: 'library', label: 'Library', icon: 'library', title: 'Library: your Libraries, with their Parts, Symbols and Footprints',
     grid: SCH_GRID, home: { x0: -20e6, y0: -15e6, x1: 20e6, y1: 15e6 },
-    toolbar: [lt.crumbs(), sep(), pageBar, symBar, fpBar],
+    toolbar: [lt.crumbs(), sep(), pageBar, symBar, fpBar, connBar],
     hint: '',
     tools: [symTools, fpTools],
     side: '', // the cards float over the canvas
@@ -131,7 +132,7 @@ function library(app) {
   });
   sym.attach(ws);
   fpe.attach(ws);
-  ws.view.canvas.after(page.el); // the Part page covers the canvas
+  ws.view.canvas.after(page.el, conn.el); // the Part page and the Connect view cover the canvas
   page.host = lt;
   lt.ws = ws;
   ws.view.onContextMenu = (e) => cur().contextMenu?.(e); // right-click: the shown editor's menu

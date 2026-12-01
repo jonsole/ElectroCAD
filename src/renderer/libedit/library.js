@@ -15,6 +15,7 @@ import { allFootprints } from '../library/footprints.js';
 import { PartPage } from './partpage.js';
 import { SymbolEditor } from './symeditor.js';
 import { FootprintEditor } from './fpeditor.js';
+import { ConnectView } from './connect.js';
 
 const KINDS = { part: 'Part', symbol: 'Symbol', footprint: 'Footprint' };
 
@@ -25,6 +26,7 @@ export class LibraryTab {
     this.sym = new SymbolEditor(app);
     this.fpe = new FootprintEditor(app);
     this.fpe.host = this;
+    this.connect = new ConnectView(app, this);
     this.sym.onChange = (lib, id) => this.changed(lib, { symbol: id });
     this.fpe.onChange = (lib, id) => this.changed(lib, { footprint: id });
     this.libId = null;       // the open Library
@@ -37,7 +39,7 @@ export class LibraryTab {
   get lib() { return this.libraries.find((l) => l.id === this.libId) || null; }
   get readOnly() { return this.libId === BUILTIN_LIBRARY.id; }
   /** The editor the main area shows. */
-  get editor() { return { part: this.page, symbol: this.sym, footprint: this.fpe }[this.app.libMode] || this.page; }
+  get editor() { return { part: this.page, symbol: this.sym, footprint: this.fpe, connect: this.connect }[this.app.libMode] || this.page; }
 
   // ---------------------------------------------------------------- opening
 
@@ -64,6 +66,17 @@ export class LibraryTab {
     if (kind === 'part') this.page.open(lib, id, this.readOnly);
     else if (kind === 'symbol') this.sym.open(lib, id, this.readOnly);
     else this.fpe.open(lib, id, this.readOnly);
+    this.setMode();
+  }
+
+  /** The Connect view for a Part's footprint variant (#111 M3). */
+  openConnect(partId, variantId) {
+    const lib = this.lib;
+    if (!lib?.parts[partId]) return;
+    if (this.page.partId !== partId) this.page.open(lib, partId, this.readOnly);
+    this.from = null;
+    this.connect.open(variantId);
+    this.app.libMode = 'connect';
     this.setMode();
   }
 
@@ -360,8 +373,9 @@ export class LibraryTab {
     const parts = [h('button', { class: 'crumb', type: 'button', title: 'The Library (its Contents card lists it)', onClick: () => this.cards.card('contents').toggle(true) }, icon('library', 15), lib.name)];
     const sep = () => h('span', { class: 'crumb-sep' }, '▸');
     const mode = this.app.libMode;
-    const partId = mode === 'part' ? this.page.partId : this.from;
+    const partId = mode === 'part' || mode === 'connect' ? this.page.partId : this.from;
     if (partId && lib.parts[partId]) parts.push(sep(), h('button', { class: 'crumb' + (mode === 'part' ? ' on' : ''), type: 'button', title: 'Back to the Part page', onClick: () => this.openItem('part', partId) }, lib.parts[partId].name));
+    if (mode === 'connect' && this.connect.variant) parts.push(sep(), h('span', { class: 'crumb on' }, `Connect ${this.connect.variant.name}`));
     if (mode === 'symbol' && this.sym.draft) parts.push(sep(), h('span', { class: 'crumb on' }, `Symbol ${this.sym.draft.name}`));
     if (mode === 'footprint' && this.fpe.draft) parts.push(sep(), h('span', { class: 'crumb on' }, `Footprint ${this.fpe.draft.name}`));
     el.replaceChildren(...parts);

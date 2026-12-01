@@ -229,10 +229,10 @@ export class PartPage {
     });
   }
 
-  /** Until the Connect view (M3): connect automatically, or clear. */
+  /** The Connect menu: the Connect view, or connect automatically, or clear. */
   connectMenu(i, anchor) {
     popupMenu([
-      { label: 'Open the Connect view', icon: 'wire', onClick: () => this.host.openConnect?.(this.partId, this.draft.footprints[i].id) },
+      { label: 'Connect pins to pads…', icon: 'wire', onClick: () => this.host.openConnect(this.partId, this.draft.footprints[i].id) },
       'sep',
       { label: 'Auto: pins to pads of the same name', onClick: () => this.edit('Auto connect', (p) => { autoConnect(this.src, p, p.footprints[i], 'name'); }) },
       { label: 'Auto: pins in order to pads in order', onClick: () => this.edit('Auto connect', (p) => { autoConnect(this.src, p, p.footprints[i], 'order'); }) },

@@ -70,6 +70,31 @@ check('variant', page.draft.footprints.length === 1 && page.draft.footprints[0].
 page.el.querySelector('.pp-card[data-variant] .btn-outline').click();
 check('auto-order', await menu('pins in order'));
 check('connected', /6 \/ 6 pins connected/.test(page.el.querySelector('.pp-card[data-variant]').textContent), page.el.querySelector('.pp-card[data-variant]')?.textContent);
+// the Connect view: clear, then click pin, pad… (each connection selects the next unconnected pin)
+page.el.querySelector('.pp-card[data-variant] .btn-outline').click();
+check('connect-open', await menu('Connect pins to pads'));
+const cv = lt.connect;
+check('connect-mode', app.libMode === 'connect' && !cv.el.hidden && /Connect SOIC-8/.test(document.querySelector('.lib-crumbs').textContent));
+[...cv.el.querySelectorAll('.cv-actions button')].find((b) => b.textContent === 'Clear').click();
+const box = () => cv.canvas.getBoundingClientRect();
+const clickCv = (at) => { const r = box(); cv.canvas.dispatchEvent(new MouseEvent('click', { clientX: r.left + at[0], clientY: r.top + at[1], bubbles: true })); };
+const padXY = (n) => cv.layout().pads.find((p) => p.pad.number === n).at;
+const pinXY = (k) => cv.layout().pins.find((p) => p.key === k).at;
+check('first-selected', cv.sel?.key === 'A.1', cv.sel);
+clickCv(padXY('8')); // A.1 (selected) -> pad 8; then A.2 is selected
+check('connected-8', JSON.stringify(cv.variant.connect.find((c) => c.pin === '1' && c.unit === 'A')?.pads) === '["8"]' && cv.sel?.key === 'A.2', [cv.variant.connect, cv.sel]);
+clickCv(pinXY('B.OUT')); clickCv(padXY('5'));
+key('Escape'); clickCv(padXY('4')); clickCv(pinXY('A.OUT')); // nothing selected: pad first, then its pin
+check('connected-more', cv.variant.connect.length === 3 && JSON.stringify(cv.variant.connect.find((c) => c.pin === 'OUT' && c.unit === 'A')?.pads) === '["4"]' && lib.parts['dual-buffer'].footprints[0].connect.length === 3, cv.variant.connect);
+// a pad typed in the table
+const cell = cv.el.querySelector('input[aria-label="Pads for A.2"]'); cell.value = '7'; cell.dispatchEvent(new Event('change'));
+check('table-edit', JSON.stringify(cv.variant.connect.find((c) => c.pin === '2' && c.unit === 'A')?.pads) === '["7"]');
+key('z', { ctrlKey: true });
+check('connect-undo', !cv.variant.connect.some((c) => c.pin === '2' && c.unit === 'A'));
+[...cv.el.querySelectorAll('.cv-actions button')].find((b) => b.textContent === 'Auto: in order').click();
+check('connect-auto', /6 \/ 6 pins connected/.test(cv.el.querySelector('.cv-status').textContent));
+[...cv.el.querySelectorAll('.cv-actions button')].find((b) => b.textContent === 'Done').click();
+check('back-to-part', app.libMode === 'part');
 // the Project uses the Library: tick it; the picker has the Part
 const use = document.querySelector('.lib-lib[data-library="my-parts"] input[type="checkbox"]');
 use.click(); await tick();
