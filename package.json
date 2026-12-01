@@ -19,5 +19,8 @@
     "electron": "^45.3.2",
     "vite": "^8.3.8"
   },
-  "private": true
+  "private": true,
+  "dependencies": {
+    "three": "0.170.0"
+  }
 }

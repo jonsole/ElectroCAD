@@ -18,7 +18,12 @@ const DEV_URL = argValue('dev-url');
 // Keep test runs away from the user's real settings.
 if (SMOKE) app.setPath('userData', typeof USER_DATA === 'string' ? USER_DATA : path.join(os.tmpdir(), 'electrocad-smoke-' + process.pid));
 // Software rendering for headless test machines (and as a user escape hatch).
-if (argValue('software')) app.disableHardwareAcceleration();
+// The GPU is replaced by SwiftShader (on the CPU), so WebGL, which the 3D views need, still works.
+if (argValue('software')) {
+  app.commandLine.appendSwitch('use-gl', 'angle');
+  app.commandLine.appendSwitch('use-angle', 'swiftshader');
+  app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+}
 
 // ---------------------------------------------------------------- settings
 const DEFAULT_SETTINGS = { theme: 'dark', units: 'mm', workspace: 'schematic', window: { width: 1500, height: 940, maximized: false } };

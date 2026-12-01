@@ -612,3 +612,43 @@ export function checkModel(fp, model) {
   }
   return out;
 }
+
+// ---------------------------------------------------------------- the board it sits on (M2)
+
+const METALS = new Set(['tin', 'gold', 'copper']);
+/** Whether a material is drawn as metal. */
+export const isMetal = (material) => METALS.has(material);
+
+/**
+ * The Footprint on a piece of board, for the 3D views: viewer parts [{ key, positions, color,
+ * metal?, outline? }] for a 1.6 mm slab round the courtyard, the pads (top, and bottom for
+ * through-hole ones; key 'pad:<i>'), their drills, and the courtyard's outline.
+ */
+export function footprintBoardMesh(fp, margin = 1.5 * MM) {
+  const b = courtyardBox(fp) || padsBox(fp) || { x0: -MM, y0: -MM, x1: MM, y1: MM };
+  const out = [];
+  const slab = [];
+  prism(slab, [[(b.x0 - margin) / MM, -(b.y0 - margin) / MM], [(b.x1 + margin) / MM, -(b.y0 - margin) / MM], [(b.x1 + margin) / MM, -(b.y1 + margin) / MM], [(b.x0 - margin) / MM, -(b.y1 + margin) / MM]].reverse(), -BOARD_THICKNESS / MM, 0);
+  out.push({ key: 'board', positions: slab, color: '#2c6b3f' });
+  const CU = 0.035 * MM;
+  (fp?.pads || []).forEach((p, i) => {
+    if (!p.at || !p.size) return;
+    const round = p.shape === 'circle' || (p.shape === 'oval' && p.size[0] === p.size[1]);
+    const layer = (z) => (round
+      ? shapeMesh(fp, { id: '', kind: 'cylinder', material: 'gold', at: [p.at[0], p.at[1], z], r: p.size[0] / 2, h: CU, axis: 'z' })
+      : shapeMesh(fp, { id: '', kind: 'box', material: 'gold', at: [p.at[0], p.at[1], z], size: [p.size[0], p.size[1], CU], rot: [0, 0, p.rot || 0] })).positions;
+    out.push({ key: `pad:${i}`, positions: layer(0), color: materialColor('gold'), metal: true });
+    if (p.drill) {
+      out.push({ key: `pad:${i}`, positions: layer(-BOARD_THICKNESS - CU), color: materialColor('gold'), metal: true });
+      // the hole: a dark plug through the board, just proud of the copper
+      out.push({ key: null, positions: shapeMesh(fp, { id: '', kind: 'cylinder', material: 'plastic-black', at: [p.at[0], p.at[1], -BOARD_THICKNESS - 2 * CU], r: p.drill / 2, h: BOARD_THICKNESS + 4 * CU, axis: 'z' }).positions, color: '#0a0a0a' });
+    }
+  });
+  const court = courtyardBox(fp);
+  if (court) {
+    const ring = [];
+    prism(ring, [[court.x0 / MM, -court.y0 / MM], [court.x1 / MM, -court.y0 / MM], [court.x1 / MM, -court.y1 / MM], [court.x0 / MM, -court.y1 / MM]].reverse(), 0.001, 0.002);
+    out.push({ key: null, positions: ring, color: '#d0d4da', outline: true });
+  }
+  return out;
+}

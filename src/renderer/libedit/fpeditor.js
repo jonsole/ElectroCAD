@@ -8,7 +8,8 @@
 import { OCTAGON } from '../core/collision.js';
 import { inPolygon } from '../core/zones.js';
 import { h, icon, button, popupMenu, toast, confirmDialog, promptDialog, modal } from '../ui/dom.js';
-import { section } from '../workspaces/workspace.js';
+import { section, segmented } from '../workspaces/workspace.js';
+import { FootprintModel } from './fpmodel.js';
 import { History } from '../core/history.js';
 import { mm } from '../core/units.js';
 import { newLibrary, newFootprint, footprintProblems, saveFootprint, renameLibrary, SMD_LAYERS, THT_LAYERS, FOOTPRINT_LAYERS, PAD_SHAPES, LibraryError } from '../core/library.js';
@@ -58,6 +59,7 @@ export class FootprintEditor {
     this.grid = loadGrid();
     this.padTpl = { shape: 'roundrect', w: mm(1.5), h: mm(0.6), tht: false, drill: mm(0.8) }; // the next pad
     this.history = new History(() => this.draft, (d) => { this.draft = d; }, () => this.refresh());
+    this.model3d = new FootprintModel(this); // the 2D | 3D switch's 3D view, and the Model card (#110)
   }
 
   get libraries() { return this.app.libraries; }
@@ -76,6 +78,8 @@ export class FootprintEditor {
       newFp: button({ label: 'New footprint', icon: 'plus', title: 'An empty footprint', onClick: () => this.createFootprint() }),
       save: button({ label: 'Save', icon: 'check', cls: 'btn-primary', title: 'Save the footprint to its Library (Ctrl+S)', onClick: () => this.save() }),
     };
+    this.viewSeg = segmented([['2d', '', 'twoD', '2D: draw the pads and graphics'], ['3d', '', 'cube', '3D: the footprint on a board, with its 3D model (the Model card makes it)']], '2d', (id) => this.set3d(id === '3d'));
+    this.viewSeg.setAttribute('aria-label', '2D or 3D');
     // delete and turn live on the context strip over the canvas
     this.strip = new ContextStrip('Selection actions', 'library');
     this.gridCard = new GridCard({
@@ -83,7 +87,7 @@ export class FootprintEditor {
       state: () => ({ grid: this.grid, origin: [0, 0], scope: 'Footprint editor', originEditable: false, originNote: 'The footprint\'s origin is where the board places it from.' }),
       onGrid: (which, nm) => { setGridStep(this.grid, which, nm); try { localStorage.setItem(GRID_KEY, JSON.stringify(this.grid)); } catch { /* private */ } this.refresh(); },
     });
-    return [this.btn.undo, this.btn.redo, h('span', { class: 'sep' }), this.gridCard.button, h('span', { class: 'sep' }), this.btn.gen, this.btn.newFp, this.btn.save];
+    return [this.btn.undo, this.btn.redo, h('span', { class: 'sep' }), this.viewSeg, h('span', { class: 'sep' }), this.gridCard.button, h('span', { class: 'sep' }), this.btn.gen, this.btn.newFp, this.btn.save];
   }
 
   tools() {
@@ -103,6 +107,8 @@ export class FootprintEditor {
     this.cards = new CardSet('library-footprint');
     this.cards.add({ id: 'list', title: 'Footprints', icon: 'library', cls: 'lib-side', tip: 'Footprints: your Libraries\' and the built-in ones', body: [h('div', { class: 'side-search lib-search' }, icon('search', 16), this.search), this.listEl] });
     this.cards.add({ id: 'fp', title: 'Footprint', icon: 'pad', cls: 'lib-side', tip: 'Footprint: name, Library and problems', body: [this.fpEl] });
+    this.modelEl = h('div', { class: 'lib-props model-card' });
+    this.cards.add({ id: 'model', title: 'Model', icon: 'cube', cls: 'lib-side', tip: 'Model: the footprint\'s 3D model (Generated or Shapes), shown in the 3D view', body: [this.modelEl], open: false });
     this.cards.add({ id: 'props', title: 'Properties', icon: 'sliders', cls: 'lib-side', tip: 'Properties: the selected pad or graphic, or the next pad', body: [this.propsEl], open: false, toolbar: false, onClose: () => { this._propsFor = null; } }).toggle(false); // opened by double-click or right-click → Properties…
     return this.cards;
   }
@@ -242,8 +248,11 @@ export class FootprintEditor {
       this.btn.redo.disabled = !this.history.canRedo;
       this.btn.save.disabled = !d;
     }
-    if (this.toolBtn) for (const [id, b] of Object.entries(this.toolBtn)) { b.classList.toggle('active', this.tool === id); b.disabled = !d && id !== 'select'; }
+    if (this.toolBtn) for (const [id, b] of Object.entries(this.toolBtn)) { b.classList.toggle('active', this.tool === id); b.disabled = (!d || this.model3d.on) && id !== 'select'; }
+    if (this.viewSeg) for (const b of this.viewSeg.querySelectorAll('button')) b.classList.toggle('active', (b.dataset.id === '3d') === this.model3d.on);
     this.renderList(); this.renderFootprint(); this.renderProps();
+    this.model3d.render(this.modelEl);
+    this.model3d.update();
     this._updateStrip();
     if (this.ws && this.active) { this.ws.view.grid = this.gridStep; this.ws.view.origin = [0, 0]; this.ws.renderBar(); this._hint(); this.ws.view.invalidate(); }
     this.gridCard?.render();
@@ -251,6 +260,7 @@ export class FootprintEditor {
 
   _hint() {
     const d = this.draft;
+    if (this.model3d.on) { this.ws.hint.textContent = this.model3d.hint(); return; }
     const t = !d ? 'Pick a footprint on the left, New footprint, or Generator… for a standard package (chip, SOIC, pin header, DIP).'
       : { pad: 'Pad: click to add a pad with the next number (shape, size and type under New pads in Properties) · Esc back to Select',
         line: this.drawing ? 'Line: click to add a point · double-click or Enter to finish · Esc cancel' : `Line on ${this.activeLayer}: click the first point`,
@@ -262,8 +272,15 @@ export class FootprintEditor {
     this.ws.hint.textContent = t;
   }
 
+  /** The 2D | 3D switch: 3D shows the footprint on a board with its model; the drawing tools are 2D's. */
+  set3d(on) {
+    if (on) { this.setTool('select'); this.selection.clear(); }
+    this.model3d.show(on);
+  }
+
   setTool(t) {
     if (!FP_TOOLS[t] || (!this.draft && t !== 'select')) return;
+    if (t !== 'select' && this.model3d.on) this.set3d(false);
     if (this.tool === 'line' && this.drawing?.length > 1) this.finishLine();
     this.tool = t; this.drawing = null;
     if (t !== 'select') this.selection.clear();
@@ -289,11 +306,12 @@ export class FootprintEditor {
   }
 
   load(fp, libId, fpId, isCopy = false) {
-    this.draft = { name: fp.name, pads: fp.pads, graphics: fp.graphics || [] };
+    this.draft = { name: fp.name, pads: fp.pads, graphics: fp.graphics || [], ...(fp.model ? { model: fp.model } : {}) };
     this.libId = libId; this.fpId = fpId;
     this.saved = isCopy ? null : JSON.stringify(this.draft);
     this.history.clear();
     this.selection.clear(); this.tool = 'select';
+    this.model3d.reset();
     this.refresh();
     if (this.ws) { const b = this._bounds(); const pad = Math.max(b.x1 - b.x0, b.y1 - b.y0) * 0.3 + mm(1); this.ws.view.home = { x0: b.x0 - pad, y0: b.y0 - pad, x1: b.x1 + pad, y1: b.y1 + pad }; this.ws.view.fitHome(); }
   }
@@ -416,6 +434,8 @@ export class FootprintEditor {
   _updateStrip() {
     const s = this.strip;
     if (!s || !this.ws) return;
+    this.model3d.sync();
+    if (this.model3d.on && this.active) { if (this.draft) this.model3d.strip(s); else s.hide(); return; }
     if (this.active && this.draft && this.tool === 'pad') {
       // what the Pad tool makes next
       const t = this.padTpl;
@@ -521,6 +541,7 @@ export class FootprintEditor {
   attach(ws) {
     this.ws = ws;
     this.strip.mount(ws.view.el);
+    this.model3d.attach(ws);
     const c = ws.view.canvas;
     const world = (e) => ws.view.view.toWorld(ws.view.local(e));
     // double-clicking a pin, pad or graphic opens its Properties
@@ -696,6 +717,7 @@ export class FootprintEditor {
 
   onKey(e) {
     const k = e.key.toLowerCase();
+    if (this.model3d.on) return this.model3d.onKey(e);
     if (e.key === 'Escape') {
       if (this.drawing) { if (this.tool === 'line' && this.drawing.length > 1) this.finishLine(); else { this.drawing = null; this.refresh(); } }
       else if (this.tool !== 'select') this.setTool('select');

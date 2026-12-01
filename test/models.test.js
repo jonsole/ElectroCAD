@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { allFootprints } from '../src/renderer/library/footprints.js';
-import { fitFamilies, generatedModel, modelMesh, meshBounds, checkModel, shapeMesh, toShapesModel, newShape, leadPath, GENERATORS3D, modelShapes, triangulate } from '../src/renderer/library/models.js';
+import { fitFamilies, generatedModel, modelMesh, meshBounds, checkModel, shapeMesh, toShapesModel, newShape, leadPath, GENERATORS3D, modelShapes, triangulate, footprintBoardMesh } from '../src/renderer/library/models.js';
 import { newProject, addFootprint, serialize, deserialize } from '../src/renderer/core/project.js';
 
 const MM = 1e6;
@@ -106,4 +106,15 @@ test('a Footprint model is saved in the Native format and read back', () => {
   const q = deserialize(serialize(p));
   assert.deepEqual(q.footprints['test/' + f.name].footprint.model, f.model);
   assert.deepEqual(q.footprints['test/' + g.name].footprint.model, g.model);
+});
+
+test('the board under a Footprint: a 1.6 mm slab, its pads (both sides for through-hole), drills and courtyard', () => {
+  const smd = footprintBoardMesh(fp('SOIC-8_3.9x4.9mm_P1.27mm'));
+  const slab = meshBounds([smd.find((p) => p.key === 'board')]);
+  assert.ok(Math.abs(slab.min[2] + 1.6) < 1e-9 && slab.max[2] === 0);
+  assert.equal(smd.filter((p) => p.key?.startsWith('pad:')).length, 8);
+  assert.ok(smd.some((p) => p.outline), 'the courtyard');
+  const dip = footprintBoardMesh(fp('DIP-8_W7.62mm'));
+  assert.equal(dip.filter((p) => p.key?.startsWith('pad:')).length, 16, 'top and bottom copper');
+  assert.equal(dip.filter((p) => p.key === null && !p.outline).length, 8, 'a drill per pad');
 });

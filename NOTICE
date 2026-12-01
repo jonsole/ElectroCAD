@@ -22,3 +22,7 @@ Zone fills use the Clipper library (clipper-lib, the JavaScript port of Angus Jo
 Clipper 6.4.2), bundled into the app and its zone worker:
   Clipper, Copyright Angus Johnson 2010-2017
   Licensed under the Boost Software License, Version 1.0 (http://www.boost.org/LICENSE_1_0.txt).
+
+The 3D views use three.js (https://threejs.org), bundled into the app:
+  Copyright 2010-2024 three.js authors
+  Licensed under the MIT License.

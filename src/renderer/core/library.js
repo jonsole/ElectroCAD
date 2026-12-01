@@ -245,7 +245,7 @@ export function saveFootprint(library, fp, id = null) {
   if (errors.length) throw new LibraryError(`This footprint can't be saved yet:\n• ${errors.join('\n• ')}`);
   library.footprints ||= {};
   const key = id || slugId(fp.name, Object.keys(library.footprints));
-  library.footprints[key] = structuredClone({ name: fp.name, pads: fp.pads, graphics: fp.graphics || [] });
+  library.footprints[key] = structuredClone({ name: fp.name, pads: fp.pads, graphics: fp.graphics || [], ...(fp.model ? { model: fp.model } : {}) });
   return key;
 }
 

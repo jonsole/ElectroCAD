@@ -838,6 +838,17 @@ There are four workspace tabs: **Schematic · Board · Gerber · Library**. Each
       - SOIC / SOP (pins, pitch, row spacing, pad size, body width);
       - pin header (1 or 2 rows, pins, pitch, pad, drill);
       - DIP (pins, pitch, row spacing, pad, drill).
+    - **3D and the Model card (#110, ADR-0016):** the toolbar's **2D | 3D** switch. 3D shows the footprint on a piece of 1.6 mm board: its pads (top, and bottom for through-hole), drills, courtyard outline, and its 3D model. A footprint with no model shows a grey box the size of its courtyard, as the Board's 3D view will.
+      - **Mouse:** drag turns, right or middle drag pans, the wheel zooms towards the pointer, a click selects the shape under it.
+      - **Context strip:** the views **Iso, Top, Bottom, Front, Side**, Frame it (Home), and the selected shape's Duplicate (Ctrl+D) and Delete (Del).
+      - **MODEL** card (opens with 3D; also a toolbar card button). **Source:**
+        - **None:** the grey box.
+        - **Generated:** a package **Family** with its numbers, measured from the pads and the name (an SOIC-8's body is 3.9 × 4.9 mm). The families that fit the pads come first: chip, SOIC / SOP / TSSOP, SOT-23, SOT-23-5, SOT-223, QFN / DFN, DIP, pin header, axial, radial (can or disc) and 5 mm LED. **Reset to the pads** measures them again. **Convert to shapes** keeps the model as its shapes.
+        - **Shapes:** a list of boxes, cylinders, extrusions (an outline raised to a height) and leads. **Add** puts a box or cylinder on top of what's there. A selected shape's fields: name, material (black, grey or beige plastic, tin, gold, copper, ceramic, clear or coloured LED), position, size, turn; a cylinder's radius, height and axis; a lead's pad, style (gull-wing, J-lead, straight down, flat), start, width and thickness. A lead runs from its start to its pad and follows the pad when it moves.
+        - **Placement** moves, turns and scales the whole model.
+        - **Problems:** a lead with no pad, a lead that misses its pad, a shape reaching outside the courtyard. Click one to select its shape.
+      - Model edits are on the editor's undo, and the model is saved with the footprint (Native format version 8). The drawing tools are 2D's; picking one goes back to 2D.
+      - Without WebGL the 3D view says so; the Model card still works.
     - **Save** (Ctrl+S) writes it to its Library ("My parts" is made if you have none). It has its own undo history.
   - **Using footprints on a Part:**
     - In the Symbol editor, PART → Preferred footprints → **Add** lists your Library footprints first (with their Library), then the built-in ones.
