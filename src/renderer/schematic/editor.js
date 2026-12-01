@@ -237,7 +237,7 @@ export class SchematicEditor {
       this.grid,
       this.fpRow = h('div', { class: 'fp-row', 'aria-label': 'Footprint for the next part' }),
       this.styleFoot = h('div', { class: 'side-foot field-style-foot' }),
-      h('div', { class: 'side-foot' }, button({ label: 'Libraries…', icon: 'library', title: 'Which Libraries this Project uses (their Parts are in this picker)', onClick: (e) => this.librariesMenu(e.currentTarget) }), button({ label: 'New part', icon: 'plus', title: 'Draw a new Part in the Library tab', onClick: () => { this.app.setWorkspace('library'); this.app.libraryTab?.newPart(); } }))));
+      h('div', { class: 'side-foot' }, button({ label: 'Libraries…', icon: 'library', title: 'Which Libraries this Project uses (their Parts are in this picker)', onClick: (e) => this.librariesMenu(e.currentTarget) }), button({ label: 'New part', icon: 'plus', title: 'Draw a new Part in the Library tab', onClick: () => { this.app.setWorkspace('library'); this.app.libraryTab?.newPartWizard(); } }))));
     this.panel.addEventListener('wheel', (e) => e.stopPropagation(), { passive: true });
     return this.panel;
   }

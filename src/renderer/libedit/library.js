@@ -6,7 +6,7 @@
 // later; Built-in is read-only.
 import { h, icon, button, popupMenu, toast, confirmDialog, promptDialog } from '../ui/dom.js';
 import { CardSet } from '../ui/cards.js';
-import { newLibrary, newSymbol, newLibraryPart, newFootprint, addLibraryFootprint, symbolUsers, footprintUsers, copyPartToLibrary, bumpPart, renameLibrary, parseLibrary, serializeLibrary, mergeLibrary, libraryFromProject, slugId, LibraryError } from '../core/library.js';
+import { newLibrary, newSymbol, newLibraryPart, newFootprint, addLibraryFootprint, addLibrarySymbol, symbolUsers, footprintUsers, copyPartToLibrary, bumpPart, renameLibrary, parseLibrary, serializeLibrary, mergeLibrary, libraryFromProject, slugId, LibraryError } from '../core/library.js';
 import { platform } from '../platform.js';
 import { importEagleLbr } from '../io/eagle/lbr.js';
 import { isInline, bindLibrary } from '../core/parts.js';
@@ -16,6 +16,8 @@ import { PartPage } from './partpage.js';
 import { SymbolEditor } from './symeditor.js';
 import { FootprintEditor } from './fpeditor.js';
 import { ConnectView } from './connect.js';
+import { newPartWizard } from './wizard.js';
+import { SYMBOL_KINDS, generateSymbol } from '../core/symgen.js';
 
 const KINDS = { part: 'Part', symbol: 'Symbol', footprint: 'Footprint' };
 
@@ -125,6 +127,18 @@ export class LibraryTab {
     const part = newLibraryPart(lib, name.trim());
     this.changed(lib, {});
     this.openItem('part', part.id);
+  }
+
+  /** New part… : the wizard (#111 M4), in the open Library (your first one when Built-in is open). */
+  async newPartWizard() {
+    if (!this.lib || this.readOnly) {
+      let mine = this.app.libraries[0];
+      if (!mine) { mine = newLibrary('My parts', this.libraries.map((l) => l.id)); await this.app.saveLibrary(mine); }
+      this.openLibrary(mine.id);
+    }
+    const lib = this._writable();
+    if (lib) return newPartWizard(this, lib);
+    return null;
   }
 
   /** A new Symbol in the open Library; returns its id (the Part page adds it to a Unit). */
@@ -436,8 +450,11 @@ export class LibraryTab {
         !items.length ? h('div', { class: 'side-note lib-empty' }, ro ? 'None.' : `No ${kind}s yet.`) : '');
     };
     el.replaceChildren(
-      section('part', 'Parts', lib.parts, () => this.newPart(), (p) => (p.units.length > 1 ? `×${p.units.length}` : '')),
-      section('symbol', 'Symbols', lib.symbols, () => { const id = this.newSymbol(); if (id) this.openItem('symbol', id); }, (s) => `${s.pins.length}`),
+      section('part', 'Parts', lib.parts, () => this.newPartWizard(), (p) => (p.units.length > 1 ? `×${p.units.length}` : '')),
+      section('symbol', 'Symbols', lib.symbols, (e) => popupMenu([
+        { label: 'Empty symbol', icon: 'plus', onClick: () => { const id = this.newSymbol(); if (id) this.openItem('symbol', id); } }, 'sep',
+        ...SYMBOL_KINDS.map(([k, t]) => ({ label: t, onClick: () => { const l = this._writable(); if (!l) return; const id = addLibrarySymbol(l, generateSymbol(k)); this.changed(l, {}); this.openItem('symbol', id); } })),
+      ], e.currentTarget), (s) => `${s.pins.length}`),
       section('footprint', 'Footprints', lib.footprints, (e) => popupMenu([
         { label: 'Empty footprint', icon: 'plus', onClick: () => { const id = this.newFootprint(); if (id) this.openItem('footprint', id); } },
         { label: 'Generator…', icon: 'wand', onClick: () => this.fpe.generator() },

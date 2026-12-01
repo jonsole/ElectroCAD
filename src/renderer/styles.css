@@ -958,3 +958,18 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .cv-headrow { color: var(--muted); font-size: 12px; cursor: default; }
 .cv-pin { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cv-pads { height: 26px; padding: 2px 6px; }
+
+/* the New part wizard (#111 M4) */
+.wizard-modal .wz-grid { display: flex; flex-direction: column; gap: 14px; }
+.wizard-modal .wz-step h4 { margin: 0 0 6px; font-size: 13px; color: var(--muted); font-weight: 600; }
+.wizard-modal .wz-row { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 8px; margin-bottom: 6px; }
+.wizard-modal .wz-row[hidden] { display: none; }
+.wizard-modal .pp-field.wide { grid-column: auto; }
+.wizard-modal .wz-split { display: grid; grid-template-columns: 1fr 240px; gap: 12px; align-items: start; }
+.wizard-modal .wz-preview { width: 240px; height: 170px; border-radius: 8px; border: 1px solid var(--border); display: block; object-fit: contain; }
+.wizard-modal canvas.wz-preview { width: 220px; height: 150px; }
+.wizard-modal .wz-fplist { width: 100%; margin-top: 6px; height: auto; }
+.wizard-modal .wz-fplist[hidden], .wizard-modal input[type=search][hidden] { display: none; }
+.wizard-modal input[type=search] { margin-top: 6px; width: 100%; }
+.wizard-modal .wz-check span:last-child { display: flex; align-items: center; gap: 6px; height: 32px; color: var(--text); }
+.wizard-modal .wz-status { margin: 0; }
