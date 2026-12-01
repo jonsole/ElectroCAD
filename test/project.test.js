@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  newProject, addComponent, footprintRef, nextRef, pinPositions, padForPin, footprintOf, pruneOrphans,
+  newProject, addComponent, footprintChoice, nextRef, pinPositions, pinPads, footprintOf, pruneOrphans,
   serialize, deserialize, VERSION, FORMAT, ProjectFileError,
 } from '../src/renderer/core/project.js';
 import { mm, SCH_GRID } from '../src/renderer/core/units.js';
@@ -59,7 +59,7 @@ test('placing a Part embeds a frozen copy, allocates a Reference designator and 
   assert.equal(comp.ref, 'R1');
   assert.equal(comp.value, '10k');
   assert.equal(comp.mpn, null);
-  assert.deepEqual(comp.footprint, { fpId: 'R_0603' });
+  assert.deepEqual(comp.footprint, { variant: 'R_0603' });
   assert.equal(sym.unit, 0);
   part.name = 'changed later in the library';
   assert.equal(p.parts['part-r'].name, 'Resistor', 'the Project keeps its own frozen copy');
@@ -68,8 +68,8 @@ test('placing a Part embeds a frozen copy, allocates a Reference designator and 
 
 test('a Footprint can be chosen at placement', () => {
   const p = newProject();
-  const { comp } = addComponent(p, p.schematic.sheets[0], resistor(), [0, 0], { footprint: { fpId: 'R_0805' } });
-  assert.deepEqual(comp.footprint, { fpId: 'R_0805' });
+  const { comp } = addComponent(p, p.schematic.sheets[0], resistor(), [0, 0], { footprint: { variant: 'R_0805' } });
+  assert.deepEqual(comp.footprint, { variant: 'R_0805' });
 });
 
 test('Units of a multi-Unit Part are placed on one Component', () => {
@@ -84,16 +84,19 @@ test('Units of a multi-Unit Part are placed on one Component', () => {
   assert.deepEqual(pinPositions(p, b).map((x) => x.pin.number), ['8', '4']);
 });
 
-test('Pins map to Pads through the Preferred footprint Pin map, or by number for any other Footprint', () => {
+test('Pins go to Pads by their variant\'s Connect table; another Footprint becomes a variant connected like the first', () => {
   const p = newProject();
   const { comp } = addComponent(p, p.schematic.sheets[0], resistor(), [0, 0]); // R_0603, swapped map
-  assert.equal(padForPin(p, comp, '1'), '2');
-  comp.footprint = { fpId: 'R_0805' };
-  assert.equal(padForPin(p, comp, '1'), '1');
-  comp.footprint = footprintRef(p, { library: 'mine', footprint: { name: 'R_Custom', pads: [], graphics: [] } });
-  assert.deepEqual(comp.footprint, { fpKey: 'mine/R_Custom' }, 'stored once in the Project footprints table');
-  assert.equal(padForPin(p, comp, '2'), '2', 'identity Pin map for a non-preferred Footprint');
+  assert.deepEqual(pinPads(p, comp, 'A.1'), ['2']);
+  comp.footprint = { variant: 'R_0805' };
+  assert.deepEqual(pinPads(p, comp, 'A.1'), ['1']);
+  const pad = (n) => ({ number: n, at: [0, 0], shape: 'rect', size: [mm(1), mm(1)], layers: ['F.Cu'] });
+  comp.footprint = footprintChoice(p, comp.partId, { library: 'mine', footprint: { name: 'R_Custom', pads: [pad('1'), pad('2')], graphics: [] } });
+  assert.deepEqual(comp.footprint, { variant: 'R_Custom' });
+  assert.equal(p.parts['part-r'].footprints.at(-1).footprint, 'mine/R_Custom', 'stored once in the Project footprints table');
+  assert.deepEqual(pinPads(p, comp, 'A.1'), ['2'], 'the same Pads as the first variant (R_0603)');
   assert.equal(footprintOf(p, comp).name, 'R_Custom');
+  assert.deepEqual(footprintChoice(p, comp.partId, { library: 'mine', footprint: { name: 'R_Custom', pads: [pad('1'), pad('2')], graphics: [] } }), { variant: 'R_Custom' }, 'chosen again: the same variant');
 });
 
 test('pin positions follow the Symbol transform', () => {

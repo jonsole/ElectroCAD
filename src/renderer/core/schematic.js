@@ -1,6 +1,6 @@
 // Schematic editing commands (DOM-free). Each is a mutation the editor runs inside one
 // History transaction, so every user action is exactly one undo step.
-import { addComponent, partOf, partKey, pruneOrphans, uid, pinPositions, nextRef, newSheet, addFootprint } from './project.js';
+import { addComponent, partOf, partKey, pruneOrphans, uid, pinPositions, nextRef, newSheet, copyPart, compUnit } from './project.js';
 import { compareRefs } from './netlist.js';
 import { labelBounds } from './labels.js';
 import { drawingBounds, moveDrawing, rotateDrawing } from './drawings.js';
@@ -196,6 +196,7 @@ export function hitWire(sheet, pt, tol) {
 
 /** The local-frame points that outline a Unit: its graphics and Pin tips. */
 function unitPoints(unit) {
+  if (!unit) return [];
   const pts = [];
   for (const g of unit.graphics) pts.push(...shapePoints(g));
   for (const pin of unit.pins) pts.push(pin.at);
@@ -204,8 +205,7 @@ function unitPoints(unit) {
 
 /** World-space bounding box of a placed Symbol (graphics and Pins). */
 export function symbolBounds(project, sym) {
-  const part = partOf(project, project.components[sym.componentId]);
-  const unit = part && part.units[sym.unit || 0];
+  const unit = compUnit(project, project.components[sym.componentId], sym.unit || 0);
   if (!unit) return null;
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const p of unitPoints(unit)) {
@@ -388,13 +388,15 @@ export function moveSelection(project, sheet, ids, delta) {
 export function copySelection(project, sheet, ids) {
   const sel = new Set(ids);
   const symbols = sheet.symbols.filter((y) => sel.has(y.id)).map((y) => structuredClone(y));
-  const components = {}, parts = {}, footprints = {};
+  const components = {}, parts = {}, footprints = {}, partSymbols = {};
   for (const y of symbols) {
     const c = project.components[y.componentId];
     components[c.id] = structuredClone(c);
-    parts[c.partId] = structuredClone(project.parts[c.partId]);
-    const k = c.footprint?.fpKey;
-    if (k && project.footprints?.[k]) footprints[k] = structuredClone(project.footprints[k]);
+    const part = project.parts[c.partId];
+    parts[c.partId] = structuredClone(part);
+    // the Part's Symbols and Footprints come along, so it can be pasted into another Project
+    for (const u of part.units) if (project.symbols?.[u.symbol]) partSymbols[u.symbol] = structuredClone(project.symbols[u.symbol]);
+    for (const v of part.footprints || []) if (project.footprints?.[v.footprint]) footprints[v.footprint] = structuredClone(project.footprints[v.footprint]);
   }
   const wires = sheet.wires.filter((w) => sel.has(w.id)).map((w) => structuredClone(w));
   const labels = (sheet.labels || []).filter((l) => sel.has(l.id)).map((l) => structuredClone(l));
@@ -402,7 +404,7 @@ export function copySelection(project, sheet, ids) {
   const noConnects = (sheet.noConnects || []).filter((n) => sel.has(n.id) || tips.has(key(n.at))).map((n) => structuredClone(n));
   const drawings = (sheet.drawings || []).filter((d) => sel.has(d.id)).map((d) => structuredClone(d));
   const busses = (sheet.busses || []).filter((b) => sel.has(b.id)).map((b) => structuredClone(b));
-  return { kind: 'electrocad-schematic-clip', symbols, wires, busses, labels, noConnects, drawings, components, parts, footprints };
+  return { kind: 'electrocad-schematic-clip', symbols, wires, busses, labels, noConnects, drawings, components, parts, footprints, partSymbols };
 }
 
 /**
@@ -411,7 +413,8 @@ export function copySelection(project, sheet, ids) {
  */
 export function pasteClip(project, sheet, clip, delta) {
   const newComp = new Map();
-  for (const [id, part] of Object.entries(clip.parts)) if (!project.parts[id]) project.parts[id] = structuredClone(part);
+  const from = { parts: clip.parts, symbols: clip.partSymbols || {}, footprints: clip.footprints || {} };
+  for (const id of Object.keys(clip.parts)) copyPart(project, from, id);
   const ids = [];
   const order = [...clip.symbols].sort((a, b) => compareRefs(clip.components[a.componentId].ref, clip.components[b.componentId].ref));
   for (const y of order) {
@@ -419,9 +422,6 @@ export function pasteClip(project, sheet, clip, delta) {
     if (!newComp.has(src.id)) {
       const prefix = project.parts[src.partId].prefix;
       const c = { ...structuredClone(src), id: uid('c'), ref: nextRef(project, prefix) };
-      // a table Footprint comes along; the key can differ if this Project has another of that name
-      const k = src.footprint?.fpKey;
-      if (k && clip.footprints?.[k]) c.footprint = { fpKey: addFootprint(project, clip.footprints[k].library, clip.footprints[k].footprint) };
       project.components[c.id] = c;
       newComp.set(src.id, c);
     }

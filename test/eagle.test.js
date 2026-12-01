@@ -90,7 +90,7 @@ test('schematic: the Netlist matches Eagle\'s nets pin for pin', () => {
   const p = deserialize(serialize(r.project));
   assert.equal(p.schematic.sheets.length, 2);
   assert.deepEqual(Object.values(p.components).map((c) => c.ref).sort(), ['R1', 'R2', 'U1', 'U2']);
-  const nets = Object.fromEntries(buildNetlist(p).nets.map((n) => [n.name, n.pins.map((x) => `${x.ref}.${x.pin}`).sort()]));
+  const nets = Object.fromEntries(buildNetlist(p).nets.map((n) => [n.name, n.pins.map((x) => `${x.ref}.${x.pad}`).sort()]));
   // U1's GND is on two pads (Eagle connect "2 4"): stacked pins, both on GND
   assert.deepEqual(nets.GND, ['R2.1', 'U1.2', 'U1.4', 'U2.4', 'U2.6'].sort());
   assert.deepEqual(nets.VCC, ['R1.1', 'U1.1', 'U2.8'].sort());
@@ -229,7 +229,7 @@ test('hidden power gates are placed, with power labels on their pins', () => {
   const r = importEagle({ sch, name: 'reg' });
   const p = r.project, u2 = Object.values(p.components).find((c) => c.ref === 'U2');
   assert.ok(p.schematic.sheets.some((s) => s.symbols.some((y) => y.componentId === u2.id && y.unit === 2)));
-  const nets = Object.fromEntries(buildNetlist(p).nets.map((n) => [n.name, n.pins.map((x) => `${x.ref}.${x.pin}`)]));
+  const nets = Object.fromEntries(buildNetlist(p).nets.map((n) => [n.name, n.pins.map((x) => `${x.ref}.${x.pad}`)]));
   assert.deepEqual(nets['V+'], ['U2.8']);
   assert.deepEqual(nets['V-'], ['U2.4']);
   assert.ok(r.report.some((t) => /Hidden power gates were placed.*U2 P/.test(t)), r.report.join('\n'));
@@ -335,10 +335,10 @@ test('a label the import adds for a named net goes clear of pins (#75)', async (
 
 test('Eagle symbols carry Eagle\'s pin text: names 1.524 mm, 1.905 mm in from the pin (#79, #83)', async () => {
   const p = importEagle({ sch: SCH, name: 'reg' }).project;
-  for (const part of Object.values(p.parts)) for (const u of part.units) {
+  for (const { symbol: u } of Object.values(p.symbols)) {
     if (!u.pins.length) continue;
-    assert.equal(u.pinNameSize, 1_524_000, part.name);
-    assert.equal(u.pinNameOffset, 1_905_000, part.name);
+    assert.equal(u.pinNameSize, 1_524_000, u.name);
+    assert.equal(u.pinNameOffset, 1_905_000, u.name);
   }
   // the import picks the vector font (Eagle's metrics) for both the schematic and the board
   assert.equal(p.schematic.textFont, 'vector');
@@ -389,7 +389,7 @@ test('courtyards (#67): overlaps of generated courtyards (from older imports) ar
   const { runDrc } = await import('../src/renderer/core/drc.js');
   const { project } = importEagle({ sch: SCH, brd: BRD, name: 'reg' });
   const b = project.board;
-  const fps = [...Object.values(project.parts).flatMap((part) => Object.values(part.footprints || {})), ...Object.values(project.footprints).map((f) => f.footprint)];
+  const fps = Object.values(project.footprints).map((f) => f.footprint);
   const yard = (generated) => { for (const fp of fps) { fp.graphics = fp.graphics.filter((g) => !/CrtYd/.test(g.layer || '')); fp.graphics.push({ type: 'rect', layer: 'F.CrtYd', a: [-mm(2), -mm(2)], b: [mm(2), mm(2)], ...(generated ? { generated: true } : {}) }); } };
   // put two footprints on top of each other
   b.footprints[1].at = [...b.footprints[0].at]; b.footprints[1].side = b.footprints[0].side;
@@ -409,7 +409,7 @@ test('pins (#63): Eagle\'s overbars, pin functions and per-pin visibility come o
     .replace('<net name="N$1" class="0">', '<net name="!EN" class="0">');
   const { project, check } = importEagle({ sch, name: 'reg' });
   assert.ok(check.schematic.ok, JSON.stringify(check.schematic.mismatches));
-  const pins = Object.values(project.parts).flatMap((p) => p.units.flatMap((u) => u.pins));
+  const pins = Object.values(project.symbols).flatMap((s) => s.symbol.pins);
   const inp = pins.find((p) => p.name === '~{IN}'), out = pins.find((p) => p.name === 'OUT' && p.shape);
   assert.ok(inp, 'the !IN pin, as ~{IN}');
   assert.deepEqual([inp.shape, inp.showName, inp.showNumber], ['inverted', false, false]);

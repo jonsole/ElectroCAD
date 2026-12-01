@@ -7,7 +7,7 @@
 //   design rules and net classes -> Design rules and Net classes
 // A board without its schematic gets a stub Schematic: one Part per package, net labels on its pins.
 import { eagleOverbar } from '../../core/overbar.js';
-import { uid, newSheet, addFootprint, footprintOf } from '../../core/project.js';
+import { uid, newSheet, addFootprint, footprintOf, useFootprint, importPart } from '../../core/project.js';
 import { changeList, applyChanges } from '../../core/annotate.js';
 import { padNets, flipLayer } from '../../core/footprint.js';
 import { mm } from '../../core/units.js';
@@ -104,9 +104,7 @@ export function importEagleBoard(root, project, { report = new Report(), eagle =
     fpOfElement.set(el.attr('name'), fp);
     // the Board's package is the one that counts (the Schematic's library copy may be older). It
     // replaces the Part's own Footprint, so the Part's Pin map (pin 1 -> pad "TMS") still applies.
-    const part = comp.footprint?.fpId && project.parts?.[comp.partId];
-    if (part?.footprints?.[comp.footprint.fpId]) part.footprints[comp.footprint.fpId] = fp;
-    else comp.footprint = { fpKey: addFootprint(project, `eagle:${el.attr('library')}`, fp) };
+    useFootprint(project, comp, `eagle:${el.attr('library')}`, fp);
   }
   // the Footprints and the Board's record of Nets, from the Schematic
   applyChanges(project, changeList(project));
@@ -281,13 +279,13 @@ function stubSchematic(project, brd, libs, signals, elements, rules, report) {
     if (!pads.length) continue;
     const id = `eagle-stub/${el.attr('library')}/${el.attr('package')}`;
     const h = Math.max(1, pads.length);
-    project.parts[id] ||= {
+    const partId = importPart(project, {
       id, name: el.attr('package'), prefix: (el.attr('name').match(/^[A-Za-z]+/) || ['U'])[0],
       units: [{ name: 'A', graphics: [{ type: 'rect', a: [0, -G], b: [4 * G, h * 2 * G], fill: 'background' }],
         pins: pads.map((p, i) => ({ number: p.number, name: p.number, at: [-2 * G, i * 2 * G], dir: 'R', length: 2 * G, type: 'passive' })) }],
       footprints: { [el.attr('package')]: fp }, pinMap: {},
-    };
-    const comp = { id: uid('c'), partId: id, ref: el.attr('name'), value: el.attr('value') || el.attr('package'), mpn: null, footprint: { fpId: el.attr('package') }, fields: {} };
+    }, `eagle:${el.attr('library')}`);
+    const comp = { id: uid('c'), partId, ref: el.attr('name'), value: el.attr('value') || el.attr('package'), mpn: null, footprint: { variant: el.attr('package') }, fields: {} };
     project.components[comp.id] = comp;
     // stack the symbols down the sheet, in columns
     const sym = { id: uid('y'), componentId: comp.id, unit: 0, at: [mm(25.4) + col * 16 * G, mm(20.32) + row], rot: 0, mirror: false };

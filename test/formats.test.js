@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { checkSchema } from '../src/renderer/core/schema-check.js';
 import { ECAD_SCHEMA } from '../src/renderer/core/ecad-schema.js';
 import { sampleProject, readableIds } from './fixtures/sample-project.js';
-import { newProject, serialize, deserialize, projectProblems, VERSION, ProjectFileError } from '../src/renderer/core/project.js';
+import { newProject, serialize, deserialize, projectProblems, footprintOf, VERSION, ProjectFileError } from '../src/renderer/core/project.js';
 import { buildNetlist } from '../src/renderer/core/netlist.js';
 
 const doc = (name) => readFileSync(new URL(`../docs/formats/${name}`, import.meta.url), 'utf8');
@@ -62,19 +62,22 @@ test('opening checks what the schema cannot: unique ids and refs, keys that poin
   assert.equal(problems(() => {}), '');
   assert.match(problems((p) => { p.components.c2.ref = p.components.c1.ref; }), /two components are called C1/);
   assert.match(problems((p) => { p.schematic.sheets[1].wires[0].id = 'c1'; }), /same id \(c1\)/);
-  assert.match(problems((p) => { p.components.c2.footprint = { fpId: 'NOPE' }; }), /uses footprint NOPE, which its part doesn't have/);
-  assert.match(problems((p) => { p.components.c3.footprint = { fpKey: 'User/Gone' }; }), /User\/Gone, which isn't in the file/);
+  assert.match(problems((p) => { p.components.c2.footprint = { variant: 'NOPE' }; }), /uses footprint NOPE, which its part doesn't have/);
+  assert.match(problems((p) => { Object.values(p.parts)[0].footprints[0].footprint = 'User/Gone'; }), /User\/Gone, which isn't in the file/);
+  assert.match(problems((p) => { Object.values(p.parts)[0].units[0].symbol = 'User/Gone'; }), /symbol User\/Gone, which isn't in the file/);
   assert.match(problems((p) => { p.schematic.sheets[1].symbols[0].unit = 3; }), /unit 4, which its part doesn't have/);
   assert.match(problems((p) => { p.schematic.sheets[1].name = 'power'; }), /two sheets are called power/);
   assert.match(problems((p) => { p.fieldStyles.default = 'gone'; }), /default field style gone/);
   assert.match(problems((p) => { p.schematic.sheets[0].labels[0].scope = 'local'; }), /power symbol \+3V3 must be global/);
 });
 
-test('Parts are keyed by Library origin and table Footprints are stored once', () => {
+test('Parts are keyed by Library origin; their Symbols and Footprints are stored once', () => {
   const p = sampleProject();
   assert.deepEqual(Object.keys(p.parts).sort(), ['builtin/capacitor@1', 'builtin/led@1', 'builtin/resistor@1']);
   assert.ok(Object.values(p.parts).every((x) => !('category' in x)), 'Library-only keys stay in the Library');
   const d1 = Object.values(p.components).find((c) => c.ref === 'D1');
-  assert.deepEqual(d1.footprint, { fpKey: 'User/LED_1206' });
-  assert.deepEqual(Object.keys(p.footprints), ['User/LED_1206']);
+  assert.equal(footprintOf(p, d1).name, 'LED_1206', 'its own LED_1206: a new variant beside the Part\'s own 1206');
+  assert.ok(p.footprints['User/LED_1206']);
+  assert.equal(Object.keys(p.footprints).filter((k) => /R_0805/.test(k)).length, 1, 'one copy, however many Components use it');
+  assert.deepEqual(Object.keys(p.symbols).sort(), ['builtin/Capacitor', 'builtin/LED', 'builtin/Resistor']);
 });

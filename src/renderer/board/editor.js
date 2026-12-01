@@ -33,7 +33,6 @@ import { allFootprints } from '../library/footprints.js';
 import { addBoardOnly, setBoardOnly, deleteBoardOnly } from '../core/boardOnly.js';
 import { dragSegment, dragCorner, dragEnd, dragVia, cornerAt, dragResult, freeEndAt, STRETCH } from '../core/drag.js';
 import { copperTarget, trackOnOtherLayer } from '../core/routeEnds.js';
-import { STARTER_LIBRARY } from '../library/starter.js';
 import { shapeHandles, hitHandle, dragHandle, dragOutlineHandle, snapPoint, handlePoints } from '../core/handles.js';
 import { newZone, inPolygon, moveZones } from '../core/zones.js';
 import { ZoneFiller } from './zoneFiller.js';
@@ -527,10 +526,10 @@ export class BoardEditor {
         return null;
       } catch (e) { return e.message; }
     };
-    const ch = footprintChoices(this.project, comp, [...STARTER_LIBRARY, ...this.app.userParts()], [...this.app.libraries.flatMap((l) => Object.values(l.footprints || {})), ...(this._allFp ||= allFootprints())]);
+    const ch = footprintChoices(this.project, comp, this.app.footprintPool());
     const fpSel = stop(h('select', { class: 'select', 'aria-label': 'Footprint', title: 'Swapping keeps the position, rotation and side; the Schematic sees it at once' },
-      ch.preferred.length ? h('optgroup', { label: 'Preferred' }, ...ch.preferred.map((c) => h('option', { value: c.key }, c.label))) : null,
-      ch.other.length ? h('optgroup', { label: 'Other footprints (pins map by number)' }, ...ch.other.map((c) => h('option', { value: c.key }, c.label))) : null));
+      ch.preferred.length ? h('optgroup', { label: 'The part\'s footprints' }, ...ch.preferred.map((c) => h('option', { value: c.key }, c.label))) : null,
+      ch.other.length ? h('optgroup', { label: 'Other footprints (pins go to the same pad numbers)' }, ...ch.other.map((c) => h('option', { value: c.key }, c.label))) : null));
     fpSel.value = footprintKey(this.project, comp);
     fpSel.addEventListener('change', () => {
       const c = [...ch.preferred, ...ch.other].find((x) => x.key === fpSel.value);

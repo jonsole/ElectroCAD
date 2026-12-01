@@ -2,7 +2,7 @@
 // loss report. Formats other than ElectroCAD's own are lossy converters (ADR-0004): what can't be
 // carried over is said, not guessed.
 import { parseXml } from '../xml.js';
-import { newProject, newBoard, addFootprint, footprintOf } from '../../core/project.js';
+import { newProject, newBoard, addFootprint, footprintOf, useFootprint } from '../../core/project.js';
 import { changeList, applyChanges } from '../../core/annotate.js';
 import { padNets } from '../../core/footprint.js';
 import { Report } from './common.js';
@@ -87,10 +87,8 @@ export function importEagleSchematicInto(project, sch) {
     const fp = footprintOf(project, old);
     const comp = old && newByRef.get(old.ref);
     if (comp && fp) {
-      // the board's package counts; it replaces the Part's own footprint, so its Pin map applies
-      const part = comp.footprint?.fpId && s.parts?.[comp.partId];
-      if (part?.footprints?.[comp.footprint.fpId]) part.footprints[comp.footprint.fpId] = structuredClone(fp);
-      else comp.footprint = { fpKey: addFootprint(s, 'eagle', fp) };
+      // the board's package counts; it replaces the Part's own footprint, so its Connect table applies
+      useFootprint(s, comp, 'eagle', structuredClone(fp));
       bf.componentId = comp.id;
     } else if (old && fp) {
       // no part on the Schematic (a mounting hole, a logo…): board-only, its pads keeping their nets

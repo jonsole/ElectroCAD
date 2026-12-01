@@ -37,10 +37,10 @@ _Avoid_: PCB (fine in prose, but not as a model name), layout
 ### Library
 
 **Library**:
-A named collection of Parts.
+A named collection of Symbols, Footprints and Parts, as an Eagle library (ADR-0017).
 
 **Part**:
-A reusable, generic component definition such as "Resistor" or "LM324". It has one or more Units and one or more Footprints joined through Pin maps. It is not a specific purchasable item: the Value and MPN belong to the Component.
+A reusable, generic component definition such as "Resistor" or "LM324". It has one or more Units, each showing a Symbol, and one or more Footprint variants, each with a Connect table. It is not a specific purchasable item: the Value and MPN belong to the Component.
 _Avoid_: Device (Eagle's word), component (save that for placed instances)
 
 **Unit**:
@@ -48,24 +48,25 @@ One separately placeable Symbol of a Part, such as one op-amp of a quad op-amp. 
 _Avoid_: Gate (Eagle's word), section
 
 **Symbol**:
-The schematic graphic of one Unit: its body drawing and Pins.
+A schematic drawing with Pins, kept in a Library and shared: every Unit that shows it uses the same one (one Resistor symbol for every resistor, one op-amp symbol for both halves of an LM358).
 
 **Footprint**:
-The board graphic of a Part: its Pads, silkscreen and courtyard.
+The board graphic of a Part: its Pads, silkscreen and courtyard, kept in a Library and shared.
 _Avoid_: Package, land pattern, decal
 
 **Pin**:
-A connection point on a Symbol, identified by a Pin number.
+A connection point on a Symbol, identified by its name, unique in the Symbol (a repeated name gets "@2", which isn't shown). Pins have no numbers of their own: the number drawn is the Pad its Component's variant connects it to. Nets know a Pin as unit.pin (A.GND).
 
 **Pad**:
 A copper connection point on a Footprint, identified by a Pad number. A Pad is either through-hole (THT) or surface-mount (SMD).
 
-**Pin map**:
-The mapping from a Part's Pin numbers to the Pad numbers of one Footprint. A Footprint the Part does not list uses the identity Pin map (Pin n goes to Pad n).
-_Avoid_: Connect (Eagle's word)
+**Variant**:
+One of a Part's Footprints, with its own Connect table: the Part's "SOIC-8" and "DIP-8". A Component chooses a variant; the first is the default. Choosing any other Footprint adds a variant to the Project's copy of the Part.
+_Avoid_: Device (Eagle's word), Preferred footprint (the old name)
 
-**Preferred footprint**:
-A Footprint the Part lists, with its own Pin map. A Component may also be given any other Footprint. The chosen Footprint is a property of the Component, set when it is placed and editable from either editor.
+**Connect**:
+A variant's table from Pins to Pads: each Pin goes to one Pad, or several (GND on a tab and a pin); a Pad has at most one Pin.
+_Avoid_: Pin map (the old name)
 
 **Library origin**:
 The Library and version a Project's embedded Part was copied from. The embedded copy stays frozen until the user runs an explicit update from the Library.

@@ -8,7 +8,7 @@ import { RESISTOR } from '../src/renderer/library/mini.js';
 import { SCH_GRID as G } from '../src/renderer/core/units.js';
 
 const pinAt = (p, sym, n) => pinPositions(p, sym).find((x) => x.pin.number === n).at;
-const netOf = (p, ref, pin) => buildNetlist(p).nets.find((n) => n.pins.some((x) => x.ref === ref && x.pin === pin));
+const netOf = (p, ref, pin) => buildNetlist(p).nets.find((n) => n.pins.some((x) => x.ref === ref && x.pad === pin));
 const twoSheets = () => { const p = newProject(); p.schematic.sheets.push(newSheet('Sheet 2')); return { p, s1: p.schematic.sheets[0], s2: p.schematic.sheets[1] }; };
 
 test('Net labels with the same name join on one Sheet and give the Net its name', () => {
@@ -20,7 +20,7 @@ test('Net labels with the same name join on one Sheet and give the Net its name'
   addLabel(p, s, { at: pinAt(p, b, '1'), net: 'EN' });
   const net = netOf(p, 'R1', '2');
   assert.equal(net.name, 'EN');
-  assert.deepEqual(net.pins.map((x) => `${x.ref}.${x.pin}`), ['R1.2', 'R2.1']);
+  assert.deepEqual(net.pins.map((x) => `${x.ref}.${x.pad}`), ['R1.2', 'R2.1']);
 });
 
 test('a label on a Wire (end or middle) names that Wire\'s Net', () => {
@@ -53,7 +53,7 @@ test('Power symbols are global and win the Net name', () => {
   addLabel(p, s2, { at: pinAt(p, b, '1'), net: 'GND', style: 'gnd' });
   addLabel(p, s2, { at: pinAt(p, b, '1'), net: 'MY_GROUND', scope: 'global' }); // a second name on the same Net
   const net = netOf(p, 'R1', '1');
-  assert.deepEqual(net.pins.map((x) => `${x.ref}.${x.pin}`), ['R1.1', 'R2.1']);
+  assert.deepEqual(net.pins.map((x) => `${x.ref}.${x.pad}`), ['R1.1', 'R2.1']);
   assert.equal(net.name, 'GND', 'Power symbol beats Global label');
   assert.deepEqual(net.conflict, ['GND', 'MY_GROUND'], 'two names on one Net are flagged for ERC');
 });
@@ -64,8 +64,8 @@ test('a label on a lone Pin makes a one-Pin Net and counts as connected', () => 
   const a = placeSymbol(p, s, RESISTOR, [G * 10, G * 10]).sym;
   addLabel(p, s, { at: pinAt(p, a, '1'), net: '+5V', style: 'power' });
   assert.equal(netOf(p, 'R1', '1').name, '+5V');
-  assert.ok(connectedPins(p, s).has(`${a.id}:1`));
-  assert.ok(buildNetlist(p).unconnected.some((x) => x.ref === 'R1' && x.pin === '2'));
+  assert.ok(connectedPins(p, s).has(`${a.id}:A.1`));
+  assert.ok(buildNetlist(p).unconnected.some((x) => x.ref === 'R1' && x.pad === '2'));
 });
 
 test('labels move with the selection, ride along on moving wires, delete, copy and box-select', () => {

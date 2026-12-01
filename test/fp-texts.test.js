@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { newProject, addComponent, footprintRef, serialize, deserialize } from '../src/renderer/core/project.js';
+import { newProject, addComponent, footprintChoice, serialize, deserialize } from '../src/renderer/core/project.js';
 import { changeList, applyChanges } from '../src/renderer/core/annotate.js';
 import { rectOutline } from '../src/renderer/core/board.js';
 import { moveFootprints, rotateFootprints, flipFootprints, fpTransform } from '../src/renderer/core/footprint.js';
@@ -25,7 +25,7 @@ function board() {
   const s = p.schematic.sheets[0];
   const c = addComponent(p, s, part('Resistor'), [G * 10, G * 10]).comp;
   // a footprint with its own ${REF} text on the silk
-  c.footprint = footprintRef(p, { library: 'user', footprint: { name: 'R_own', pads: [
+  c.footprint = footprintChoice(p, c.partId, { library: 'user', footprint: { name: 'R_own', pads: [
     { number: '1', at: [-mm(1), 0], size: [mm(1), mm(1)], shape: 'rect', layers: ['F.Cu', 'F.Mask'] },
     { number: '2', at: [mm(1), 0], size: [mm(1), mm(1)], shape: 'rect', layers: ['F.Cu', 'F.Mask'] }],
     graphics: [{ type: 'text', layer: 'F.SilkS', at: [0, -mm(1.5)], text: '${REF}', size: mm(1) }, { type: 'rect', layer: 'F.CrtYd', a: [-mm(2), -mm(1)], b: [mm(2), mm(1)] }] } });
@@ -38,7 +38,7 @@ function board() {
 
 test('defaults: the Footprint\'s own text, else the automatic ones; world <-> footprint frame', () => {
   const { p, bf } = board();
-  const fp = p.footprints[Object.keys(p.footprints)[0]].footprint;
+  const fp = Object.values(p.footprints).find((x) => x.footprint.name === 'R_own').footprint;
   assert.deepEqual(fieldDefault(fp, 'ref'), { at: [0, -mm(1.5)], rot: 0, size: mm(1), layer: 'F.SilkS', own: true });
   const v = fieldDefault(fp, 'value');
   assert.equal(v.own, false); assert.equal(v.layer, 'F.Fab'); assert.deepEqual(v.at, [0, mm(1) + 600_000]);
@@ -134,7 +134,7 @@ test('footprint text with an angle and an anchor (#84): turns with the footprint
 
 test('the silk Gerber draws a turned footprint text turned (#84)', () => {
   const { p, bf } = board();
-  const fp = p.footprints[Object.keys(p.footprints)[0]].footprint;
+  const fp = Object.values(p.footprints).find((x) => x.footprint.name === 'R_own').footprint;
   fp.graphics.push({ type: 'text', layer: 'F.SilkS', at: [0, mm(3)], text: 'LONGLABEL', size: mm(1), rot: 90, align: 'center' });
   // the strokes in a region (Gerber Y is up: ours is down)
   const strokes = (keep) => {

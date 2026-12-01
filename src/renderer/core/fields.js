@@ -9,7 +9,8 @@
 import { labelBounds } from './labels.js';
 import { mm, SCH_GRID, snapPt } from './units.js';
 import { place, unplace, shapePoints } from './geom.js';
-import { partOf, footprintOf } from './project.js';
+import { partOf, footprintOf, compUnit } from './project.js';
+import { projectSource } from './parts.js';
 import { compareRefs } from './netlist.js';
 import { formatValue } from './values.js';
 import { unitLetter } from './library.js';
@@ -113,7 +114,7 @@ const overlap = (a, b) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0
 function symbolGeometry(project, sym) {
   const comp = project.components[sym.componentId];
   const part = partOf(project, comp);
-  const unit = part && part.units[sym.unit || 0];
+  const unit = compUnit(project, comp, sym.unit || 0);
   if (!unit) return null;
   const P = (p) => place(p, sym.at, sym.rot, sym.mirror);
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -142,14 +143,14 @@ function symbolGeometry(project, sym) {
 /** The text lines a style shows for a Component, in order: [{ key, text }]. */
 export function fieldLines(project, comp, part, style, unitIndex = 0) {
   const lines = [];
-  const ref = comp.ref + unitLetter(part, unitIndex);
+  const ref = comp.ref + unitLetter(part, unitIndex, projectSource(project));
   if (style.show.reference) lines.push({ key: 'reference', text: ref });
   const hideValue = style.show.hideValueIfPartName && String(comp.value).trim().toLowerCase() === String(part.name).trim().toLowerCase();
   // resistors are the only parts whose Value is in ohms (RKM's 'R' decimal point)
   const resistance = /^R(?![A-Z])/i.test(part.prefix || '') && !/^(RLY|RV)/i.test(part.prefix || '');
   if (style.show.value && comp.value && !hideValue) lines.push({ key: 'value', text: formatValue(comp.value, style.valueFormat, { resistance }) });
   if (style.show.footprint && comp.footprint) {
-    const fp = footprintOf(project, comp)?.name || comp.footprint.fpId || comp.footprint.fpKey;
+    const fp = footprintOf(project, comp)?.name || comp.footprint.variant;
     if (fp) lines.push({ key: 'footprint', text: fp });
   }
   if (style.show.mpn && comp.mpn && comp.mpn.number) lines.push({ key: 'mpn', text: comp.mpn.number });

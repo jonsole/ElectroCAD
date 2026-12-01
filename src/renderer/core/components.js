@@ -1,6 +1,7 @@
 // Component edits for the inspector (#9): Reference designator, Value, MPN, custom fields and
 // Footprint (a Preferred footprint, or any other, which uses the identity Pin map: ADR-0008).
-import { partOf, footprintRef, footprintOf, pruneOrphans, padForPin } from './project.js';
+import { partOf, footprintChoice, footprintOf, pruneOrphans, pinPads } from './project.js';
+import { partPins, projectSource, pinKey } from './parts.js';
 
 /** Why a Reference designator can't be used, or null when it's fine. */
 export function validateRef(project, compId, ref) {
@@ -36,43 +37,37 @@ export function updateComponent(project, compId, patch) {
     c.fields = f;
   }
   if ('footprint' in patch) {
-    // a swap is live on the Board (ADR-0008): the Board's record of Pad nets follows the Pin map
-    const pins = (partOf(project, c)?.units || []).flatMap((u) => u.pins.map((p) => p.number));
-    const before = new Map(pins.map((n) => [n, padForPin(project, c, n)]));
-    c.footprint = footprintRef(project, patch.footprint);
+    // a swap is live on the Board (ADR-0008): the Board's record of Pad nets follows the Connect tables
+    const pins = partPins(projectSource(project), partOf(project, c)).map((p) => pinKey(p.unit, p.pin));
+    const before = new Map(pins.map((k) => [k, pinPads(project, c, k)]));
+    c.footprint = footprintChoice(project, c.partId, patch.footprint);
     remapPadNets(project, c, pins, before);
     pruneOrphans(project); // drops a table Footprint nothing uses any more
   }
 }
 
 /**
- * Footprints a Component can use: its Part's Preferred footprints (with their Pin maps) first,
- * then every other Footprint in `library`'s Parts and in `footprints` (e.g. every generated
- * Footprint; identity Pin map). Each choice is { label, value, key }.
+ * Footprints a Component can use: its Part's variants first, then every other Footprint in
+ * `footprints` ([{ library, footprint }]: the Libraries' and the generated ones), which becomes a
+ * new variant when chosen. Each choice is { label, value, key }.
  */
-export function footprintChoices(project, comp, library, footprints = []) {
+export function footprintChoices(project, comp, footprints = []) {
   const part = partOf(project, comp);
-  const preferred = Object.entries(part?.footprints || {}).map(([fpId, fp]) => ({ label: fp.name, value: { fpId }, key: 'p:' + fpId }));
-  const names = new Set(preferred.map((c) => c.label));
+  const variants = part?.footprints || [];
+  const preferred = variants.map((v) => ({ label: v.name, value: { variant: v.id }, key: 'p:' + v.id }));
+  const names = new Set(variants.map((v) => project.footprints?.[v.footprint]?.footprint?.name).filter(Boolean));
   const other = [];
-  for (const lp of library) {
-    for (const fp of Object.values(lp.footprints || {})) {
-      if (names.has(fp.name)) continue;
-      names.add(fp.name);
-      other.push({ label: fp.name, value: { library: lp.origin?.library || 'builtin', footprint: structuredClone(fp) }, key: 'o:' + fp.name });
-    }
-  }
-  for (const fp of footprints) {
-    if (names.has(fp.name)) continue;
+  for (const { library, footprint: fp } of footprints) {
+    if (!fp || names.has(fp.name)) continue;
     names.add(fp.name);
-    other.push({ label: fp.name, value: { library: 'builtin', footprint: structuredClone(fp) }, key: 'o:' + fp.name });
+    other.push({ label: fp.name, value: { library: library || 'builtin', footprint: structuredClone(fp) }, key: 'o:' + fp.name });
   }
   other.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
   return { preferred, other };
 }
 
 /** The key of a Component's current choice in footprintChoices. */
-export const footprintKey = (project, comp) => (!comp.footprint ? '' : comp.footprint.fpId ? 'p:' + comp.footprint.fpId : 'o:' + footprintOf(project, comp)?.name);
+export const footprintKey = (project, comp) => (!comp.footprint ? '' : 'p:' + comp.footprint.variant);
 
 /** After a Footprint swap, move the Board's Pad-net record from the old Pads to the new ones (by Pin). */
 function remapPadNets(project, c, pins, before) {
@@ -85,7 +80,7 @@ function remapPadNets(project, c, pins, before) {
     for (const k of pads) {
       if (!k.startsWith(prefix)) continue;
       const pad = k.slice(prefix.length);
-      for (const n of pins) if (before.get(n) === pad) out.add(prefix + padForPin(project, c, n));
+      for (const n of pins) if (before.get(n).includes(pad)) for (const q of pinPads(project, c, n)) out.add(prefix + q);
     }
     nets[net] = [...out].sort();
   }

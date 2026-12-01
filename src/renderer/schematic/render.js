@@ -5,7 +5,8 @@ import { vectorLayout, vectorWidth, FONTS } from '../core/strokefont.js';
 import { overbarRuns, hasOverbar, plainText } from '../core/overbar.js';
 import { drawOriginMark } from '../view/handles.js';
 import { place, arcCircle, shapePoints } from '../core/geom.js';
-import { partOf } from '../core/project.js';
+import { compUnit } from '../core/project.js';
+import { partUnit, pinText as pinName } from '../core/parts.js';
 import { courtyardBounds } from '../core/footprint.js';
 import { mm } from '../core/units.js';
 import { junctions, connectedPins, wireCrossings } from '../core/netlist.js';
@@ -25,13 +26,13 @@ const DIRS = { L: [-1, 0], R: [1, 0], U: [0, -1], D: [0, 1] };
  * @param ctx      canvas 2D context (screen space)
  * @param toScreen world [x,y] -> screen [x,y]
  * @param scale    px per nm
- * @param part, unitIndex, sym {at, rot, mirror}
+ * @param unit     the Unit as shown (core/parts.js unitView: its Symbol, Pins with their numbers)
+ * @param sym      {at, rot, mirror}
  * @param fields   { reference, value } strings to show (null to hide)
  * @param C        resolved Schematic Colour theme
  * @param opts     { alpha }
  */
-export function drawUnit(ctx, toScreen, scale, part, unitIndex, sym, fields, C, opts = {}) {
-  const unit = part.units[unitIndex || 0];
+export function drawUnit(ctx, toScreen, scale, unit, sym, fields, C, opts = {}) {
   if (!unit) return;
   const P = (p) => toScreen(place(p, sym.at, sym.rot, sym.mirror));
   ctx.save();
@@ -96,7 +97,7 @@ export function drawUnit(ctx, toScreen, scale, part, unitIndex, sym, fields, C, 
     const [ax, ay] = P(pin.at), [bx, by] = P(end);
     // a connected Pin takes the Wire colour so it reads as part of the Wire; a bare one keeps the
     // Pin colour and gets a small open circle at its tip (only when connection info is given)
-    const conn = opts.connected ? opts.connected.has(pin.number) : null;
+    const conn = opts.connected ? opts.connected.has(pin.key) : null;
     ctx.strokeStyle = conn && opts.colorConnected ? C.wire : C.pin;
     // its mark (#63): an inversion bubble at the body (the line stops at it), a clock wedge inside
     const inverted = pin.shape === 'inverted' || pin.shape === 'inverted-clock';
@@ -131,7 +132,8 @@ export function drawUnit(ctx, toScreen, scale, part, unitIndex, sym, fields, C, 
         ctx.restore();
       } else fillText(ctx, pin.number, (ax + bx) / 2, (ay + by) / 2 - 2);
     }
-    if (!unit.hidePinNames && pin.showName !== false && !opts.bare && pin.name && pin.name !== '~' && pinText(namePx)) {
+    const shownName = pinName(pin.name);
+    if (!unit.hidePinNames && pin.showName !== false && !opts.bare && shownName && shownName !== '~' && pinText(namePx)) {
       ctx.font = `${namePx}px "Segoe UI", system-ui, sans-serif`;
       ctx.fillStyle = C.pinName; ctx.textBaseline = 'middle';
       const gap = nameGap + (clock ? PIN_CLOCK * 1.6 : 0); // past the clock wedge
@@ -140,11 +142,11 @@ export function drawUnit(ctx, toScreen, scale, part, unitIndex, sym, fields, C, 
         // into the body from its edge: downwards (a Pin on the top) or upwards (on the bottom)
         ctx.save(); ctx.translate(inward[0], inward[1]); ctx.rotate(-Math.PI / 2);
         ctx.textAlign = inward[1] > by + 0.5 ? 'right' : inward[1] < by - 0.5 ? 'left' : 'center';
-        fillText(ctx, pin.name, 0, 0);
+        fillText(ctx, shownName, 0, 0);
         ctx.restore();
       } else {
         ctx.textAlign = inward[0] > bx + 0.5 ? 'left' : inward[0] < bx - 0.5 ? 'right' : 'center';
-        fillText(ctx, pin.name, inward[0], inward[1]);
+        fillText(ctx, shownName, inward[0], inward[1]);
       }
     }
   }
@@ -557,11 +559,10 @@ export function drawSheet(ctx, view, C, project, sheet0, { selection = new Set()
   const conn = connectedPins(project, sheet0);
   for (const sym of sheet.symbols) {
     const comp = project.components[sym.componentId];
-    const part = partOf(project, comp);
-    if (!part) continue;
-    const unit = part.units[sym.unit || 0];
-    const connected = new Set(unit ? unit.pins.filter((pn) => conn.has(`${sym.id}:${pn.number}`)).map((pn) => pn.number) : []);
-    drawUnit(ctx, toScreen, view.scale, part, sym.unit, sym, null, C, { connected, colorConnected: display.colorConnectedPins, markUnconnected: display.markUnconnectedPins }); // fields come from the placer
+    const unit = compUnit(project, comp, sym.unit || 0);
+    if (!unit) continue;
+    const connected = new Set(unit.pins.filter((pn) => conn.has(`${sym.id}:${pn.key}`)).map((pn) => pn.key));
+    drawUnit(ctx, toScreen, view.scale, unit, sym, null, C, { connected, colorConnected: display.colorConnectedPins, markUnconnected: display.markUnconnectedPins }); // fields come from the placer
   }
   // each part's origin: + (unlocked) or × (locked)
   if (!only) for (const sym of sheet.symbols) { const [x, y] = view.toScreen(sym.at); drawOriginMark(ctx, x, y, !!sym.locked, C.symbolBody || '#888'); }
@@ -607,7 +608,7 @@ export function drawSheet(ctx, view, C, project, sheet0, { selection = new Set()
   }
   if (ghostLabel) drawLabels(ctx, view, C, [ghostLabel], { alpha: 0.6 });
   if (ghost) {
-    drawUnit(ctx, toScreen, view.scale, ghost.part, ghost.unit || 0, ghost, { reference: ghost.ref || ghost.part.prefix + '?', value: ghost.part.defaultValue }, C, { alpha: 0.6 });
+    drawUnit(ctx, toScreen, view.scale, ghost.view || partUnit(ghost.part, ghost.unit || 0), ghost, { reference: ghost.ref || ghost.part.prefix + '?', value: ghost.part.defaultValue }, C, { alpha: 0.6 });
   }
 }
 
@@ -616,7 +617,8 @@ export function symbolThumbnail(part, C, size = 144) {
   const c = document.createElement('canvas');
   c.width = size; c.height = size;
   const ctx = c.getContext('2d');
-  const unit = part.units[0];
+  const unit = partUnit(part, 0);
+  if (!unit) return '';
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   const add = ([x, y]) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); };
   for (const g of unit.graphics) shapePoints(g).forEach(add);
@@ -627,7 +629,7 @@ export function symbolThumbnail(part, C, size = 144) {
   const toScreen = ([x, y]) => [x * scale + ox, y * scale + oy];
   // thick enough to read at tile size
   // just the shape: pin names and numbers are unreadable at tile size
-  drawUnit(ctx, toScreen, Math.max(scale, 3 / LINE), part, 0, { at: [0, 0], rot: 0, mirror: false }, null, C, { bare: true });
+  drawUnit(ctx, toScreen, Math.max(scale, 3 / LINE), unit, { at: [0, 0], rot: 0, mirror: false }, null, C, { bare: true });
   return c.toDataURL('image/png');
 }
 

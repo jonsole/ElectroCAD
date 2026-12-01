@@ -225,7 +225,8 @@ test('silk: a filled rectangle or polygon is a region, an outlined one strokes (
     { type: 'poly', pts: [[3 * MM, 0], [4 * MM, 0], [4 * MM, MM]], fill: 'outline', layer: 'F.SilkS' },
   ] };
   p.footprints = { 'test:F': { library: 'test', footprint: fp } };
-  const c = { id: 'c1', partId: 'x', ref: 'U1', value: '', footprint: { fpKey: 'test:F' }, fields: {} };
+  p.parts.x = { id: 'x', name: 'X', prefix: 'U', units: [], footprints: [{ id: 'F', name: 'F', footprint: 'test:F', connect: [] }] };
+  const c = { id: 'c1', partId: 'x', ref: 'U1', value: '', footprint: { variant: 'F' }, fields: {} };
   p.components.c1 = c;
   p.board.footprints.push({ id: 'f1', componentId: 'c1', at: [10 * MM, 10 * MM], rot: 0, side: 'F' });
   const silk = readGerber(fabFiles(p, { fills: new Map(), date: 'd', version: 'v' }).find((f) => f.layer === 'F.SilkS').text);

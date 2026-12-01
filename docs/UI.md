@@ -105,7 +105,7 @@ The Schematic's right-hand panel works like the fork's **3D Design shape panel**
   - **Unit tags** after a Reference are the Unit's own name when it's a short label, unique in the Part: A, B… for built-in Parts, and Eagle's gate names (P, J, -1…) for imported ones. Otherwise they're A, B… by position. Power-only Units (every Pin a power input) don't count: a Part with one ordinary Unit and a power Unit shows a bare Reference on the ordinary one (`IC9`, not `IC9A`), and the power Unit keeps its tag (`IC9P`) (#62).
   - **Units in the inspector:** a Unit select swaps a placed Symbol to any Unit not placed elsewhere (gate swap), and a note lists the Units not placed yet. Deleting one Unit keeps the Component; deleting its last Unit removes it. All Units share the Component's one Footprint.
   - **Multi-Unit Parts:** dropping one again offers the next unplaced Unit of the last Component (U1B…) before starting a new Component.
-- **Footprint row** (under the tiles, above the footer): hovering a tile, or the last tile clicked or dragged, shows the Part's Preferred footprints as chips, such as `0402 · 0603 · 0805 · 1206 · THT`, with a small pad preview on hover. The chosen chip applies to the next drop and is remembered per Part. The default is the one chosen last for that Part in this session, otherwise the Part's first Preferred footprint (0805 for chip parts). Chips are in size order; package parts show their package (`SOIC-14`, `DIP-14`, `SOT-223`). "Other…" opens a footprint search that can choose any Footprint, which then uses the identity Pin map.
+- **Footprint row** (under the tiles, above the footer): hovering a tile, or the last tile clicked or dragged, shows the Part's Footprint variants as chips, such as `0402 · 0603 · 0805 · 1206 · THT`, with a small pad preview on hover. The chosen chip applies to the next drop and is remembered per Part. The default is the one chosen last for that Part in this session, otherwise the Part's first variant (0805 for chip parts). Chips are in size order; package parts show their package (`SOIC-14`, `DIP-14`, `SOT-223`). "Other…" opens a footprint search that can choose any Footprint. It becomes a new variant of the Project's copy of the Part, with its Pins going to the same Pad numbers as the first variant's (else to Pads named like them).
 - **Footer** (`.side-foot`): **Import** (KiCad/Eagle libraries) and **New part** (opens the Library tab with an empty Part).
 
 ### Starter Library
@@ -265,7 +265,7 @@ Selecting something never leaves the inspector over it or over the mouse. If the
   - the title shows the Reference designator and the Part name;
   - **Reference** must be unique, with no spaces; a clash is refused with an inline message;
   - **Value**;
-  - **Footprint:** Preferred footprints first, then *Other footprints (pins map by number)*;
+  - **Footprint:** *The part's footprints* (its variants) first, then *Other footprints (pins go to the same pad numbers)*;
   - **Field style:** "Project default" or any style;
   - **X / Y** in mm, snapped to the grid, with Wires following;
   - **Rotation** and **Mirror**;
@@ -427,7 +427,7 @@ The Board tab (#15) edits the board's layer stack and its Outline. Footprints, T
   - **Del** doesn't delete Footprints: they come from the Schematic.
 - **PROPERTIES** for one Footprint:
   - **Reference**, **Value** and **MPN** edit the Component, so the Schematic changes too, and the Board's record with it.
-  - **Footprint**: Preferred footprints first, then any other. A swap applies at once and keeps position, rotation and side (ADR-0008). The same happens from the Schematic inspector's Footprint select. Pad nets follow the Pin map.
+  - **Footprint**: the Part's variants first, then any other. A swap applies at once and keeps position, rotation and side (ADR-0008). The same happens from the Schematic inspector's Footprint select. Pad nets follow the variant's Connect table, and the pin numbers on the Schematic change to the new Pads (ADR-0017).
   - **X**, **Y** (from the grid origin), **Rotation** (any angle, to 0.01°), **Side** and **Locked**.
   - Each change is one undo step.
 - **Ratsnest.**

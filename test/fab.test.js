@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { newProject, addComponent, footprintRef } from '../src/renderer/core/project.js';
+import { newProject, addComponent, footprintChoice } from '../src/renderer/core/project.js';
 import { addLabel, addWire } from '../src/renderer/core/schematic.js';
 import { pinPositions } from '../src/renderer/core/project.js';
 import { changeList, applyChanges } from '../src/renderer/core/annotate.js';
@@ -33,8 +33,8 @@ function fixture() {
   const r3 = addComponent(p, s, part('Resistor'), [G * 50, G * 10]).comp;
   const j1 = addComponent(p, s, part('Resistor'), [G * 10, G * 30]).comp;
   const h1 = addComponent(p, s, part('Resistor'), [G * 30, G * 30]).comp;
-  j1.footprint = footprintRef(p, { library: 'builtin', footprint: fpNamed('PinHeader_1x03_P2.54mm_Vertical') });
-  h1.footprint = footprintRef(p, { library: 'user', footprint: { name: 'MountingHole_3.2mm', pads: [
+  j1.footprint = footprintChoice(p, j1.partId, { library: 'builtin', footprint: fpNamed('PinHeader_1x03_P2.54mm_Vertical') });
+  h1.footprint = footprintChoice(p, h1.partId, { library: 'user', footprint: { name: 'MountingHole_3.2mm', pads: [
     { number: '1', at: [0, 0], size: [mm(3.2), mm(3.2)], shape: 'circle', drill: mm(3.2), layers: [] },
     { number: '2', at: [mm(4), 0], size: [mm(1.7), mm(1.7)], shape: 'circle', drill: mm(1), layers: ['*.Cu', '*.Mask'] }],
     graphics: [{ type: 'circle', layer: 'F.SilkS', c: [0, 0], r: mm(2) }, { type: 'text', layer: 'F.SilkS', at: [0, mm(-3)], text: '${REF}', size: mm(1) }] } });

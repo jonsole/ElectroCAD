@@ -73,11 +73,13 @@ test('a Library round-trips, keeps its id when renamed, and refuses damaged file
   const back = parseLibrary(serializeLibrary(L));
   assert.equal(back.id, 'my-parts');
   assert.equal(back.name, 'Sensors');
-  assert.equal(back.parts['temp-sensor'].units[0].pins.length, 3);
+  assert.equal(back.symbols[back.parts['temp-sensor'].units[0].symbol].pins.length, 3, 'its Unit\'s drawing is a Symbol in the Library');
   assert.throws(() => parseLibrary('{'), /not valid JSON/);
   assert.throws(() => parseLibrary('{"format":"x"}'), /not an ElectroCAD library/);
-  const bad = JSON.parse(serializeLibrary(L)); bad.parts['temp-sensor'].units[0].pins[0].dir = 'Q';
-  assert.throws(() => parseLibrary(JSON.stringify(bad)), /damaged: part Temp sensor/);
+  const bad = JSON.parse(serializeLibrary(L)); bad.symbols[bad.parts['temp-sensor'].units[0].symbol].pins[0].dir = 'Q';
+  assert.throws(() => parseLibrary(JSON.stringify(bad)), /damaged: symbol Temp sensor/);
+  const bad2 = JSON.parse(serializeLibrary(L)); bad2.parts['temp-sensor'].units[0].swap = 'x';
+  assert.throws(() => parseLibrary(JSON.stringify(bad2)), /damaged: part Temp sensor/);
   assert.throws(() => renameLibrary(L, ' '), /needs a name/);
 });
 
@@ -91,7 +93,8 @@ test('placing a Part from a user Library records its Library origin; text and ar
   assert.equal(comp.partId, 'my-parts/temp-sensor@1');
   assert.deepEqual(p.parts[comp.partId].origin, { library: 'my-parts', partId: 'temp-sensor', version: 1 });
   assert.ok(!('category' in p.parts[comp.partId]));
-  assert.equal(deserialize(serialize(p)).parts[comp.partId].units[0].graphics.length, 3);
+  const back = deserialize(serialize(p));
+  assert.equal(back.symbols[back.parts[comp.partId].units[0].symbol].symbol.graphics.length, 3);
 });
 
 test('an arc is drawn through its three points', () => {

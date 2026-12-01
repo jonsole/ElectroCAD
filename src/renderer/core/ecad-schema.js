@@ -1,11 +1,11 @@
-// The JSON Schema of the Native format (.ecad), version 5. The single source: opening a file
+// The JSON Schema of the Native format (.ecad), version 9. The single source: opening a file
 // checks it (core/project.js), the tests check what the app writes, and
 // tools/write-format-example.js publishes it as docs/formats/ecad.schema.json.
 // Meaning of each field: docs/formats/ecad.md.
 export const ECAD_SCHEMA = {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://jonsole.github.io/ElectroCAD/formats/ecad.schema.json",
-  "title": "ElectroCAD Project (.ecad), format version 8",
+  "title": "ElectroCAD Project (.ecad), format version 9",
   "description": "The Native format. See docs/formats/ecad.md for the meaning of each field. Strict on purpose: the tests check that every key the app writes is described here. Opening a file refuses anything it doesn't describe (ADR-0014). Uses only a plain subset of JSON Schema (type, const, enum, required, properties, additionalProperties, items, minItems, maxItems, minimum, minLength, oneOf, $ref).",
   "type": "object",
   "required": [
@@ -14,6 +14,7 @@ export const ECAD_SCHEMA = {
     "id",
     "name",
     "parts",
+    "symbols",
     "components",
     "footprints",
     "schematic",
@@ -27,7 +28,7 @@ export const ECAD_SCHEMA = {
       "const": "electrocad"
     },
     "version": {
-      "const": 8,
+      "const": 9,
       "description": "Goes up with every format change. Before 1.0 there is no compatibility: a file of any other version is refused (ADR-0014)."
     },
     "id": {
@@ -38,9 +39,16 @@ export const ECAD_SCHEMA = {
     },
     "parts": {
       "type": "object",
-      "description": "Every Part used, keyed by its Library origin (\"library/partId@version\"), so Parts from different Libraries never clash. Frozen copies (ADR-0004).",
+      "description": "Every Part used, keyed by its Library origin (\"library/partId@version\"), so Parts from different Libraries never clash. Frozen copies (ADR-0004). A Part refers to its Symbols and Footprints by key in symbols and footprints.",
       "additionalProperties": {
         "$ref": "#/$defs/part"
+      }
+    },
+    "symbols": {
+      "type": "object",
+      "description": "The Symbols the Parts use (ADR-0017), stored once and referenced by key (\"library/name\") from a Part's units.",
+      "additionalProperties": {
+        "$ref": "#/$defs/projectSymbol"
       }
     },
     "components": {
@@ -52,7 +60,7 @@ export const ECAD_SCHEMA = {
     },
     "footprints": {
       "type": "object",
-      "description": "Footprints Components use that are not one of their Part's Preferred footprints, stored once and referenced by key from Component.footprint.fpKey.",
+      "description": "The Footprints the Parts' variants (and board-only Footprints) use, stored once and referenced by key (\"library/name\").",
       "additionalProperties": {
         "$ref": "#/$defs/projectFootprint"
       }
@@ -69,7 +77,10 @@ export const ECAD_SCHEMA = {
           "description": "Global labels show the other sheets their net is on, e.g. [3,5] (#76), unless a label says otherwise. New projects: true; absent: false."
         },
         "textFont": {
-          "enum": ["system", "vector"],
+          "enum": [
+            "system",
+            "vector"
+          ],
           "description": "How schematic text is drawn (Sheet setup): the system font (absent: the default) or the vector font with Eagle's metrics (#79; Eagle imports use it)."
         },
         "sheets": {
@@ -87,15 +98,36 @@ export const ECAD_SCHEMA = {
     "titleBlock": {
       "type": "object",
       "description": "The title block fields shown on every Sheet (#59). Sheet name and number are filled in per Sheet.",
-      "required": ["title", "company", "author", "revision", "date", "comment"],
+      "required": [
+        "title",
+        "company",
+        "author",
+        "revision",
+        "date",
+        "comment"
+      ],
       "additionalProperties": false,
       "properties": {
-        "title": { "type": "string", "description": "Empty: the Project name." },
-        "company": { "type": "string" },
-        "author": { "type": "string" },
-        "revision": { "type": "string" },
-        "date": { "type": "string", "description": "As typed." },
-        "comment": { "type": "string" }
+        "title": {
+          "type": "string",
+          "description": "Empty: the Project name."
+        },
+        "company": {
+          "type": "string"
+        },
+        "author": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "date": {
+          "type": "string",
+          "description": "As typed."
+        },
+        "comment": {
+          "type": "string"
+        }
       }
     },
     "fieldStyles": {
@@ -203,24 +235,18 @@ export const ECAD_SCHEMA = {
           "items": {
             "$ref": "#/$defs/unit"
           },
-          "description": "ADR-0005: always an array, usually one Unit."
+          "description": "ADR-0005: always an array, usually one Unit. Each shows a Symbol (ADR-0017)."
         },
         "footprints": {
-          "type": "object",
-          "description": "Preferred footprints keyed by fpId.",
-          "additionalProperties": {
-            "$ref": "#/$defs/footprint"
+          "type": "array",
+          "description": "Footprint variants (ADR-0017): each a Footprint and its Connect table. The first is the default for a new Component.",
+          "items": {
+            "$ref": "#/$defs/variant"
           }
         },
-        "pinMap": {
-          "type": "object",
-          "description": "pinMap[fpId][pinNumber] = padNumber. A missing entry means Pin n -> Pad n.",
-          "additionalProperties": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "string"
-            }
-          }
+        "description": {
+          "type": "string",
+          "description": "What it is, for the Part picker and the Library."
         }
       }
     },
@@ -228,51 +254,30 @@ export const ECAD_SCHEMA = {
       "type": "object",
       "required": [
         "name",
-        "graphics",
-        "pins"
+        "symbol"
       ],
       "additionalProperties": false,
       "properties": {
         "name": {
           "type": "string",
-          "description": "A, B, C… for multi-Unit Parts."
+          "minLength": 1,
+          "description": "A, B, C… (Eagle: the gate name). Unique in the Part; Pins are known by \"<unit>.<pin>\"."
         },
-        "hidePinNumbers": {
-          "type": "boolean"
+        "symbol": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The Symbol it shows: a key in the Project's symbols (in a Library: an id in its symbols)."
         },
-        "hidePinNames": {
-          "type": "boolean"
-        },
-        "pinNameSize": {
-          "$ref": "#/$defs/nm",
-          "description": "Pin name text height. Default: 0.8 of the field text height (about 1 mm)."
-        },
-        "pinNumberSize": {
-          "$ref": "#/$defs/nm",
-          "description": "Pin number text height. Default: 0.8 of the field text height (about 1 mm), whatever pinNameSize is."
-        },
-        "pinNameOffset": {
-          "$ref": "#/$defs/nm",
-          "description": "Gap between a pin's inner end and its name. Default 0.6 mm."
-        },
-        "graphics": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/shape"
-          }
-        },
-        "pins": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/pin"
-          }
+        "swap": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Units with the same swap level above 0 can be swapped (Eagle's swaplevel). Default 0."
         }
       }
     },
     "pin": {
       "type": "object",
       "required": [
-        "number",
         "name",
         "at",
         "dir",
@@ -281,12 +286,10 @@ export const ECAD_SCHEMA = {
       ],
       "additionalProperties": false,
       "properties": {
-        "number": {
-          "type": "string"
-        },
         "name": {
           "type": "string",
-          "description": "\"~\" means no name. ~{…} draws a bar over the text inside (#63): \"~{RESET}\", \"IS/~{RD}\"."
+          "minLength": 1,
+          "description": "Unique in its Symbol: how Connect knows it. \"@n\" keeps a repeated name apart (GND@2) and isn't shown. ~{…} draws a bar over the text inside (#63): \"~{RESET}\", \"IS/~{RD}\"."
         },
         "at": {
           "$ref": "#/$defs/point",
@@ -320,7 +323,12 @@ export const ECAD_SCHEMA = {
           ]
         },
         "shape": {
-          "enum": ["line", "inverted", "clock", "inverted-clock"],
+          "enum": [
+            "line",
+            "inverted",
+            "clock",
+            "inverted-clock"
+          ],
           "description": "Its mark (#63): an inversion bubble at the body, a clock wedge inside it, or both. Default line."
         },
         "showName": {
@@ -329,42 +337,266 @@ export const ECAD_SCHEMA = {
         },
         "showNumber": {
           "type": "boolean",
-          "description": "false: its number isn't shown (#63), whatever the Unit's hidePinNumbers. Default true."
+          "description": "false: its pad number isn't shown (#63), whatever the Symbol's hidePinNumbers. Default true."
         }
       }
     },
     "boardDrawing": {
       "description": "A Board drawing (#66), in board nm. Widths are pen widths in nm (absent: the layer's default); text is mirrored on the B.* layers.",
       "oneOf": [
-        { "type": "object", "required": ["id", "type", "layer", "text", "at", "size"], "additionalProperties": false,
-          "properties": { "type": { "const": "text" }, "id": { "$ref": "#/$defs/id" }, "layer": { "type": "string" }, "text": { "type": "string", "minLength": 1 }, "at": { "$ref": "#/$defs/point", "description": "The centre of the text." }, "size": { "$ref": "#/$defs/nm", "description": "Text height, in the board's text font." }, "rot": { "type": "number", "description": "Degrees anticlockwise." } } },
-        { "type": "object", "required": ["id", "type", "layer", "pts"], "additionalProperties": false,
-          "properties": { "type": { "const": "line" }, "id": { "$ref": "#/$defs/id" }, "layer": { "type": "string" }, "pts": { "$ref": "#/$defs/points" }, "width": { "$ref": "#/$defs/nm" } } },
-        { "type": "object", "required": ["id", "type", "layer", "start", "mid", "end"], "additionalProperties": false,
-          "properties": { "type": { "const": "arc" }, "id": { "$ref": "#/$defs/id" }, "layer": { "type": "string" }, "start": { "$ref": "#/$defs/point" }, "mid": { "$ref": "#/$defs/point" }, "end": { "$ref": "#/$defs/point" }, "width": { "$ref": "#/$defs/nm" } } },
-        { "type": "object", "required": ["id", "type", "layer", "a", "b"], "additionalProperties": false,
-          "properties": { "type": { "const": "rect" }, "id": { "$ref": "#/$defs/id" }, "layer": { "type": "string" }, "a": { "$ref": "#/$defs/point" }, "b": { "$ref": "#/$defs/point" }, "width": { "$ref": "#/$defs/nm" }, "fill": { "$ref": "#/$defs/fill" } } },
-        { "type": "object", "required": ["id", "type", "layer", "c", "r"], "additionalProperties": false,
-          "properties": { "type": { "const": "circle" }, "id": { "$ref": "#/$defs/id" }, "layer": { "type": "string" }, "c": { "$ref": "#/$defs/point" }, "r": { "$ref": "#/$defs/nm" }, "width": { "$ref": "#/$defs/nm" }, "fill": { "$ref": "#/$defs/fill" } } },
-        { "type": "object", "required": ["id", "type", "layer", "pts"], "additionalProperties": false,
-          "properties": { "type": { "const": "poly" }, "id": { "$ref": "#/$defs/id" }, "layer": { "type": "string" }, "pts": { "$ref": "#/$defs/points" }, "width": { "$ref": "#/$defs/nm" }, "fill": { "$ref": "#/$defs/fill" } } }
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "type",
+            "layer",
+            "text",
+            "at",
+            "size"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "text"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "layer": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1
+            },
+            "at": {
+              "$ref": "#/$defs/point",
+              "description": "The centre of the text."
+            },
+            "size": {
+              "$ref": "#/$defs/nm",
+              "description": "Text height, in the board's text font."
+            },
+            "rot": {
+              "type": "number",
+              "description": "Degrees anticlockwise."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "type",
+            "layer",
+            "pts"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "line"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "layer": {
+              "type": "string"
+            },
+            "pts": {
+              "$ref": "#/$defs/points"
+            },
+            "width": {
+              "$ref": "#/$defs/nm"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "type",
+            "layer",
+            "start",
+            "mid",
+            "end"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "arc"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "layer": {
+              "type": "string"
+            },
+            "start": {
+              "$ref": "#/$defs/point"
+            },
+            "mid": {
+              "$ref": "#/$defs/point"
+            },
+            "end": {
+              "$ref": "#/$defs/point"
+            },
+            "width": {
+              "$ref": "#/$defs/nm"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "type",
+            "layer",
+            "a",
+            "b"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "rect"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "layer": {
+              "type": "string"
+            },
+            "a": {
+              "$ref": "#/$defs/point"
+            },
+            "b": {
+              "$ref": "#/$defs/point"
+            },
+            "width": {
+              "$ref": "#/$defs/nm"
+            },
+            "fill": {
+              "$ref": "#/$defs/fill"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "type",
+            "layer",
+            "c",
+            "r"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "circle"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "layer": {
+              "type": "string"
+            },
+            "c": {
+              "$ref": "#/$defs/point"
+            },
+            "r": {
+              "$ref": "#/$defs/nm"
+            },
+            "width": {
+              "$ref": "#/$defs/nm"
+            },
+            "fill": {
+              "$ref": "#/$defs/fill"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "type",
+            "layer",
+            "pts"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "poly"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "layer": {
+              "type": "string"
+            },
+            "pts": {
+              "$ref": "#/$defs/points"
+            },
+            "width": {
+              "$ref": "#/$defs/nm"
+            },
+            "fill": {
+              "$ref": "#/$defs/fill"
+            }
+          }
+        }
       ]
     },
     "shape": {
       "oneOf": [
         {
           "type": "object",
-          "required": ["type", "at", "text", "size"],
+          "required": [
+            "type",
+            "at",
+            "text",
+            "size"
+          ],
           "additionalProperties": false,
           "properties": {
-            "type": { "const": "text" },
-            "at": { "$ref": "#/$defs/point", "description": "The centre of the text (its anchor when align is set); without rot it is drawn upright, whatever the Symbol's or Footprint's rotation." },
-            "text": { "type": "string", "minLength": 1 },
-            "size": { "$ref": "#/$defs/nm", "description": "Text height." },
-            "layer": { "type": "string" },
-            "rot": { "type": "number", "description": "Footprint text (#84): degrees anticlockwise relative to the Footprint; it turns with it and is kept readable." },
-            "align": { "enum": ["bottom-left", "bottom-center", "bottom-right", "center-left", "center", "center-right", "top-left", "top-center", "top-right"], "description": "Footprint text (#84): `at` is this point of the text (Eagle's anchors)." },
-            "spin": { "type": "boolean", "description": "Footprint text (#84): never turned the other way up." }
+            "type": {
+              "const": "text"
+            },
+            "at": {
+              "$ref": "#/$defs/point",
+              "description": "The centre of the text (its anchor when align is set); without rot it is drawn upright, whatever the Symbol's or Footprint's rotation."
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1
+            },
+            "size": {
+              "$ref": "#/$defs/nm",
+              "description": "Text height."
+            },
+            "layer": {
+              "type": "string"
+            },
+            "rot": {
+              "type": "number",
+              "description": "Footprint text (#84): degrees anticlockwise relative to the Footprint; it turns with it and is kept readable."
+            },
+            "align": {
+              "enum": [
+                "bottom-left",
+                "bottom-center",
+                "bottom-right",
+                "center-left",
+                "center",
+                "center-right",
+                "top-left",
+                "top-center",
+                "top-right"
+              ],
+              "description": "Footprint text (#84): `at` is this point of the text (Eagle's anchors)."
+            },
+            "spin": {
+              "type": "boolean",
+              "description": "Footprint text (#84): never turned the other way up."
+            }
           }
         },
         {
@@ -567,33 +799,69 @@ export const ECAD_SCHEMA = {
       "oneOf": [
         {
           "type": "object",
-          "required": ["source", "generator", "params"],
+          "required": [
+            "source",
+            "generator",
+            "params"
+          ],
           "additionalProperties": false,
           "properties": {
-            "source": { "const": "generated" },
-            "generator": { "type": "string", "description": "A package family in library/models.js: chip, soic, dip, sot23, sot23-5, sot223, qfn, header, axial, radial, led5." },
-            "params": { "type": "object", "description": "The family's parameters (numbers in nm, choices as strings), editable; the model is rebuilt from them." },
-            "placement": { "$ref": "#/$defs/modelPlacement" }
+            "source": {
+              "const": "generated"
+            },
+            "generator": {
+              "type": "string",
+              "description": "A package family in library/models.js: chip, soic, dip, sot23, sot23-5, sot223, qfn, header, axial, radial, led5."
+            },
+            "params": {
+              "type": "object",
+              "description": "The family's parameters (numbers in nm, choices as strings), editable; the model is rebuilt from them."
+            },
+            "placement": {
+              "$ref": "#/$defs/modelPlacement"
+            }
           }
         },
         {
           "type": "object",
-          "required": ["source", "shapes"],
+          "required": [
+            "source",
+            "shapes"
+          ],
           "additionalProperties": false,
           "properties": {
-            "source": { "const": "shapes" },
-            "shapes": { "type": "array", "items": { "$ref": "#/$defs/modelShape" } },
-            "placement": { "$ref": "#/$defs/modelPlacement" }
+            "source": {
+              "const": "shapes"
+            },
+            "shapes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/modelShape"
+              }
+            },
+            "placement": {
+              "$ref": "#/$defs/modelPlacement"
+            }
           }
         },
         {
           "type": "object",
-          "required": ["source", "meshKey"],
+          "required": [
+            "source",
+            "meshKey"
+          ],
           "additionalProperties": false,
           "properties": {
-            "source": { "const": "mesh" },
-            "meshKey": { "type": "string", "description": "Key in a models table (#57)." },
-            "placement": { "$ref": "#/$defs/modelPlacement" }
+            "source": {
+              "const": "mesh"
+            },
+            "meshKey": {
+              "type": "string",
+              "description": "Key in a models table (#57)."
+            },
+            "placement": {
+              "$ref": "#/$defs/modelPlacement"
+            }
           }
         }
       ]
@@ -602,42 +870,169 @@ export const ECAD_SCHEMA = {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "offset": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3, "description": "[x, y, z] nm" },
-        "rotate": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3, "description": "[x, y, z] degrees" },
-        "scale": { "type": "number", "minimum": 0 }
+        "offset": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "[x, y, z] nm"
+        },
+        "rotate": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "[x, y, z] degrees"
+        },
+        "scale": {
+          "type": "number",
+          "minimum": 0
+        }
       }
     },
     "modelShape": {
       "type": "object",
-      "required": ["id", "kind", "material"],
+      "required": [
+        "id",
+        "kind",
+        "material"
+      ],
       "additionalProperties": false,
       "description": "One shape of a shapes model. box: at (the centre of its base), size [x, y, z], rot. cylinder: at (the centre of its base), r, h, axis. extrude: outline, at[2] its base height, h. lead: a lead from `from` (where it leaves the body) to pad `pad`, in a style, w wide and t thick.",
       "properties": {
-        "id": { "type": "string" },
-        "name": { "type": "string" },
-        "kind": { "enum": ["box", "cylinder", "extrude", "lead"] },
-        "material": { "enum": ["plastic-black", "plastic-grey", "plastic-beige", "tin", "gold", "copper", "ceramic", "led-clear", "led"] },
-        "color": { "type": "string", "description": "material led: its colour (#rrggbb)." },
-        "at": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-        "size": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-        "rot": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3, "description": "degrees about x, y, z" },
-        "r": { "type": "number", "minimum": 0 },
-        "h": { "type": "number", "minimum": 0 },
-        "axis": { "enum": ["x", "y", "z"] },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "box",
+            "cylinder",
+            "extrude",
+            "lead"
+          ]
+        },
+        "material": {
+          "enum": [
+            "plastic-black",
+            "plastic-grey",
+            "plastic-beige",
+            "tin",
+            "gold",
+            "copper",
+            "ceramic",
+            "led-clear",
+            "led"
+          ]
+        },
+        "color": {
+          "type": "string",
+          "description": "material led: its colour (#rrggbb)."
+        },
+        "at": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "size": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "rot": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "degrees about x, y, z"
+        },
+        "r": {
+          "type": "number",
+          "minimum": 0
+        },
+        "h": {
+          "type": "number",
+          "minimum": 0
+        },
+        "axis": {
+          "enum": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
         "outline": {
           "type": "object",
-          "required": ["start", "steps"],
+          "required": [
+            "start",
+            "steps"
+          ],
           "additionalProperties": false,
           "properties": {
-            "start": { "$ref": "#/$defs/point" },
-            "steps": { "type": "array", "items": { "type": "object", "required": ["to"], "additionalProperties": false, "properties": { "to": { "$ref": "#/$defs/point" }, "mid": { "$ref": "#/$defs/point" } } } }
+            "start": {
+              "$ref": "#/$defs/point"
+            },
+            "steps": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "to"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "to": {
+                    "$ref": "#/$defs/point"
+                  },
+                  "mid": {
+                    "$ref": "#/$defs/point"
+                  }
+                }
+              }
+            }
           }
         },
-        "pad": { "type": "string" },
-        "from": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-        "style": { "enum": ["gullwing", "jlead", "straight", "flat"] },
-        "w": { "type": "number", "minimum": 0 },
-        "t": { "type": "number", "minimum": 0 }
+        "pad": {
+          "type": "string"
+        },
+        "from": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "style": {
+          "enum": [
+            "gullwing",
+            "jlead",
+            "straight",
+            "flat"
+          ]
+        },
+        "w": {
+          "type": "number",
+          "minimum": 0
+        },
+        "t": {
+          "type": "number",
+          "minimum": 0
+        }
       }
     },
     "pad": {
@@ -675,7 +1070,14 @@ export const ECAD_SCHEMA = {
         },
         "corners": {
           "type": "array",
-          "items": { "enum": ["tl", "tr", "br", "bl"] },
+          "items": {
+            "enum": [
+              "tl",
+              "tr",
+              "br",
+              "bl"
+            ]
+          },
           "description": "chamfer pads: the corners cut. Absent: all four."
         },
         "size": {
@@ -758,26 +1160,13 @@ export const ECAD_SCHEMA = {
             {
               "type": "object",
               "required": [
-                "fpId"
+                "variant"
               ],
               "additionalProperties": false,
               "properties": {
-                "fpId": {
+                "variant": {
                   "type": "string",
-                  "description": "A Preferred footprint: key in the Part's footprints. Pins map to Pads by the Part's pinMap."
-                }
-              }
-            },
-            {
-              "type": "object",
-              "required": [
-                "fpKey"
-              ],
-              "additionalProperties": false,
-              "properties": {
-                "fpKey": {
-                  "type": "string",
-                  "description": "Any other Footprint: key in the Project's footprints. Pin n maps to Pad n."
+                  "description": "The id of one of its Part's footprint variants (ADR-0008, ADR-0017). Its Pins go to that variant's Pads."
                 }
               }
             }
@@ -798,7 +1187,18 @@ export const ECAD_SCHEMA = {
     },
     "sheet": {
       "type": "object",
-      "required": ["id", "name", "symbols", "wires", "labels", "noConnects", "drawings", "paper", "grid", "origin"],
+      "required": [
+        "id",
+        "name",
+        "symbols",
+        "wires",
+        "labels",
+        "noConnects",
+        "drawings",
+        "paper",
+        "grid",
+        "origin"
+      ],
       "additionalProperties": false,
       "properties": {
         "id": {
@@ -806,10 +1206,20 @@ export const ECAD_SCHEMA = {
         },
         "grid": {
           "type": "object",
-          "required": ["main", "alt"],
+          "required": [
+            "main",
+            "alt"
+          ],
           "additionalProperties": false,
           "description": "This Sheet's snap grids. Holding Alt while drawing, moving or resizing uses the alt grid. Markup snaps to half the grid.",
-          "properties": { "main": { "$ref": "#/$defs/nm" }, "alt": { "$ref": "#/$defs/nm" } }
+          "properties": {
+            "main": {
+              "$ref": "#/$defs/nm"
+            },
+            "alt": {
+              "$ref": "#/$defs/nm"
+            }
+          }
         },
         "origin": {
           "$ref": "#/$defs/point",
@@ -851,10 +1261,37 @@ export const ECAD_SCHEMA = {
             "$ref": "#/$defs/noConnect"
           }
         },
-        "drawings": { "type": "array", "items": { "$ref": "#/$defs/drawing" }, "description": "Markup: text notes, lines, rectangles, circles and arcs (#59). Never connects." },
+        "drawings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/drawing"
+          },
+          "description": "Markup: text notes, lines, rectangles, circles and arcs (#59). Never connects."
+        },
         "paper": {
-          "type": "object", "required": ["size", "orientation"], "additionalProperties": false,
-          "properties": { "size": { "enum": ["A4", "A3", "A2", "Letter", "Tabloid"] }, "orientation": { "enum": ["landscape", "portrait"] } }
+          "type": "object",
+          "required": [
+            "size",
+            "orientation"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "size": {
+              "enum": [
+                "A4",
+                "A3",
+                "A2",
+                "Letter",
+                "Tabloid"
+              ]
+            },
+            "orientation": {
+              "enum": [
+                "landscape",
+                "portrait"
+              ]
+            }
+          }
         }
       }
     },
@@ -930,13 +1367,27 @@ export const ECAD_SCHEMA = {
     "bus": {
       "type": "object",
       "description": "A Bus segment (#64): drawn like a Wire, carrying no connection; Nets cross it by name. Segments that touch are one Bus and share its name.",
-      "required": ["id", "a", "b", "name"],
+      "required": [
+        "id",
+        "a",
+        "b",
+        "name"
+      ],
       "additionalProperties": false,
       "properties": {
-        "id": { "$ref": "#/$defs/id" },
-        "a": { "$ref": "#/$defs/point" },
-        "b": { "$ref": "#/$defs/point" },
-        "name": { "type": "string", "description": "Its members, Eagle's notation: names and ranges separated by commas, D[0..7] (D0…D7), A,B,~{WR}; Eagle's alias ATBUS:A[0..31] (ATBUS names the Bus) and KiCad's {SIG1 SIG2} are read too. Empty: not named yet." }
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "a": {
+          "$ref": "#/$defs/point"
+        },
+        "b": {
+          "$ref": "#/$defs/point"
+        },
+        "name": {
+          "type": "string",
+          "description": "Its members, Eagle's notation: names and ranges separated by commas, D[0..7] (D0…D7), A,B,~{WR}; Eagle's alias ATBUS:A[0..31] (ATBUS names the Bus) and KiCad's {SIG1 SIG2} are read too. Empty: not named yet."
+        }
       }
     },
     "label": {
@@ -985,7 +1436,10 @@ export const ECAD_SCHEMA = {
           ]
         },
         "shape": {
-          "enum": ["text", "flag"],
+          "enum": [
+            "text",
+            "flag"
+          ],
           "description": "How a Net or Global label looks (#81): the name written on the wire, or a pointed flag. Absent: by scope (local text, global flag). Scope alone decides what it joins."
         },
         "size": {
@@ -1015,20 +1469,202 @@ export const ECAD_SCHEMA = {
       },
       "description": "A no-connect marker on a Pin tip (#11)."
     },
-    "lineStyle": { "enum": ["solid", "dashed", "dotted"] },
+    "lineStyle": {
+      "enum": [
+        "solid",
+        "dashed",
+        "dotted"
+      ]
+    },
     "drawing": {
       "oneOf": [
-        { "type": "object", "required": ["id", "type", "at", "text", "size", "bold", "italic", "align", "rot"], "additionalProperties": false,
-          "properties": { "id": { "$ref": "#/$defs/id" }, "type": { "const": "text" }, "at": { "$ref": "#/$defs/point" }, "text": { "type": "string", "minLength": 1, "description": "May hold ${TITLE}, ${SHEET_NAME}… (drawn filled in)." },
-            "size": { "$ref": "#/$defs/nm" }, "bold": { "type": "boolean" }, "italic": { "type": "boolean" }, "align": { "enum": ["left", "center", "right"] }, "rot": { "enum": [0, 90] } } },
-        { "type": "object", "required": ["id", "type", "pts", "style", "arrowStart", "arrowEnd"], "additionalProperties": false,
-          "properties": { "id": { "$ref": "#/$defs/id" }, "type": { "const": "line" }, "pts": { "$ref": "#/$defs/points" }, "style": { "$ref": "#/$defs/lineStyle" }, "arrowStart": { "type": "boolean" }, "arrowEnd": { "type": "boolean" } } },
-        { "type": "object", "required": ["id", "type", "a", "b", "style", "fill"], "additionalProperties": false,
-          "properties": { "id": { "$ref": "#/$defs/id" }, "type": { "const": "rect" }, "a": { "$ref": "#/$defs/point" }, "b": { "$ref": "#/$defs/point" }, "style": { "$ref": "#/$defs/lineStyle" }, "fill": { "enum": ["none", "tint"] } } },
-        { "type": "object", "required": ["id", "type", "c", "r", "style", "fill"], "additionalProperties": false,
-          "properties": { "id": { "$ref": "#/$defs/id" }, "type": { "const": "circle" }, "c": { "$ref": "#/$defs/point" }, "r": { "$ref": "#/$defs/nm" }, "style": { "$ref": "#/$defs/lineStyle" }, "fill": { "enum": ["none", "tint"] } } },
-        { "type": "object", "required": ["id", "type", "start", "mid", "end", "style"], "additionalProperties": false,
-          "properties": { "id": { "$ref": "#/$defs/id" }, "type": { "const": "arc" }, "start": { "$ref": "#/$defs/point" }, "mid": { "$ref": "#/$defs/point" }, "end": { "$ref": "#/$defs/point" }, "style": { "$ref": "#/$defs/lineStyle" } } }
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "type",
+            "at",
+            "text",
+            "size",
+            "bold",
+            "italic",
+            "align",
+            "rot"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "type": {
+              "const": "text"
+            },
+            "at": {
+              "$ref": "#/$defs/point"
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "description": "May hold ${TITLE}, ${SHEET_NAME}… (drawn filled in)."
+            },
+            "size": {
+              "$ref": "#/$defs/nm"
+            },
+            "bold": {
+              "type": "boolean"
+            },
+            "italic": {
+              "type": "boolean"
+            },
+            "align": {
+              "enum": [
+                "left",
+                "center",
+                "right"
+              ]
+            },
+            "rot": {
+              "enum": [
+                0,
+                90
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "type",
+            "pts",
+            "style",
+            "arrowStart",
+            "arrowEnd"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "type": {
+              "const": "line"
+            },
+            "pts": {
+              "$ref": "#/$defs/points"
+            },
+            "style": {
+              "$ref": "#/$defs/lineStyle"
+            },
+            "arrowStart": {
+              "type": "boolean"
+            },
+            "arrowEnd": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "type",
+            "a",
+            "b",
+            "style",
+            "fill"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "type": {
+              "const": "rect"
+            },
+            "a": {
+              "$ref": "#/$defs/point"
+            },
+            "b": {
+              "$ref": "#/$defs/point"
+            },
+            "style": {
+              "$ref": "#/$defs/lineStyle"
+            },
+            "fill": {
+              "enum": [
+                "none",
+                "tint"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "type",
+            "c",
+            "r",
+            "style",
+            "fill"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "type": {
+              "const": "circle"
+            },
+            "c": {
+              "$ref": "#/$defs/point"
+            },
+            "r": {
+              "$ref": "#/$defs/nm"
+            },
+            "style": {
+              "$ref": "#/$defs/lineStyle"
+            },
+            "fill": {
+              "enum": [
+                "none",
+                "tint"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "type",
+            "start",
+            "mid",
+            "end",
+            "style"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "type": {
+              "const": "arc"
+            },
+            "start": {
+              "$ref": "#/$defs/point"
+            },
+            "mid": {
+              "$ref": "#/$defs/point"
+            },
+            "end": {
+              "$ref": "#/$defs/point"
+            },
+            "style": {
+              "$ref": "#/$defs/lineStyle"
+            }
+          }
+        }
       ]
     },
     "board": {
@@ -1071,14 +1707,19 @@ export const ECAD_SCHEMA = {
         "drawings": {
           "type": "array",
           "description": "Text and graphics on the Board's own layers: silk, fab, courtyard, mask, paste or copper (#66; core/boardDrawings.js). Absent: none.",
-          "items": { "$ref": "#/$defs/boardDrawing" }
+          "items": {
+            "$ref": "#/$defs/boardDrawing"
+          }
         },
         "optimise": {
           "type": "boolean",
           "description": "Track optimisation after copper edits (#104, Eagle's optimizing): false turns it off; absent means on."
         },
         "textFont": {
-          "enum": ["stroke", "vector"],
+          "enum": [
+            "stroke",
+            "vector"
+          ],
           "description": "The metrics of board text, on screen and in the silk Gerbers (Board setup): ElectroCAD's stroke font, size = capital height (absent: the default), or the vector font, size = full height as Eagle's (#79; Eagle imports use it)."
         },
         "preset": {
@@ -1107,12 +1748,19 @@ export const ECAD_SCHEMA = {
         },
         "grid": {
           "type": "object",
-          "required": ["main", "alt"],
+          "required": [
+            "main",
+            "alt"
+          ],
           "additionalProperties": false,
           "description": "The snap grids (#15). Holding Alt while drawing, moving or resizing uses the alt grid.",
           "properties": {
-            "main": { "$ref": "#/$defs/nm" },
-            "alt": { "$ref": "#/$defs/nm" }
+            "main": {
+              "$ref": "#/$defs/nm"
+            },
+            "alt": {
+              "$ref": "#/$defs/nm"
+            }
           }
         },
         "origin": {
@@ -1121,7 +1769,10 @@ export const ECAD_SCHEMA = {
         },
         "annotation": {
           "type": "object",
-          "required": ["components", "nets"],
+          "required": [
+            "components",
+            "nets"
+          ],
           "additionalProperties": false,
           "description": "What the Board was last told by Forward annotation (#16). The Board draws References, Values and Pad nets from here, and the next annotation lists the differences.",
           "properties": {
@@ -1129,9 +1780,19 @@ export const ECAD_SCHEMA = {
               "type": "object",
               "additionalProperties": {
                 "type": "object",
-                "required": ["ref", "value"],
+                "required": [
+                  "ref",
+                  "value"
+                ],
                 "additionalProperties": false,
-                "properties": { "ref": { "type": "string" }, "value": { "type": "string" } }
+                "properties": {
+                  "ref": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                }
               },
               "description": "By Component id."
             },
@@ -1139,7 +1800,10 @@ export const ECAD_SCHEMA = {
               "type": "object",
               "additionalProperties": {
                 "type": "array",
-                "items": { "type": "string", "description": "componentId:padNumber" }
+                "items": {
+                  "type": "string",
+                  "description": "componentId:padNumber"
+                }
               },
               "description": "Net name -> the Pads on it."
             }
@@ -1215,12 +1879,24 @@ export const ECAD_SCHEMA = {
               "description": "Clearance between different nets per pair of object kinds (#68): track (and zone fills, copper drawings), pad (through-hole or SMD), via. A pair set here replaces the Default class's clearance for those two kinds; an explicit Net class can still ask for more. Unset pairs use the classes' clearances.",
               "additionalProperties": false,
               "properties": {
-                "track-track": { "$ref": "#/$defs/nm" },
-                "track-pad": { "$ref": "#/$defs/nm" },
-                "track-via": { "$ref": "#/$defs/nm" },
-                "pad-pad": { "$ref": "#/$defs/nm" },
-                "pad-via": { "$ref": "#/$defs/nm" },
-                "via-via": { "$ref": "#/$defs/nm" }
+                "track-track": {
+                  "$ref": "#/$defs/nm"
+                },
+                "track-pad": {
+                  "$ref": "#/$defs/nm"
+                },
+                "track-via": {
+                  "$ref": "#/$defs/nm"
+                },
+                "pad-pad": {
+                  "$ref": "#/$defs/nm"
+                },
+                "pad-via": {
+                  "$ref": "#/$defs/nm"
+                },
+                "via-via": {
+                  "$ref": "#/$defs/nm"
+                }
               }
             }
           }
@@ -1230,14 +1906,31 @@ export const ECAD_SCHEMA = {
           "description": "DRC problems approved as fine (#69). Each matches a DRC result by key: its rule, items and their current geometry and net, so moving or re-netting one of the items lapses it.",
           "items": {
             "type": "object",
-            "required": ["key", "rule", "items"],
+            "required": [
+              "key",
+              "rule",
+              "items"
+            ],
             "additionalProperties": false,
             "properties": {
-              "key": { "type": "string" },
-              "rule": { "type": "string" },
-              "items": { "type": "array", "items": { "type": "string" } },
-              "note": { "type": "string" },
-              "at": { "$ref": "#/$defs/point" }
+              "key": {
+                "type": "string"
+              },
+              "rule": {
+                "type": "string"
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "note": {
+                "type": "string"
+              },
+              "at": {
+                "$ref": "#/$defs/point"
+              }
             }
           }
         },
@@ -1424,11 +2117,30 @@ export const ECAD_SCHEMA = {
         "componentId": {
           "type": "string"
         },
-        "ref": { "type": "string", "minLength": 1, "description": "Board-only (#74): its Reference designator, unique in the Project." },
-        "value": { "type": "string", "description": "Board-only (#74): its value." },
-        "fpKey": { "type": "string", "description": "Board-only (#74): its footprint, a key in footprints." },
-        "padNets": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Board-only (#74): the Net of each pad, by pad number." },
-        "bom": { "type": "boolean", "description": "Board-only (#74): listed in the BOM (absent: not)." },
+        "ref": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Board-only (#74): its Reference designator, unique in the Project."
+        },
+        "value": {
+          "type": "string",
+          "description": "Board-only (#74): its value."
+        },
+        "fpKey": {
+          "type": "string",
+          "description": "Board-only (#74): its footprint, a key in footprints."
+        },
+        "padNets": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Board-only (#74): the Net of each pad, by pad number."
+        },
+        "bom": {
+          "type": "boolean",
+          "description": "Board-only (#74): listed in the BOM (absent: not)."
+        },
         "at": {
           "$ref": "#/$defs/point"
         },
@@ -1451,8 +2163,12 @@ export const ECAD_SCHEMA = {
           "description": "This placement's own Reference / Value text (#65), in the Footprint's frame; absent: where the Footprint draws them.",
           "additionalProperties": false,
           "properties": {
-            "ref": { "$ref": "#/$defs/fieldText" },
-            "value": { "$ref": "#/$defs/fieldText" }
+            "ref": {
+              "$ref": "#/$defs/fieldText"
+            },
+            "value": {
+              "$ref": "#/$defs/fieldText"
+            }
           }
         }
       }
@@ -1461,11 +2177,25 @@ export const ECAD_SCHEMA = {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "at": { "$ref": "#/$defs/point", "description": "The text's centre, Footprint coordinates." },
-        "rot": { "type": "number", "description": "Degrees anticlockwise, relative to the Footprint." },
-        "size": { "$ref": "#/$defs/nm", "description": "Text height." },
-        "layer": { "type": "string", "description": "As on a front-side Footprint (F.SilkS, F.Fab…); a back-side one draws it on B.*." },
-        "hidden": { "type": "boolean" }
+        "at": {
+          "$ref": "#/$defs/point",
+          "description": "The text's centre, Footprint coordinates."
+        },
+        "rot": {
+          "type": "number",
+          "description": "Degrees anticlockwise, relative to the Footprint."
+        },
+        "size": {
+          "$ref": "#/$defs/nm",
+          "description": "Text height."
+        },
+        "layer": {
+          "type": "string",
+          "description": "As on a front-side Footprint (F.SilkS, F.Fab…); a back-side one draws it on B.*."
+        },
+        "hidden": {
+          "type": "boolean"
+        }
       }
     },
     "track": {
@@ -1480,7 +2210,10 @@ export const ECAD_SCHEMA = {
       ],
       "additionalProperties": false,
       "properties": {
-        "locked": { "type": "boolean", "description": "Push-and-shove (#29) never moves it." },
+        "locked": {
+          "type": "boolean",
+          "description": "Push-and-shove (#29) never moves it."
+        },
         "id": {
           "$ref": "#/$defs/id"
         },
@@ -1490,7 +2223,10 @@ export const ECAD_SCHEMA = {
         "b": {
           "$ref": "#/$defs/point"
         },
-        "mid": { "$ref": "#/$defs/point", "description": "A point on the arc between a and b: an arc Track (#93). Absent: straight." },
+        "mid": {
+          "$ref": "#/$defs/point",
+          "description": "A point on the arc between a and b: an arc Track (#93). Absent: straight."
+        },
         "width": {
           "$ref": "#/$defs/nm"
         },
@@ -1515,7 +2251,10 @@ export const ECAD_SCHEMA = {
       ],
       "additionalProperties": false,
       "properties": {
-        "locked": { "type": "boolean", "description": "Push-and-shove (#29) never moves it." },
+        "locked": {
+          "type": "boolean",
+          "description": "Push-and-shove (#29) never moves it."
+        },
         "id": {
           "$ref": "#/$defs/id"
         },
@@ -1642,6 +2381,125 @@ export const ECAD_SCHEMA = {
           "items": {
             "$ref": "#/$defs/netName"
           }
+        }
+      }
+    },
+    "partSymbol": {
+      "type": "object",
+      "required": [
+        "name",
+        "graphics",
+        "pins"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Its name in the Library (e.g. Resistor, OPAMP)."
+        },
+        "hidePinNumbers": {
+          "type": "boolean"
+        },
+        "hidePinNames": {
+          "type": "boolean"
+        },
+        "pinNameSize": {
+          "$ref": "#/$defs/nm",
+          "description": "Pin name text height. Default: 0.8 of the field text height (about 1 mm)."
+        },
+        "pinNumberSize": {
+          "$ref": "#/$defs/nm",
+          "description": "Pin number text height. Default: 0.8 of the field text height (about 1 mm), whatever pinNameSize is."
+        },
+        "pinNameOffset": {
+          "$ref": "#/$defs/nm",
+          "description": "Gap between a pin's inner end and its name. Default 0.6 mm."
+        },
+        "graphics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/shape"
+          }
+        },
+        "pins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/pin"
+          }
+        }
+      }
+    },
+    "variant": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "footprint",
+        "connect"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique in the Part; Components choose a variant by it."
+        },
+        "name": {
+          "type": "string",
+          "description": "Shown in the picker (e.g. SOIC-8, 0805)."
+        },
+        "footprint": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A key in the Project's footprints (in a Library: an id in its footprints)."
+        },
+        "connect": {
+          "type": "array",
+          "description": "Which Pads each Pin goes to. A Pin may have several Pads; a Pad has at most one Pin. Pins not listed have no Pad.",
+          "items": {
+            "type": "object",
+            "required": [
+              "unit",
+              "pin",
+              "pads"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "unit": {
+                "type": "string",
+                "description": "The Unit's name."
+              },
+              "pin": {
+                "type": "string",
+                "description": "The Pin's name in the Unit's Symbol."
+              },
+              "pads": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string"
+                },
+                "description": "Pad numbers."
+              }
+            }
+          }
+        }
+      }
+    },
+    "projectSymbol": {
+      "type": "object",
+      "required": [
+        "library",
+        "symbol"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "library": {
+          "type": "string",
+          "description": "Where it came from, e.g. builtin or a user Library id."
+        },
+        "symbol": {
+          "$ref": "#/$defs/partSymbol"
         }
       }
     }

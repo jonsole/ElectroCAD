@@ -1,12 +1,14 @@
 // Project model: factories, helpers and the Native format (.ecad).
 // Schema: docs/formats/ecad.md and ecad.schema.json (checked by test/formats.test.js). Terms: CONTEXT.md.
 //   - Parts are generic and hold Units (ADR-0005), embedded as frozen copies (ADR-0004).
-//   - A Component's Footprint is a live property: a Preferred footprint or any other (ADR-0008).
+//   - A Part's Units show shared Symbols; its Footprint variants connect Pins to Pads (ADR-0017).
+//   - A Component's Footprint is a live property: one of its Part's variants (ADR-0008).
 //   - All coordinates are integer nm, +Y down (ADR-0003).
 import { mm, mil } from './units.js';
 import { place } from './geom.js';
 import { ECAD_SCHEMA } from './ecad-schema.js';
 import { checkSchema } from './schema-check.js';
+import { isInline, fromInline, libraryOf, librarySource, projectSource, variantOf, unitView, addSymbol, autoConnect, padsOf } from './parts.js';
 
 export const FORMAT = 'electrocad';
 // Goes up with every format change. Before 1.0 files of other versions are refused (ADR-0014).
@@ -14,7 +16,8 @@ export const FORMAT = 'electrocad';
 // 4: text in Symbol and Footprint graphics (#13).
 // 5: Schematic markup, Sheet paper sizes and the title block (#59).
 // 8: Footprint 3D models (#110, ADR-0016).
-export const VERSION = 8;
+// 9: shared Symbols, Footprint variants with Connect tables, Pins known by name (#111, ADR-0017).
+export const VERSION = 9;
 
 /** Thrown when a file can't be opened as a Project; the message is shown to the user. */
 export class ProjectFileError extends Error {
@@ -30,7 +33,7 @@ export const uid = (prefix = 'o') =>
 export function newProject(name = 'Untitled') {
   return {
     format: FORMAT, version: VERSION, id: uid('p'), name,
-    parts: {}, components: {}, footprints: {},
+    parts: {}, symbols: {}, components: {}, footprints: {},
     schematic: { sheets: [newSheet('Sheet 1')], showSheetRefs: true }, // new Projects show sheet references on Global labels (#76)
     board: newBoard(),
     fieldStyles: defaultFieldStyles(),
@@ -88,33 +91,30 @@ export function nextRef(project, prefix) {
 /**
  * Place a Unit of `part` on `sheet`. Creates a new Component unless `opts.component` is given
  * (placing another Unit of an existing Component). The Part is copied into the Project the
- * first time it is used (ADR-0004).
+ * first time it is used (ADR-0004), with its Symbols and Footprints. `part` may also be the key of
+ * a Part already in the Project.
  * @param {object} [opts]
  * @param {number} [opts.unit=0]       index into part.units
  * @param {object} [opts.component]    existing Component to add a Unit to
- * @param {object} [opts.footprint]    { fpId } or { library, footprint }; defaults to the first Preferred footprint
+ * @param {object} [opts.footprint]    { variant } or { library, footprint }; defaults to the Part's first variant
+ * @param {object} [opts.library]      the Library the Part comes from (default: the one it was bound to)
  * @param {string} [opts.value]
  * @param {number} [opts.rot=0]
  * @param {boolean} [opts.mirror=false]
  */
 export function addComponent(project, sheet, part, at, opts = {}) {
-  const key = partKey(part);
-  if (!project.parts[key]) {
-    const { category, manufacturer, ...copy } = structuredClone(part); // Library-only (the picker's categories and grouping)
-    void category; void manufacturer;
-    project.parts[key] = { ...copy, id: key };
-  }
+  const key = typeof part === 'string' ? part : importPart(project, part, opts.library);
   const stored = project.parts[key];
+  if (!stored) throw new RangeError(`There is no part ${key}`);
   const unit = opts.unit || 0;
   if (!stored.units[unit]) throw new RangeError(`${stored.name} has no Unit ${unit}`);
   let comp = opts.component;
   if (!comp) {
-    const firstFp = Object.keys(stored.footprints || {})[0];
     comp = {
-      id: uid('c'), partId: stored.id, ref: nextRef(project, stored.prefix),
+      id: uid('c'), partId: key, ref: nextRef(project, stored.prefix),
       value: opts.value ?? stored.defaultValue ?? stored.name,
       mpn: null,
-      footprint: opts.footprint ? footprintRef(project, opts.footprint) : firstFp ? { fpId: firstFp } : null,
+      footprint: opts.footprint ? footprintChoice(project, key, opts.footprint) : stored.footprints?.[0] ? { variant: stored.footprints[0].id } : null,
       fields: {},
     };
     project.components[comp.id] = comp;
@@ -122,6 +122,34 @@ export function addComponent(project, sheet, part, at, opts = {}) {
   const sym = { id: uid('y'), componentId: comp.id, unit, at, rot: opts.rot || 0, mirror: !!opts.mirror };
   sheet.symbols.push(sym);
   return { comp, sym };
+}
+
+/**
+ * Copy a Library Part into the Project (once), with the Symbols and Footprints it uses, and return
+ * its key. `library` is where its Symbols and Footprints are (by default the Library it was bound
+ * to); a Part in the older inline shape carries its own.
+ */
+export function importPart(project, part, library = libraryOf(part)) {
+  const key = partKey(part);
+  if (project.parts[key]) return key;
+  let p = part, src, libId;
+  // an inline Part: `library` may name where it came from (else its origin's Library)
+  if (isInline(part)) { const b = fromInline(part); p = b.part; src = librarySource(b); libId = typeof library === 'string' ? library : part.origin?.library || 'user'; }
+  else {
+    if (!library) throw new RangeError(`${part.name}: the library it comes from isn't known`);
+    src = librarySource(library); libId = library.id;
+  }
+  const { category, manufacturer, ...copy } = structuredClone(p); // Library-only (the picker's categories and grouping)
+  void category; void manufacturer;
+  project.symbols ||= {};
+  copy.units = copy.units.map((u) => {
+    const sym = src.symbol(u.symbol);
+    if (!sym) throw new RangeError(`${part.name}: unit ${u.name}'s symbol ${u.symbol} is missing`);
+    return { ...u, symbol: addSymbol(project, libId, sym) };
+  });
+  copy.footprints = (copy.footprints || []).filter((v) => src.footprint(v.footprint)).map((v) => ({ ...v, footprint: addFootprint(project, libId, src.footprint(v.footprint)) }));
+  project.parts[key] = { ...copy, id: key };
+  return key;
 }
 
 export const partOf = (project, comp) => (comp ? project.parts[comp.partId] : null);
@@ -150,38 +178,80 @@ export function addFootprint(project, library, footprint) {
 }
 
 /**
- * A Component's footprint reference from a choice: { fpId } (Preferred), { fpKey } (already in the
- * table) or { library, footprint } (any other: stored in the table). null clears it.
+ * Copy Part `key` of `from` (a Project, or a clipboard with parts, symbols and footprints tables)
+ * into the Project `to`, with its Symbols and Footprints (once). Returns its key in `to`.
  */
-export function footprintRef(project, choice) {
+export function copyPart(to, from, key) {
+  if (to.parts[key]) return key;
+  const part = structuredClone(from.parts[key]);
+  part.units = part.units.map((u) => { const s = from.symbols[u.symbol]; return { ...u, symbol: addSymbol(to, s.library, s.symbol) }; });
+  part.footprints = (part.footprints || []).filter((v) => from.footprints?.[v.footprint]).map((v) => { const f = from.footprints[v.footprint]; return { ...v, footprint: addFootprint(to, f.library, f.footprint) }; });
+  to.parts[key] = part;
+  return key;
+}
+
+/**
+ * A Component's footprint from a choice: { variant } (one of its Part's), or { library, footprint }
+ * (any other: added to the Project's copy of the Part as a new variant, its Pins going to the same
+ * Pad numbers as the first variant, else to the Pads named like them). null clears it.
+ */
+export function footprintChoice(project, partId, choice) {
   if (!choice) return null;
-  if (choice.fpId) return { fpId: choice.fpId };
-  if (choice.fpKey) return { fpKey: choice.fpKey };
-  return { fpKey: addFootprint(project, choice.library || 'user', choice.footprint) };
-}
-
-/** The Component's Footprint object, whether Preferred (in its Part) or any other (in the Project's table). */
-export function footprintOf(project, comp) {
-  const fp = comp && comp.footprint;
-  if (!fp) return null;
-  if (fp.fpKey) return project.footprints?.[fp.fpKey]?.footprint || null;
-  return partOf(project, comp)?.footprints?.[fp.fpId] || null;
-}
-
-/** Pad number for a Pin: the Preferred footprint's Pin map, else the identity map (Pin n -> Pad n). */
-export function padForPin(project, comp, pinNumber) {
-  const fp = comp && comp.footprint;
-  if (fp && fp.fpId) {
-    const map = partOf(project, comp)?.pinMap?.[fp.fpId];
-    if (map && map[pinNumber] != null) return String(map[pinNumber]);
+  const part = project.parts[partId];
+  if (choice.variant) return part && variantOf(part, choice.variant) ? { variant: choice.variant } : null;
+  if (!part || !choice.footprint) return null;
+  const fpKey = addFootprint(project, choice.library || 'user', choice.footprint);
+  part.footprints ||= [];
+  let v = part.footprints.find((x) => x.footprint === fpKey);
+  if (!v) {
+    const ids = new Set(part.footprints.map((x) => x.id));
+    let id = choice.footprint.name;
+    for (let i = 2; ids.has(id); i++) id = `${choice.footprint.name}~${i}`;
+    v = { id, name: choice.footprint.name, footprint: fpKey, connect: [] };
+    const src = projectSource(project);
+    if (part.footprints[0]) autoConnect(src, part, v, 'like', { from: part.footprints[0] });
+    autoConnect(src, part, v, 'name', { replace: false });
+    part.footprints.push(v);
   }
-  return String(pinNumber);
+  return { variant: v.id };
+}
+
+/**
+ * Give a Component this Footprint (an import's own copy of a package): it replaces its variant's
+ * Footprint (so the variant's Connect table still applies), else it becomes a new variant.
+ */
+export function useFootprint(project, comp, library, fp) {
+  const v = compVariant(project, comp);
+  if (v) v.footprint = addFootprint(project, library, fp);
+  else comp.footprint = footprintChoice(project, comp.partId, { library, footprint: fp });
+}
+
+/** The Component's Footprint variant (of its Part), or null. */
+export const compVariant = (project, comp) => (comp?.footprint ? variantOf(partOf(project, comp), comp.footprint.variant) : null);
+
+/** The Component's Footprint object (its variant's), or null. */
+export function footprintOf(project, comp) {
+  const v = compVariant(project, comp);
+  return v ? project.footprints?.[v.footprint]?.footprint || null : null;
+}
+
+/** A placed Unit ready to draw: its Symbol, and Pins with key, pads and number (core/parts.js unitView). */
+export function compUnit(project, comp, unit = 0) {
+  const part = partOf(project, comp);
+  return part ? unitView(projectSource(project), part, unit, compVariant(project, comp)) : null;
+}
+
+/** The Pads a Component's Pin (by key, "A.GND") goes to on its Footprint: [pad number, …]. */
+export function pinPads(project, comp, key) {
+  const v = compVariant(project, comp);
+  if (!v) return [];
+  const i = key.indexOf('.');
+  return padsOf(v, key.slice(0, i), key.slice(i + 1));
 }
 
 /** World positions of a placed Unit's Pins. */
 export function pinPositions(project, sym) {
-  const part = partOf(project, project.components[sym.componentId]);
-  const unit = part && part.units[sym.unit || 0];
+  const unit = compUnit(project, project.components[sym.componentId], sym.unit || 0);
   if (!unit) return [];
   return unit.pins.map((pin) => ({ pin, at: place(pin.at, sym.at, sym.rot, sym.mirror) }));
 }
@@ -192,8 +262,11 @@ export function pruneOrphans(project) {
   for (const id of Object.keys(project.components)) if (!placed.has(id)) delete project.components[id];
   const used = new Set(Object.values(project.components).map((c) => c.partId));
   for (const id of Object.keys(project.parts)) if (!used.has(id)) delete project.parts[id];
-  const usedFp = new Set([...Object.values(project.components).map((c) => c.footprint?.fpKey), ...(project.board?.footprints || []).map((f) => f.fpKey)].filter(Boolean));
+  const parts = Object.values(project.parts);
+  const usedFp = new Set([...parts.flatMap((p) => (p.footprints || []).map((v) => v.footprint)), ...(project.board?.footprints || []).map((f) => f.fpKey)].filter(Boolean));
   for (const k of Object.keys(project.footprints || {})) if (!usedFp.has(k)) delete project.footprints[k];
+  const usedSym = new Set(parts.flatMap((p) => p.units.map((u) => u.symbol)));
+  for (const k of Object.keys(project.symbols || {})) if (!usedSym.has(k)) delete project.symbols[k];
 }
 
 // ---------------------------------------------------------------- Native format
@@ -264,11 +337,14 @@ export function projectProblems(p) {
     if (refs.has(c.ref)) out.push(`two components are called ${c.ref}`); else refs.set(c.ref, c.id);
     const part = p.parts[c.partId];
     if (!part) { out.push(`${what} uses a part that isn't in the file (${c.partId})`); continue; }
-    if (c.footprint?.fpId && !part.footprints?.[c.footprint.fpId]) out.push(`${what} uses footprint ${c.footprint.fpId}, which its part doesn't have`);
-    if (c.footprint?.fpKey && !p.footprints[c.footprint.fpKey]) out.push(`${what} uses footprint ${c.footprint.fpKey}, which isn't in the file`);
+    if (c.footprint && !variantOf(part, c.footprint.variant)) out.push(`${what} uses footprint ${c.footprint.variant}, which its part doesn't have`);
     if (c.fieldStyle && !p.fieldStyles.styles[c.fieldStyle]) out.push(`${what} uses the field style ${c.fieldStyle}, which isn't in the file`);
   }
-  for (const [key, part] of Object.entries(p.parts)) if (part.id !== key) out.push(`part ${part.name} is stored under the key ${key} but has the id ${part.id}`);
+  for (const [key, part] of Object.entries(p.parts)) {
+    if (part.id !== key) out.push(`part ${part.name} is stored under the key ${key} but has the id ${part.id}`);
+    for (const u of part.units) if (!p.symbols[u.symbol]) out.push(`part ${part.name} unit ${u.name} uses symbol ${u.symbol}, which isn't in the file`);
+    for (const v of part.footprints || []) if (!p.footprints[v.footprint]) out.push(`part ${part.name} footprint ${v.name} uses ${v.footprint}, which isn't in the file`);
+  }
   if (!p.fieldStyles.styles[p.fieldStyles.default]) out.push(`the default field style ${p.fieldStyles.default} isn't in the file`);
   const names = new Set();
   for (const s of p.schematic.sheets) {

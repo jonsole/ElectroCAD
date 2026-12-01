@@ -29,7 +29,7 @@ export function annotationOf(project) {
   }
   const nets = {};
   for (const n of buildNetlist(project).nets) {
-    const pads = [...new Set(n.pins.filter((p) => components[p.componentId]).map((p) => padKey(p.componentId, p.pad)))].sort();
+    const pads = [...new Set(n.pins.filter((p) => components[p.componentId]).flatMap((p) => (p.pads || []).map((pad) => padKey(p.componentId, pad))))].sort();
     if (pads.length) nets[n.name] = pads;
   }
   return { components, nets };

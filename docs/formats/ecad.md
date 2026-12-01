@@ -24,11 +24,11 @@ A Project is one JSON file, the Native format ([ADR-0004](../adr/0004-native-for
 
 ## Versions and compatibility
 
-- `format` is always `"electrocad"`. `version` is the format version, currently **7** (version 6 added the snap grids, grid origins and the Board's `annotation`; version 7 moved the Schematic's grid and origin onto each Sheet).
+- `format` is always `"electrocad"`. `version` is the format version, currently **9** (version 8 added Footprint 3D models; version 9 made Parts as Eagle has them: shared Symbols, and Footprint variants with Connect tables, [ADR-0017](../adr/0017-parts-are-symbols-footprints-and-connect-tables.md)).
 - **Before 1.0 there is no compatibility** ([ADR-0014](../adr/0014-no-file-compatibility-before-1-0.md)). `version` goes up with every format change, and a file of any other version is refused with a message saying which version wrote it. There are no migrations.
 - **Opening is strict.** The file is checked against the schema, and then against what a schema can't express (`projectProblems()` in `project.js`):
   - ids unique across the file, Reference designators unique, Sheet names unique regardless of case;
-  - every `partId`, `componentId`, `fpId`, `fpKey`, `fieldStyle` and `unit` points at something that exists;
+  - every `partId`, `componentId`, Unit `symbol`, variant `footprint`, Component `variant`, `fpKey`, `fieldStyle` and `unit` points at something that exists;
   - Power symbols are global, and net names are non-empty with no spaces;
   - every Component is placed on some Sheet.
 
@@ -39,12 +39,13 @@ A Project is one JSON file, the Native format ([ADR-0004](../adr/0004-native-for
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `format` | `"electrocad"` | File type marker. |
-| `version` | `2` | Format version. |
+| `version` | `9` | Format version. |
 | `id` | string | The Project's id; also its key in the Project store. |
 | `name` | string | Shown on the home screen and in the title bar. |
 | `parts` | `{ [partKey]: Part }` | A frozen copy of every Part in use ([ADR-0004](../adr/0004-native-format-is-json-foreign-formats-are-lossy-converters.md)), keyed by Library origin `library/partId@version` so Parts from different Libraries never clash. A Part with no origin (made in the Project) uses its own id. Parts nothing uses are removed. |
+| `symbols` | `{ [symbolKey]: { library, symbol } }` | The Symbols the Parts' Units show, each stored once (`library/name`, with `~2`… if two differ). Unused ones are removed. |
 | `components` | `{ [componentId]: Component }` | The Components: one per Reference designator. |
-| `footprints` | `{ [fpKey]: { library, footprint } }` | Footprints Components use that are not one of their Part's Preferred footprints, each stored once (`library/name`, with `~2`… if two differ). Unused ones are removed. |
+| `footprints` | `{ [fpKey]: { library, footprint } }` | The Footprints the Parts' variants and board-only Footprints use, each stored once (`library/name`, with `~2`… if two differ). Unused ones are removed. |
 | `schematic` | `{ sheets: [Sheet], textFont?, showSheetRefs? }` | At least one Sheet, in display order. `textFont`: `system` (absent: the default) or `vector`, how schematic text is drawn (#79). `showSheetRefs`: Global labels show the other sheets their net is on (#76); new Projects `true`, absent `false`. |
 | `board` | Board | The PCB: the layer stack, the Outline and rules today. |
 | `fieldStyles` | `{ default, styles }` | `default` is a key in `styles`; `styles` holds every Field style the Project uses ([ADR-0012](../adr/0012-fields-are-placed-automatically-by-field-styles.md)). |
@@ -52,32 +53,35 @@ A Project is one JSON file, the Native format ([ADR-0004](../adr/0004-native-for
 
 ## Part
 
-A generic Part ([ADR-0005](../adr/0005-generic-multi-unit-parts.md)): its Symbol Units, Preferred footprints and Pin maps.
+A generic Part ([ADR-0005](../adr/0005-generic-multi-unit-parts.md)), made as Eagle makes a device set ([ADR-0017](../adr/0017-parts-are-symbols-footprints-and-connect-tables.md)): Units that show shared Symbols, and Footprint variants, each with a Connect table from Pins to Pads.
 
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `id` | string | Same as its key in `parts`. |
 | `name` | string | Shown in the Part picker and inspector. |
 | `prefix` | string | Reference designator prefix: `R`, `C`, `D`, `U`… |
+| `description` | string? | What it is, for the picker and the Library. |
 | `defaultValue` | string? | The Value a new Component gets. |
 | `keywords` | string? | Space-separated words for the picker's search. |
 | `origin` | `{ library, partId, version }`? | Library origin: the Part's key, and Update from Library (#39). Omitted for a Part made in the Project. |
-| `units` | `[Unit]` | At least one. Unit *n* of a Component is placed as a Symbol with `unit: n`. |
-| `footprints` | `{ [fpId]: Footprint }`? | Preferred footprints. |
-| `pinMap` | `{ [fpId]: { [pinNumber]: padNumber } }`? | Pin → Pad per Preferred footprint. A missing entry means Pin *n* → Pad *n*. |
+| `units` | `[{ name, symbol, swap? }]` | At least one. Unit *n* of a Component is placed as a Symbol with `unit: n`. `name` (`A`, `B`… or Eagle's gate name) is unique in the Part; `symbol` is a key in the Project's `symbols`; `swap` is Eagle's swap level. |
+| `footprints` | `[Variant]` | Footprint variants; the first is the default for a new Component. |
 
-**Unit** (the Symbol drawing of one Unit, in its own frame with the origin at the Symbol's `at`):
+**Variant:** `{ id, name, footprint, connect }`. `id` is unique in the Part (Components choose by it), `name` is shown (`0805`, `SOIC-8`), `footprint` is a key in the Project's `footprints`. `connect` is `[{ unit, pin, pads: [padNumber, …] }]`: Pin `pin` of Unit `unit` goes to those Pads. A Pin may have several Pads (GND on a tab and a pin); a Pad has at most one Pin. A Pin not listed has no Pad.
+
+**Symbol** (the drawing a Unit shows, in its own frame with the origin at the placed Symbol's `at`):
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `name` | string | `A`, `B`… |
+| `name` | string | Its name in the Library (`Resistor`, `LM358`). |
 | `hidePinNumbers`, `hidePinNames` | boolean? | Drawing switches. |
+| `pinNameSize`, `pinNumberSize`, `pinNameOffset` | nm? | Pin text sizes and the gap before a name. |
 | `graphics` | `[Shape]` | The body. |
 | `pins` | `[Pin]` | See below. |
 
-A Unit says nothing about where fields go: Field styles place them ([ADR-0012](../adr/0012-fields-are-placed-automatically-by-field-styles.md)).
+A Symbol says nothing about where fields go: Field styles place them ([ADR-0012](../adr/0012-fields-are-placed-automatically-by-field-styles.md)).
 
-**Pin:** `number` (string), `name` (`"~"` = none), `at` (the connection tip, on the 50 mil grid), `dir` (`L`/`R`/`U`/`D`, from the tip into the body), `length` (nm), `type` (`passive`, `input`, `output`, `bidirectional`, `tri_state`, `power_in`, `power_out`, `open_collector`, `open_emitter`, `unspecified`, `no_connect`; used by ERC, #11). Optional (#63): `shape` (`line`, the default; `inverted`, a bubble at the body; `clock`, a wedge inside it; `inverted-clock`), and `showName` / `showNumber` (`false` hides this Pin's name or number, whatever the Unit's switches).
+**Pin:** `name` (unique in its Symbol: how Connect knows it; `GND@2` keeps a second GND apart, and the `@2` isn't shown), `at` (the connection tip, on the 50 mil grid), `dir` (`L`/`R`/`U`/`D`, from the tip into the body), `length` (nm), `type` (`passive`, `input`, `output`, `bidirectional`, `tri_state`, `power_in`, `power_out`, `open_collector`, `open_emitter`, `unspecified`, `no_connect`; used by ERC, #11). Optional (#63): `shape` (`line`, the default; `inverted`, a bubble at the body; `clock`, a wedge inside it; `inverted-clock`), and `showName` / `showNumber` (`false` hides this Pin's name or number, whatever the Symbol's switches). **Pins have no numbers:** the number drawn is the Pad (or Pads) the Component's variant connects it to, as in Eagle. Nets know a Pin as `unit.pin` (`A.GND`).
 
 **Overbars** (#63): in pin names, Net labels (so Net names), fields and Schematic text, `~{…}` draws a bar over the text inside, as KiCad writes it: `~{RESET}`, `IS/~{RD}`. An unclosed `~{` runs to the end; a `~` not followed by `{` is itself. The text is drawn and measured without the markup.
 
@@ -118,7 +122,7 @@ Courtyard rectangles and circles may carry `generated: true` (#67): an importer 
 | `ref` | string | Reference designator. Unique in the Project, no spaces. |
 | `value` | string | **As typed.** A Field style's Value format (RKM, SI) changes only how it is drawn. |
 | `mpn` | `{ manufacturer, number }` or `null` | Ordering details. |
-| `footprint` | `{ fpId }`, `{ fpKey }` or `null` | `fpId`: a Preferred footprint, key in the Part's `footprints`, Pins mapped by its `pinMap`. `fpKey`: any other Footprint, key in the Project's `footprints`, Pin *n* → Pad *n* ([ADR-0008](../adr/0008-footprint-is-a-live-component-property.md)). |
+| `footprint` | `{ variant }` or `null` | One of its Part's variants, by `id`: its Footprint, and its Connect table for the Pads ([ADR-0008](../adr/0008-footprint-is-a-live-component-property.md), [ADR-0017](../adr/0017-parts-are-symbols-footprints-and-connect-tables.md)). Choosing any other Footprint adds a variant to the Project's copy of the Part, its Pins going to the same Pad numbers as the first variant's. |
 | `fields` | `{ [name]: string }` | Custom fields (the inspector's Custom fields). |
 | `fieldStyle` | string? | Key in `fieldStyles.styles`. Absent means the Project default. |
 

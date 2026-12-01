@@ -9,6 +9,9 @@ import { renameBus, moveSelection, rotateSymbols, mirrorSymbols, cleanupWires, p
 import { setComponentFieldStyle, styleFor, hasPinnedFields } from '../core/fields.js';
 import { allFieldStyles, fieldStyleById } from '../ui/fieldStyles.js';
 import { partOf } from '../core/project.js';
+import { projectSource } from '../core/parts.js';
+import { isPowerUnit } from '../core/library.js';
+import { netPinText, netPinTitle } from '../core/netlist.js';
 import { validateLabelName, isPower, netNameChoices, canonicalNetName, labelLook, labelSize, LABEL_TEXT } from '../core/labels.js';
 import { snap, SCH_GRID, mm } from '../core/units.js';
 import { buildNetlist } from '../core/netlist.js';
@@ -97,7 +100,9 @@ export class SchematicInspector {
   _one(sym, extraWires) {
     const comp = this.project.components[sym.componentId];
     const part = partOf(this.project, comp);
-    const unitTag = unitLetter(part, sym.unit || 0);
+    const src = projectSource(this.project);
+    const letter = (i) => unitLetter(part, i, src);
+    const unitTag = letter(sym.unit || 0);
     const rows = [];
     rows.push(this._text('Reference', comp.ref, (v) => {
       const bad = validateRef(this.project, comp.id, v);
@@ -110,22 +115,22 @@ export class SchematicInspector {
     if (part.units.length > 1) {
       const placed = placedUnits(this.project, comp.id);
       const sel = h('select', { class: 'select', 'aria-label': 'Unit' }, ...part.units.map((u, i) => {
-        const power = u.pins.length && u.pins.every((x) => x.type === 'power_in');
+        const power = isPowerUnit(u, src);
         const taken = placed.has(i) && i !== sym.unit;
-        return h('option', { value: String(i), disabled: taken }, `${unitLetter(part, i)}${power ? ' (power)' : ''}${taken ? ' (placed)' : ''}`);
+        return h('option', { value: String(i), disabled: taken }, `${letter(i)}${power ? ' (power)' : ''}${taken ? ' (placed)' : ''}`);
       }));
       sel.value = String(sym.unit || 0);
-      sel.addEventListener('change', () => this._edit(`${comp.ref}: Unit ${unitLetter(part, +sel.value)}`, (p) => setSymbolUnit(p, sym.id, +sel.value)));
-      const missing = part.units.map((_, i) => i).filter((i) => !placed.has(i)).map((i) => unitLetter(part, i));
+      sel.addEventListener('change', () => this._edit(`${comp.ref}: Unit ${letter(+sel.value)}`, (p) => setSymbolUnit(p, sym.id, +sel.value)));
+      const missing = part.units.map((_, i) => i).filter((i) => !placed.has(i)).map((i) => letter(i));
       rows.push(h('div', { class: 'param param-wide' }, h('label', {}, 'Unit'), sel,
         missing.length ? h('div', { class: 'insp-note' }, `Not placed yet: ${comp.ref}${missing.join(', ' + comp.ref)}`) : null));
     }
 
-    // Footprint: Preferred first, then any other (identity Pin map)
-    const ch = footprintChoices(this.project, comp, this.ed.parts, this.ed.allFootprints());
+    // Footprint: the Part's variants first, then any other (a new variant, connected like the first)
+    const ch = footprintChoices(this.project, comp, this.ed.app.footprintPool());
     const fpSel = h('select', { class: 'select', 'aria-label': 'Footprint', dataset: { role: 'footprint' } },
-      ch.preferred.length ? h('optgroup', { label: 'Preferred' }, ...ch.preferred.map((c) => h('option', { value: c.key }, c.label))) : null,
-      ch.other.length ? h('optgroup', { label: 'Other footprints (pins map by number)' }, ...ch.other.map((c) => h('option', { value: c.key }, c.label))) : null);
+      ch.preferred.length ? h('optgroup', { label: 'The part\'s footprints' }, ...ch.preferred.map((c) => h('option', { value: c.key }, c.label))) : null,
+      ch.other.length ? h('optgroup', { label: 'Other footprints (pins go to the same pad numbers)' }, ...ch.other.map((c) => h('option', { value: c.key }, c.label))) : null);
     fpSel.value = footprintKey(this.project, comp);
     fpSel.addEventListener('change', () => {
       const c = [...ch.preferred, ...ch.other].find((x) => x.key === fpSel.value);
@@ -368,7 +373,7 @@ export class SchematicInspector {
       if (!classes.length) rows.push(note('Add net classes (e.g. Power) in Board setup on the Board tab.'));
       // the Pins it joins
       rows.push(h('div', { class: 'param param-wide' }, h('label', {}, `Pins (${net.pins.length})`),
-        h('div', { class: 'nl-pins insp-pins' }, ...net.pins.map((x) => h('span', { class: 'nl-pin', title: `${x.ref} pin ${x.pin} → pad ${x.pad}` }, `${x.ref}.${x.pin}`)))));
+        h('div', { class: 'nl-pins insp-pins' }, ...net.pins.map((x) => h('span', { class: 'nl-pin', title: netPinTitle(x) }, netPinText(x))))));
       const sheets = this.project.schematic.sheets.filter((x) => x.wires.some((w) => net.wires.includes(w.id)) || (x.labels || []).some((l) => (net.labels || []).includes(l.id)));
       if (sheets.length > 1) rows.push(row('Sheets', sheets.map((x) => x.name).join(', ')));
       const here = sheet.wires.filter((w) => net.wires.includes(w.id));

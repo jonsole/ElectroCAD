@@ -10,7 +10,7 @@ app.edit('demo', (pr) => {
   const L = window.electrocadLib;
   const add = (x, name, layer) => {
     const c = L.project.addComponent(pr, s, part, [1270000 * x, 1270000 * 20]).comp;
-    c.footprint = L.project.footprintRef(pr, { library: 'user', footprint: { name, pads: [{ number: '1', at: [0, 0], shape: 'rect', size: [3 * MM, 3 * MM], layers: [layer, layer.replace('Cu', 'Mask')] }, { number: '2', at: [20 * MM, 0], shape: 'rect', size: [1 * MM, 1 * MM], layers: [layer] }], graphics: [] } });
+    c.footprint = L.project.footprintChoice(pr, c.partId, { library: 'user', footprint: { name, pads: [{ number: '1', at: [0, 0], shape: 'rect', size: [3 * MM, 3 * MM], layers: [layer, layer.replace('Cu', 'Mask')] }, { number: '2', at: [20 * MM, 0], shape: 'rect', size: [1 * MM, 1 * MM], layers: [layer] }], graphics: [] } });
   };
   add(20, 'BIGF', 'F.Cu'); add(40, 'BIGB', 'B.Cu');
   pr.board.outline = [{ type: 'rect', a: [0, 0], b: [40e6, 30e6], layer: 'Edge.Cuts' }];

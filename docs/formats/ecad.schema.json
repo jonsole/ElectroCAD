@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://jonsole.github.io/ElectroCAD/formats/ecad.schema.json",
-  "title": "ElectroCAD Project (.ecad), format version 8",
+  "title": "ElectroCAD Project (.ecad), format version 9",
   "description": "The Native format. See docs/formats/ecad.md for the meaning of each field. Strict on purpose: the tests check that every key the app writes is described here. Opening a file refuses anything it doesn't describe (ADR-0014). Uses only a plain subset of JSON Schema (type, const, enum, required, properties, additionalProperties, items, minItems, maxItems, minimum, minLength, oneOf, $ref).",
   "type": "object",
   "required": [
@@ -10,6 +10,7 @@
     "id",
     "name",
     "parts",
+    "symbols",
     "components",
     "footprints",
     "schematic",
@@ -23,7 +24,7 @@
       "const": "electrocad"
     },
     "version": {
-      "const": 8,
+      "const": 9,
       "description": "Goes up with every format change. Before 1.0 there is no compatibility: a file of any other version is refused (ADR-0014)."
     },
     "id": {
@@ -34,9 +35,16 @@
     },
     "parts": {
       "type": "object",
-      "description": "Every Part used, keyed by its Library origin (\"library/partId@version\"), so Parts from different Libraries never clash. Frozen copies (ADR-0004).",
+      "description": "Every Part used, keyed by its Library origin (\"library/partId@version\"), so Parts from different Libraries never clash. Frozen copies (ADR-0004). A Part refers to its Symbols and Footprints by key in symbols and footprints.",
       "additionalProperties": {
         "$ref": "#/$defs/part"
+      }
+    },
+    "symbols": {
+      "type": "object",
+      "description": "The Symbols the Parts use (ADR-0017), stored once and referenced by key (\"library/name\") from a Part's units.",
+      "additionalProperties": {
+        "$ref": "#/$defs/projectSymbol"
       }
     },
     "components": {
@@ -48,7 +56,7 @@
     },
     "footprints": {
       "type": "object",
-      "description": "Footprints Components use that are not one of their Part's Preferred footprints, stored once and referenced by key from Component.footprint.fpKey.",
+      "description": "The Footprints the Parts' variants (and board-only Footprints) use, stored once and referenced by key (\"library/name\").",
       "additionalProperties": {
         "$ref": "#/$defs/projectFootprint"
       }
@@ -223,24 +231,18 @@
           "items": {
             "$ref": "#/$defs/unit"
           },
-          "description": "ADR-0005: always an array, usually one Unit."
+          "description": "ADR-0005: always an array, usually one Unit. Each shows a Symbol (ADR-0017)."
         },
         "footprints": {
-          "type": "object",
-          "description": "Preferred footprints keyed by fpId.",
-          "additionalProperties": {
-            "$ref": "#/$defs/footprint"
+          "type": "array",
+          "description": "Footprint variants (ADR-0017): each a Footprint and its Connect table. The first is the default for a new Component.",
+          "items": {
+            "$ref": "#/$defs/variant"
           }
         },
-        "pinMap": {
-          "type": "object",
-          "description": "pinMap[fpId][pinNumber] = padNumber. A missing entry means Pin n -> Pad n.",
-          "additionalProperties": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "string"
-            }
-          }
+        "description": {
+          "type": "string",
+          "description": "What it is, for the Part picker and the Library."
         }
       }
     },
@@ -248,51 +250,30 @@
       "type": "object",
       "required": [
         "name",
-        "graphics",
-        "pins"
+        "symbol"
       ],
       "additionalProperties": false,
       "properties": {
         "name": {
           "type": "string",
-          "description": "A, B, C… for multi-Unit Parts."
+          "minLength": 1,
+          "description": "A, B, C… (Eagle: the gate name). Unique in the Part; Pins are known by \"<unit>.<pin>\"."
         },
-        "hidePinNumbers": {
-          "type": "boolean"
+        "symbol": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The Symbol it shows: a key in the Project's symbols (in a Library: an id in its symbols)."
         },
-        "hidePinNames": {
-          "type": "boolean"
-        },
-        "pinNameSize": {
-          "$ref": "#/$defs/nm",
-          "description": "Pin name text height. Default: 0.8 of the field text height (about 1 mm)."
-        },
-        "pinNumberSize": {
-          "$ref": "#/$defs/nm",
-          "description": "Pin number text height. Default: 0.8 of the field text height (about 1 mm), whatever pinNameSize is."
-        },
-        "pinNameOffset": {
-          "$ref": "#/$defs/nm",
-          "description": "Gap between a pin's inner end and its name. Default 0.6 mm."
-        },
-        "graphics": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/shape"
-          }
-        },
-        "pins": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/pin"
-          }
+        "swap": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Units with the same swap level above 0 can be swapped (Eagle's swaplevel). Default 0."
         }
       }
     },
     "pin": {
       "type": "object",
       "required": [
-        "number",
         "name",
         "at",
         "dir",
@@ -301,12 +282,10 @@
       ],
       "additionalProperties": false,
       "properties": {
-        "number": {
-          "type": "string"
-        },
         "name": {
           "type": "string",
-          "description": "\"~\" means no name. ~{…} draws a bar over the text inside (#63): \"~{RESET}\", \"IS/~{RD}\"."
+          "minLength": 1,
+          "description": "Unique in its Symbol: how Connect knows it. \"@n\" keeps a repeated name apart (GND@2) and isn't shown. ~{…} draws a bar over the text inside (#63): \"~{RESET}\", \"IS/~{RD}\"."
         },
         "at": {
           "$ref": "#/$defs/point",
@@ -354,7 +333,7 @@
         },
         "showNumber": {
           "type": "boolean",
-          "description": "false: its number isn't shown (#63), whatever the Unit's hidePinNumbers. Default true."
+          "description": "false: its pad number isn't shown (#63), whatever the Symbol's hidePinNumbers. Default true."
         }
       }
     },
@@ -1177,26 +1156,13 @@
             {
               "type": "object",
               "required": [
-                "fpId"
+                "variant"
               ],
               "additionalProperties": false,
               "properties": {
-                "fpId": {
+                "variant": {
                   "type": "string",
-                  "description": "A Preferred footprint: key in the Part's footprints. Pins map to Pads by the Part's pinMap."
-                }
-              }
-            },
-            {
-              "type": "object",
-              "required": [
-                "fpKey"
-              ],
-              "additionalProperties": false,
-              "properties": {
-                "fpKey": {
-                  "type": "string",
-                  "description": "Any other Footprint: key in the Project's footprints. Pin n maps to Pad n."
+                  "description": "The id of one of its Part's footprint variants (ADR-0008, ADR-0017). Its Pins go to that variant's Pads."
                 }
               }
             }
@@ -2411,6 +2377,125 @@
           "items": {
             "$ref": "#/$defs/netName"
           }
+        }
+      }
+    },
+    "partSymbol": {
+      "type": "object",
+      "required": [
+        "name",
+        "graphics",
+        "pins"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Its name in the Library (e.g. Resistor, OPAMP)."
+        },
+        "hidePinNumbers": {
+          "type": "boolean"
+        },
+        "hidePinNames": {
+          "type": "boolean"
+        },
+        "pinNameSize": {
+          "$ref": "#/$defs/nm",
+          "description": "Pin name text height. Default: 0.8 of the field text height (about 1 mm)."
+        },
+        "pinNumberSize": {
+          "$ref": "#/$defs/nm",
+          "description": "Pin number text height. Default: 0.8 of the field text height (about 1 mm), whatever pinNameSize is."
+        },
+        "pinNameOffset": {
+          "$ref": "#/$defs/nm",
+          "description": "Gap between a pin's inner end and its name. Default 0.6 mm."
+        },
+        "graphics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/shape"
+          }
+        },
+        "pins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/pin"
+          }
+        }
+      }
+    },
+    "variant": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "footprint",
+        "connect"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique in the Part; Components choose a variant by it."
+        },
+        "name": {
+          "type": "string",
+          "description": "Shown in the picker (e.g. SOIC-8, 0805)."
+        },
+        "footprint": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A key in the Project's footprints (in a Library: an id in its footprints)."
+        },
+        "connect": {
+          "type": "array",
+          "description": "Which Pads each Pin goes to. A Pin may have several Pads; a Pad has at most one Pin. Pins not listed have no Pad.",
+          "items": {
+            "type": "object",
+            "required": [
+              "unit",
+              "pin",
+              "pads"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "unit": {
+                "type": "string",
+                "description": "The Unit's name."
+              },
+              "pin": {
+                "type": "string",
+                "description": "The Pin's name in the Unit's Symbol."
+              },
+              "pads": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string"
+                },
+                "description": "Pad numbers."
+              }
+            }
+          }
+        }
+      }
+    },
+    "projectSymbol": {
+      "type": "object",
+      "required": [
+        "library",
+        "symbol"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "library": {
+          "type": "string",
+          "description": "Where it came from, e.g. builtin or a user Library id."
+        },
+        "symbol": {
+          "$ref": "#/$defs/partSymbol"
         }
       }
     }

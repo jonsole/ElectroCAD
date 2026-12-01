@@ -2,7 +2,7 @@
 // clearance and the collision index; and a zone's minimum width, which takes away slivers.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { newProject, addComponent, footprintRef } from '../src/renderer/core/project.js';
+import { newProject, addComponent, footprintChoice } from '../src/renderer/core/project.js';
 import { changeList, applyChanges } from '../src/renderer/core/annotate.js';
 import { rectOutline, setCopperLayers } from '../src/renderer/core/board.js';
 import { newZone, zoneInput, fillZones } from '../src/renderer/core/zones.js';
@@ -18,7 +18,7 @@ function board() {
   const p = newProject('Inner');
   const s = p.schematic.sheets[0];
   const c = addComponent(p, s, part('Resistor'), [G * 10, G * 10]).comp;
-  c.footprint = footprintRef(p, { library: 'user', footprint: { name: 'TH', pads: [
+  c.footprint = footprintChoice(p, c.partId, { library: 'user', footprint: { name: 'TH', pads: [
     { number: '1', at: [0, 0], shape: 'rect', size: [mm(1.7), mm(1.7)], drill: mm(1), innerSize: mm(1.4), layers: ['*.Cu', '*.Mask'] },
     { number: '2', at: [mm(2.54), 0], shape: 'circle', size: [mm(1.7), mm(1.7)], drill: mm(1), layers: ['*.Cu', '*.Mask'] }], graphics: [] } });
   applyChanges(p, changeList(p));

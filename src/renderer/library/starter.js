@@ -7,6 +7,8 @@
 // For chip parts the 0805 Footprint is the first Preferred footprint (the default for a new
 // Component); the picker shows the choices in size order.
 import { mm } from '../core/units.js';
+import { upgradeLibrary } from '../core/library.js';
+import { bindLibrary } from '../core/parts.js';
 import { CHIP_ORDER, chip, AXIAL_RESISTOR, AXIAL_INDUCTOR, AXIAL_DIODE, DISC_CAPACITOR, RADIAL_ELECTROLYTIC, LED_5MM, pinHeader, soic, dip, sot23, sot223 } from './footprints.js';
 
 const G = mm(1.27); // one schematic grid step
@@ -210,7 +212,7 @@ const opAmpUnit = (name, minus, plus, out) => ({
   pins: [
     { number: minus, name: '-', at: [-5 * G, -G], dir: 'R', length: 2 * G, type: 'input' },
     { number: plus, name: '+', at: [-5 * G, G], dir: 'R', length: 2 * G, type: 'input' },
-    { number: out, name: '~', at: [5 * G, 0], dir: 'L', length: 2 * G, type: 'output' },
+    { number: out, name: 'OUT', at: [5 * G, 0], dir: 'L', length: 2 * G, type: 'output', showName: false },
   ],
 });
 /** A power Unit: V+ on top, V− (or GND) at the bottom. */
@@ -306,13 +308,24 @@ export const AMS1117 = {
 
 export const CATEGORIES = ['Passives', 'Semiconductors', 'Connectors', 'ICs', 'Power'];
 
-export const STARTER_LIBRARY = [
+/** The starter Parts as written above (Units with their own drawings: the inline shape). */
+export const STARTER_PARTS = [
   RESISTOR, CAPACITOR, CAPACITOR_POLARISED, INDUCTOR,
   LED, DIODE, NPN, PNP, NMOS,
   ...CONNECTORS,
   LM324, LM358, NE555, HC00,
   AMS1117,
 ];
+
+/**
+ * The built-in Library (#111): the starter Parts as an Eagle-style Library, with shared Symbols
+ * (an op-amp's Units share one) and Footprint variants. Read-only.
+ */
+export const BUILTIN_LIBRARY = upgradeLibrary({ format: 'electrocad-library', version: 2, id: LIB, name: 'Built-in', footprints: {}, parts: Object.fromEntries(STARTER_PARTS.map((p) => [p.id, p])) });
+bindLibrary(BUILTIN_LIBRARY);
+
+/** The built-in Parts in the new shape, in the order above (each bound to BUILTIN_LIBRARY). */
+export const STARTER_LIBRARY = STARTER_PARTS.map((p) => BUILTIN_LIBRARY.parts[p.id]);
 
 /** The name a Part is grouped under for a grouping ('category' or 'manufacturer'). */
 export const groupOf = (part, by) => (by === 'manufacturer' ? part.manufacturer || 'Generic' : part.category || 'Other');

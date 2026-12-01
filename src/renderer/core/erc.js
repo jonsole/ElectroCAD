@@ -6,8 +6,10 @@
 //   { label, apply(project) } — an edit the panel offers as a button (one undo step).
 // Rules and their wording: docs/UI.md "ERC". Connectivity comes from buildNetlist.
 import { buildNetlist, compareRefs } from './netlist.js';
-import { partOf, pinPositions, footprintOf, padForPin } from './project.js';
+import { partOf, pinPositions, footprintOf } from './project.js';
+import { projectSource, pinText } from './parts.js';
 import { unitLetter } from './schematic.js';
+import { isPowerUnit } from './library.js';
 import { placeFields } from './fields.js';
 import { key, onSegment } from './geom.js';
 import { busGroups, busMembers } from './bus.js';
@@ -21,7 +23,9 @@ const DRIVERS = new Set(['output', 'power_out', 'bidirectional', 'tri_state', 'o
 export function runErc(project, { measure = null } = {}) {
   const out = [];
   const add = (v) => out.push({ id: `${v.rule}:${v.items.join(',')}`, refs: [], nets: [], ...v, refs: [...new Set(v.refs || [])], nets: [...new Set(v.nets || [])] });
-  const rf = (m) => [m.comp.ref, m.comp.ref + unitLetter(m.part, m.sym.unit)];
+  const src = projectSource(project);
+  const letter = (part, i) => unitLetter(part, i, src);
+  const rf = (m) => [m.comp.ref, m.comp.ref + letter(m.part, m.sym.unit)];
   const nl = buildNetlist(project);
 
   // every placed Pin: where it is, what it is
@@ -32,7 +36,9 @@ export function runErc(project, { measure = null } = {}) {
       const part = partOf(project, comp);
       if (!comp || !part) continue;
       for (const { pin, at } of pinPositions(project, sym)) {
-        pins.set(`${comp.id}:${pin.number}`, { comp, part, sym, sheet, pin, at, label: `${comp.ref}${unitLetter(part, sym.unit)} pin ${pin.number}${pin.name && pin.name !== '~' ? ` (${pin.name})` : ''}` });
+        // "U1A pin 3 (+)": its Pad number(s), and its name when that says more
+        const name = pin.showName === false ? '' : pinText(pin.name), num = pin.number;
+        pins.set(`${comp.id}:${pin.key}`, { comp, part, sym, sheet, pin, at, label: `${comp.ref}${letter(part, sym.unit)} pin ${num || name}${num && name && name !== num ? ` (${name})` : ''}` });
       }
     }
   }
@@ -52,7 +58,7 @@ export function runErc(project, { measure = null } = {}) {
       continue;
     }
     if (p.pin.type === 'no_connect') continue;
-    add({ rule: 'unconnected-pin', refs: rf(p), severity: 'error', message: `${p.label} isn't connected. Wire it, or mark it no-connect (Q).`, sheetId: p.sheet.id, at: p.at, items: [p.sym.id + ':' + p.pin.number] });
+    add({ rule: 'unconnected-pin', refs: rf(p), severity: 'error', message: `${p.label} isn't connected. Wire it, or mark it no-connect (Q).`, sheetId: p.sheet.id, at: p.at, items: [p.sym.id + ':' + p.pin.key] });
   }
 
   for (const net of nl.nets) {
@@ -72,7 +78,7 @@ export function runErc(project, { measure = null } = {}) {
     // two outputs driving one Net
     const outputs = members.filter((m) => m.pin.type === 'output' || m.pin.type === 'power_out');
     if (outputs.length > 1) {
-      add({ rule: 'output-conflict', refs: outputs.flatMap(rf), nets: [net.name], severity: 'error', message: `${net.name} is driven by ${outputs.length} outputs: ${outputs.map((m) => m.label).join(', ')}.`, sheetId: outputs[1].sheet.id, at: outputs[1].at, items: outputs.map((m) => m.sym.id + ':' + m.pin.number) });
+      add({ rule: 'output-conflict', refs: outputs.flatMap(rf), nets: [net.name], severity: 'error', message: `${net.name} is driven by ${outputs.length} outputs: ${outputs.map((m) => m.label).join(', ')}.`, sheetId: outputs[1].sheet.id, at: outputs[1].at, items: outputs.map((m) => m.sym.id + ':' + m.pin.key) });
     }
     // power inputs with nothing driving them (a Power symbol counts as the supply)
     const powerIn = members.filter((m) => m.pin.type === 'power_in');
@@ -105,10 +111,10 @@ export function runErc(project, { measure = null } = {}) {
       if (!seenComp.has(p.comp.id)) { seenComp.add(p.comp.id); add({ rule: 'no-footprint', refs: [p.comp.ref], severity: 'warning', message: `${p.comp.ref} has no footprint.`, sheetId: p.sheet.id, at: p.sym.at, items: [p.comp.id] }); }
       continue;
     }
-    const pad = padForPin(project, p.comp, p.pin.number);
-    if (!fp.pads.some((x) => x.number === pad)) {
-      add({ rule: 'pin-without-pad', refs: rf(p), severity: 'error', message: `${p.label} has no pad ${pad} on ${fp.name}.`, sheetId: p.sheet.id, at: p.at, items: [p.sym.id + ':' + p.pin.number] });
-    }
+    // a Pin its variant doesn't connect, or connects to a Pad the Footprint hasn't got
+    const missing = p.pin.pads.filter((n) => !fp.pads.some((x) => x.number === n));
+    if (!p.pin.pads.length) add({ rule: 'pin-without-pad', refs: rf(p), severity: 'error', message: `${p.label} isn't connected to a pad of ${fp.name}: connect it in the Library (the part's footprint ${fp.name}).`, sheetId: p.sheet.id, at: p.at, items: [p.sym.id + ':' + p.pin.key] });
+    else if (missing.length) add({ rule: 'pin-without-pad', refs: rf(p), severity: 'error', message: `${p.label} goes to pad ${missing.join(', ')}, which ${fp.name} hasn't got.`, sheetId: p.sheet.id, at: p.at, items: [p.sym.id + ':' + p.pin.key] });
   }
 
   // Units not placed (a power Unit left off means the chip gets no supply)
@@ -118,8 +124,8 @@ export function runErc(project, { measure = null } = {}) {
     const placed = project.schematic.sheets.flatMap((s) => s.symbols.filter((y) => y.componentId === comp.id).map((y) => ({ y, s })));
     const missing = part.units.map((u, i) => ({ u, i })).filter(({ i }) => !placed.some(({ y }) => (y.unit || 0) === i));
     if (missing.length && placed.length) {
-      const power = missing.some(({ u }) => u.pins.length && u.pins.every((x) => x.type === 'power_in'));
-      add({ rule: 'unit-not-placed', refs: [comp.ref, ...missing.map(({ i }) => comp.ref + unitLetter(part, i))], severity: power ? 'error' : 'warning', message: `${missing.map(({ i }) => comp.ref + unitLetter(part, i)).join(', ')} ${missing.length === 1 ? "isn't" : "aren't"} placed${power ? ', so the chip has no power connection' : ''}.`, sheetId: placed[0].s.id, at: placed[0].y.at, items: [comp.id] });
+      const power = missing.some(({ u }) => isPowerUnit(u, src));
+      add({ rule: 'unit-not-placed', refs: [comp.ref, ...missing.map(({ i }) => comp.ref + letter(part, i))], severity: power ? 'error' : 'warning', message: `${missing.map(({ i }) => comp.ref + letter(part, i)).join(', ')} ${missing.length === 1 ? "isn't" : "aren't"} placed${power ? ', so the chip has no power connection' : ''}.`, sheetId: placed[0].s.id, at: placed[0].y.at, items: [comp.id] });
     }
   }
 
@@ -161,7 +167,7 @@ export function runErc(project, { measure = null } = {}) {
         const r = placement.get(sym.id);
         if (!r?.flagged) continue;
         const comp = project.components[sym.componentId];
-        add({ rule: 'field-overlap', refs: [comp.ref, comp.ref + unitLetter(partOf(project, comp), sym.unit), r.overlapWith].filter((x) => x && x !== 'a wire'), severity: 'warning', message: `${comp.ref}${unitLetter(partOf(project, comp), sym.unit)} fields overlap ${r.overlapWith || 'something'}. Move parts apart, drag the field, or pick another Field style.`, sheetId: sheet.id, at: [r.items[0].x, r.items[0].y], items: [sym.id] });
+        add({ rule: 'field-overlap', refs: [comp.ref, comp.ref + letter(partOf(project, comp), sym.unit), r.overlapWith].filter((x) => x && x !== 'a wire'), severity: 'warning', message: `${comp.ref}${letter(partOf(project, comp), sym.unit)} fields overlap ${r.overlapWith || 'something'}. Move parts apart, drag the field, or pick another Field style.`, sheetId: sheet.id, at: [r.items[0].x, r.items[0].y], items: [sym.id] });
       }
     }
   }

@@ -7,7 +7,7 @@ import { RESISTOR, CAPACITOR } from '../src/renderer/library/mini.js';
 import { SCH_GRID as G } from '../src/renderer/core/units.js';
 
 const pinAt = (p, sym, n) => pinPositions(p, sym).find((x) => x.pin.number === n).at;
-const sig = (p) => JSON.stringify(buildNetlist(p).nets.map((n) => n.pins.map((x) => `${x.ref}.${x.pin}`).sort()).sort());
+const sig = (p) => JSON.stringify(buildNetlist(p).nets.map((n) => n.pins.map((x) => `${x.ref}.${x.pad}`).sort()).sort());
 const orthogonal = (s) => s.wires.every((w) => w.a[0] === w.b[0] || w.a[1] === w.b[1]);
 const noZero = (s) => s.wires.every((w) => w.a[0] !== w.b[0] || w.a[1] !== w.b[1]);
 
@@ -85,12 +85,12 @@ test('copy and paste makes new Components with new Reference designators and kee
   assert.deepEqual(refs, ['R1', 'R2', 'R3', 'R4']);
   assert.equal(s.wires.length, 2);
   assert.equal(pasted.length, 3);
-  const nets = buildNetlist(p).nets.map((n) => n.pins.map((x) => `${x.ref}.${x.pin}`).sort().join());
+  const nets = buildNetlist(p).nets.map((n) => n.pins.map((x) => `${x.ref}.${x.pad}`).sort().join());
   assert.deepEqual(nets.sort(), ['R1.2,R2.1', 'R3.2,R4.1']);
   // values and footprints come along
   const r3 = Object.values(p.components).find((c) => c.ref === 'R3');
   assert.equal(r3.value, '10k');
-  assert.deepEqual(r3.footprint, { fpId: 'R_0805' });
+  assert.deepEqual(r3.footprint, { variant: 'R_0805' });
 });
 
 test('box select: window needs the whole item inside, crossing just touching', () => {

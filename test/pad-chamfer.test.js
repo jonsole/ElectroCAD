@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chamferPts, padShape, isOctagon, OCTAGON, shapeDistance } from '../src/renderer/core/collision.js';
-import { newProject, addComponent, footprintRef } from '../src/renderer/core/project.js';
+import { newProject, addComponent, footprintChoice } from '../src/renderer/core/project.js';
 import { changeList, applyChanges } from '../src/renderer/core/annotate.js';
 import { rectOutline } from '../src/renderer/core/board.js';
 import { fabFiles } from '../src/renderer/core/fab.js';
@@ -36,7 +36,7 @@ test('the collision shape is the octagon: a point near a corner is clear of it, 
 test('Gerber: an octagon pad is an 8-sided polygon aperture (mask grown); other chamfers are regions', async () => {
   const p = newProject('Oct');
   const c = addComponent(p, p.schematic.sheets[0], STARTER_LIBRARY.find((q) => q.name === 'Resistor'), [G * 10, G * 10]).comp;
-  c.footprint = footprintRef(p, { library: 'user', footprint: { name: 'OCT', pads: [
+  c.footprint = footprintChoice(p, c.partId, { library: 'user', footprint: { name: 'OCT', pads: [
     { number: '1', at: [0, 0], shape: 'chamfer', size: [mm(1.6), mm(1.6)], drill: mm(0.8), layers: ['*.Cu', '*.Mask'] },
     { number: '2', at: [mm(2.54), 0], shape: 'chamfer', size: [mm(2), mm(1)], chamfer: 0.25, corners: ['tl', 'br'], layers: ['F.Cu', 'F.Mask'] }], graphics: [] } });
   applyChanges(p, changeList(p));

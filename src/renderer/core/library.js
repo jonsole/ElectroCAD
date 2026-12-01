@@ -1,18 +1,21 @@
 // User Libraries (#13): the user's own Parts, kept outside Projects (folders on desktop,
 // IndexedDB in the browser, through the platform bridge). DOM-free.
 //
-// A Library file (.ecadlib) is JSON:
-//   { format: 'electrocad-library', version: 2, id, name, parts: { [partId]: Part },
-//     footprints: { [footprintId]: Footprint } }
+// A Library file (.ecadlib) is JSON, as an Eagle library (#111, ADR-0017):
+//   { format: 'electrocad-library', version: 3, id, name, symbols: { [symbolId]: Symbol },
+//     footprints: { [footprintId]: Footprint }, parts: { [partId]: Part } }
 // A Part is the Native format's Part (core/ecad-schema.js) plus the Library-only keys `category`
-// and `manufacturer`. Its origin is { library: <Library id>, partId, version }; the version goes
-// up each time the Part is saved with changes, so a Project records which edition it used.
+// and `manufacturer`; its Units' symbols and its variants' footprints are ids in this Library. Its
+// origin is { library: <Library id>, partId, version }; the version goes up each time the Part is
+// saved with changes, so a Project records which edition it used. Version 2 files (Units with
+// their own drawings) are upgraded when read.
 import { SCH_GRID as G } from './units.js';
 import { ECAD_SCHEMA } from './ecad-schema.js';
 import { checkSchema } from './schema-check.js';
+import { isInline, fromInline, librarySource, partMakeupProblems, bindLibrary } from './parts.js';
 
 export const LIBRARY_FORMAT = 'electrocad-library';
-export const LIBRARY_VERSION = 2; // 2: Footprints (#19)
+export const LIBRARY_VERSION = 3; // 2: Footprints (#19); 3: shared Symbols, Footprint variants (#111)
 export const LIBRARY_EXTENSION = 'ecadlib';
 export const PIN_TYPES = ['passive', 'input', 'output', 'bidirectional', 'tri_state', 'power_in', 'power_out', 'open_collector', 'open_emitter', 'unspecified', 'no_connect'];
 export const PART_CATEGORIES = ['Passives', 'Semiconductors', 'Connectors', 'ICs', 'Power', 'Other'];
@@ -32,7 +35,7 @@ export function slugId(name, taken = []) {
 
 export function newLibrary(name, takenIds = []) {
   const n = String(name || '').trim() || 'My parts';
-  return { format: LIBRARY_FORMAT, version: LIBRARY_VERSION, id: slugId(n, takenIds), name: n, parts: {}, footprints: {} };
+  return { format: LIBRARY_FORMAT, version: LIBRARY_VERSION, id: slugId(n, takenIds), name: n, symbols: {}, footprints: {}, parts: {} };
 }
 
 /** A new Part in `library`: one Unit with a body rectangle and no Pins yet. */
@@ -50,18 +53,18 @@ export function newPart(library, name = 'New part') {
 export const unitName = (i) => String.fromCharCode(65 + i);
 
 /** A Unit whose Pins are all power inputs (a 74xx or op-amp power gate). */
-export const isPowerUnit = (u) => !!u?.pins?.length && u.pins.every((p) => p.type === 'power_in');
+export const isPowerUnit = (u, src = null) => { const pins = u?.pins || src?.symbol(u?.symbol)?.pins; return !!pins?.length && pins.every((p) => p.type === 'power_in'); };
 
 /**
  * What follows a Reference for a Unit, on Parts with more than one Unit: the Unit's own name when
  * it's a short label unique in the Part (A, B, P, -1… as Eagle names gates), else A, B… by position.
- * Power-only Units don't count: a Part with one ordinary Unit and a power Unit shows a bare
+ * Power-only Units don't count (`src` reads the Symbols of a Part in the new shape, core/parts.js): a Part with one ordinary Unit and a power Unit shows a bare
  * Reference on the ordinary one (IC9, not IC9A), and the power Unit keeps its tag (IC9P).
  */
-export function unitLetter(part, unit = 0) {
+export function unitLetter(part, unit = 0, src = null) {
   if (!part || part.units.length <= 1) return '';
   const i = unit || 0, u = part.units[i];
-  if (!isPowerUnit(u) && part.units.filter((x) => !isPowerUnit(x)).length <= 1) return '';
+  if (!isPowerUnit(u, src) && part.units.filter((x) => !isPowerUnit(x, src)).length <= 1) return '';
   const name = String(u?.name ?? '');
   const short = (n) => /^[^\s]{1,4}$/.test(n);
   const names = part.units.map((x) => String(x.name ?? ''));
@@ -111,12 +114,17 @@ export function addPin(part, unitIndex, at, opts = {}) {
 
 const snapG = (v) => Math.round(v / G) * G;
 
+const schemaOf = (def) => ({ ...ECAD_SCHEMA, ...ECAD_SCHEMA.$defs[def], $defs: ECAD_SCHEMA.$defs });
+const damaged = (def, x) => checkSchema(schemaOf(def), x).map((e) => `Damaged: ${e.replace(/^\$\.?/, '')}`);
+
 /**
- * Everything wrong with a Part, in plain words (an empty list means it can be saved):
- * the schema shape, a name, a usable prefix, Pin numbers unique across Units, every Unit with a
- * Pin, Pins on the 50 mil grid, and every Pin with a Pad on each Preferred footprint.
+ * Everything wrong with a Part, in plain words (an empty list means it can be saved). A Part in the
+ * inline shape (the Symbol editor's draft): the schema shape, a name, a usable prefix, Pin numbers
+ * unique across Units, every Unit with a Pin, Pins on the 50 mil grid, and every Pin with a Pad on
+ * each Preferred footprint. A Part in the new shape (with its `library`): the schema shape, a name,
+ * a prefix, and its make-up (core/parts.js partMakeupProblems).
  */
-export function partProblems(part) {
+export function partProblems(part, library = null) {
   const out = [];
   if (!part || typeof part !== 'object') return ['This is not a part.'];
   if (!String(part.name || '').trim()) out.push('The part needs a name.');
@@ -124,8 +132,14 @@ export function partProblems(part) {
   if (!Array.isArray(part.units) || !part.units.length) { out.push('The part needs at least one unit.'); return out; }
   const { category, manufacturer, ...native } = part;
   void category; void manufacturer;
-  const schemaErrors = checkSchema({ ...ECAD_SCHEMA, ...ECAD_SCHEMA.$defs.part, $defs: ECAD_SCHEMA.$defs }, native);
-  for (const e of schemaErrors.slice(0, 5)) out.push(`Damaged: ${e.replace(/^\$\.?/, '')}`);
+  if (!isInline(part)) {
+    out.push(...damaged('part', native).slice(0, 5));
+    if (library && !out.some((x) => x.startsWith('Damaged'))) out.push(...partMakeupProblems(librarySource(library), part));
+    return out;
+  }
+  let conv = null;
+  try { conv = fromInline(native); } catch (e) { out.push(`Damaged: ${e.message}`); }
+  if (conv) out.push(...[...damaged('part', conv.part), ...Object.values(conv.symbols).flatMap((x) => damaged('partSymbol', x))].slice(0, 5));
   const seen = new Map();
   part.units.forEach((u, i) => {
     const label = part.units.length > 1 ? `Unit ${unitName(i)}` : 'The part';
@@ -147,19 +161,47 @@ export function partProblems(part) {
 }
 
 /**
+ * Put an inline Part into a Library in the new shape: its Units' drawings become the Library's
+ * Symbols (ids from the Part's id, replacing the Part's own earlier ones), its Preferred footprints
+ * the Library's Footprints (an identical one is reused; a different one with that id gets a new id).
+ * Returns the Part in the new shape (not yet stored).
+ */
+function intoLibrary(library, part) {
+  library.symbols ||= {}; library.footprints ||= {};
+  const conv = fromInline(part, { symbolId: part.id });
+  const own = new Set(Object.keys(conv.symbols));
+  for (const [id, sym] of Object.entries(conv.symbols)) library.symbols[id] = sym;
+  // this Part's Symbols from an earlier save that it no longer uses go, unless another Part uses them
+  const before = library.parts[part.id];
+  if (before && !isInline(before)) for (const u of before.units) if (!own.has(u.symbol) && !Object.values(library.parts).some((p) => p !== before && p.units.some((x) => x.symbol === u.symbol))) delete library.symbols[u.symbol];
+  const fpIds = {};
+  for (const [id, fp] of Object.entries(conv.footprints)) {
+    const same = JSON.stringify(fp);
+    let k = id;
+    for (let i = 2; library.footprints[k] && JSON.stringify(library.footprints[k]) !== same; i++) k = `${id}-${i}`;
+    library.footprints[k] = fp;
+    fpIds[id] = k;
+  }
+  conv.part.footprints = conv.part.footprints.map((v) => ({ ...v, footprint: fpIds[v.footprint] }));
+  return conv.part;
+}
+
+/**
  * Save a Part into a Library: refused with a LibraryError listing the problems when it isn't
  * sound; otherwise stored with its origin pointing at this Library and the version raised when
- * the content changed. Returns the stored Part.
+ * the content changed. A Part in the inline shape is stored in the new shape. Returns the stored Part.
  */
 export function savePart(library, part) {
-  const problems = partProblems(part);
+  const problems = partProblems(part, library);
   if (problems.length) throw new LibraryError(`This part can't be saved yet:\n• ${problems.join('\n• ')}`);
   const before = library.parts[part.id];
+  const shaped = isInline(part) ? intoLibrary(library, part) : structuredClone(part);
   const strip = (p) => { const { origin, ...rest } = p; void origin; return JSON.stringify(rest); };
-  const changed = !before || strip(before) !== strip(part);
+  const changed = !before || strip(before) !== strip(shaped);
   const version = (before?.origin?.version || part.origin?.version || 0) + (changed ? 1 : 0);
-  const stored = { ...structuredClone(part), origin: { library: library.id, partId: part.id, version: Math.max(1, version) } };
+  const stored = { ...shaped, origin: { library: library.id, partId: part.id, version: Math.max(1, version) } };
   library.parts[part.id] = stored;
+  bindLibrary(library);
   return stored;
 }
 
@@ -176,10 +218,15 @@ export function parseLibrary(text) {
   let j;
   try { j = JSON.parse(text); } catch { throw new LibraryError('This file is not an ElectroCAD library (it is not valid JSON).'); }
   if (!j || j.format !== LIBRARY_FORMAT) throw new LibraryError('This file is not an ElectroCAD library.');
-  // version 1 had no Footprints; it reads as a version 2 Library with none (nothing is lost)
-  if (j.version === 1 && !j.footprints) { j.footprints = {}; j.version = LIBRARY_VERSION; }
+  // version 1 had no Footprints, version 2 kept each Unit's drawing in its Part: both are upgraded
+  if (j.version === 1 && !j.footprints) { j.footprints = {}; j.version = 2; }
+  if (j.version === 2 && j.parts && typeof j.parts === 'object') upgradeLibrary(j);
   if (j.version !== LIBRARY_VERSION) throw new LibraryError(`This library was saved by a different version of ElectroCAD (library version ${j.version}; this app reads ${LIBRARY_VERSION}).`);
-  if (typeof j.id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,40}$/.test(j.id) || typeof j.name !== 'string' || !j.parts || typeof j.parts !== 'object' || !j.footprints || typeof j.footprints !== 'object') throw new LibraryError('This library file is damaged.');
+  if (typeof j.id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,40}$/.test(j.id) || typeof j.name !== 'string' || !j.parts || typeof j.parts !== 'object' || !j.footprints || typeof j.footprints !== 'object' || !j.symbols || typeof j.symbols !== 'object') throw new LibraryError('This library file is damaged.');
+  for (const [id, sym] of Object.entries(j.symbols)) {
+    const bad = damaged('partSymbol', sym);
+    if (bad.length) throw new LibraryError(`This library file is damaged: symbol ${sym?.name || id} (${bad[0].replace('Damaged: ', '')}).`);
+  }
   for (const [id, fp] of Object.entries(j.footprints)) {
     const bad = footprintSchemaErrors(fp);
     if (bad.length) throw new LibraryError(`This library file is damaged: footprint ${fp?.name || id} (${bad[0]}).`);
@@ -188,6 +235,19 @@ export function parseLibrary(text) {
     const problems = partProblems(p).filter((x) => x.startsWith('Damaged'));
     if (p.id !== id || problems.length) throw new LibraryError(`This library file is damaged: part ${p.name || id}${problems.length ? ` (${problems[0]})` : ''}.`);
   }
+  return bindLibrary(j);
+}
+
+/** A version 2 Library in the new shape (version 3): each Part's Units become Symbols (#111). */
+export function upgradeLibrary(j) {
+  j.symbols ||= {}; j.footprints ||= {};
+  const parts = j.parts;
+  j.parts = {};
+  for (const [id, p] of Object.entries(parts)) {
+    if (!isInline(p)) { j.parts[id] = p; continue; }
+    try { j.parts[id] = { ...intoLibrary(j, p), origin: p.origin }; } catch { j.parts[id] = p; } // left as it was: reported as damaged
+  }
+  j.version = LIBRARY_VERSION;
   return j;
 }
 

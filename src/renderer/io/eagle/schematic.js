@@ -7,7 +7,8 @@
 //   it reaches more than one sheet, or has a power symbol)
 // After the import the Netlist is compared with Eagle's nets, pin by pin (verify()).
 import { eagleOverbar } from '../../core/overbar.js';
-import { newProject, newSheet, uid, pinPositions } from '../../core/project.js';
+import { newProject, newSheet, uid, pinPositions, importPart } from '../../core/project.js';
+import { fromInline } from '../../core/parts.js';
 import { symbolBounds } from '../../core/schematic.js';
 import { labelBounds, LABEL_TEXT } from '../../core/labels.js';
 import { buildNetlist } from '../../core/netlist.js';
@@ -97,11 +98,15 @@ export function importEagleSchematic(root, { name = 'Imported', report = new Rep
     const key = `${lib.name}\t${ds.attr('name')}`;
     if (!partDefs.has(key)) {
       const numbers = new Map();
-      const part = devicesetToPart(lib, ds, { report, numbers });
-      partDefs.set(key, { part, numbers });
-      project.parts[part.id] = part;
+      const inline = devicesetToPart(lib, ds, { report, numbers });
+      // into the Project in the new shape (#111): Eagle's (gate, pin) -> the Pins' keys
+      const { pinKeys } = fromInline(inline);
+      const unitOf = new Map((ds.path('gates')?.all('gate') || []).map((g, i) => [g.attr('name'), inline.units[i]?.name]));
+      for (const [k, nums] of numbers) numbers.set(k, nums.map((n) => pinKeys.get(`${unitOf.get(k.split('\t')[0])}\t${n}`)).filter(Boolean));
+      const id = importPart(project, inline, `eagle:${lib.name}`);
+      partDefs.set(key, { part: project.parts[id], numbers, fpIds: new Set(Object.keys(inline.footprints)) });
     }
-    const { part, numbers } = partDefs.get(key);
+    const { part, numbers, fpIds } = partDefs.get(key);
     const tech = dev?.path('technologies')?.all('technology').find((t) => t.attr('name') === (pe.attr('technology') || '')) || null;
     // the part's attributes (#71): its device technology's, with the part's own values over those
     // that aren't constant, and the part's own extra ones; names kept as written
@@ -119,7 +124,7 @@ export function importEagleSchematic(root, { name = 'Imported', report = new Rep
       id: uid('c'), partId: part.id, ref: pe.attr('name'),
       value: pe.attr('value') ?? (ds.attr('uservalue') === 'yes' ? '' : `${ds.attr('name').replace(/[*?]+$/, '')}${dev?.attr('name') || ''}`),
       mpn: mpnName && attrs.get(mpnName).value ? { manufacturer: (mfName && attrs.get(mfName).value) || '', number: attrs.get(mpnName).value } : null,
-      footprint: dev?.attr('package') && part.footprints[fpIdOf(dev)] ? { fpId: fpIdOf(dev) } : null,
+      footprint: dev?.attr('package') && fpIds.has(fpIdOf(dev)) ? { variant: fpIdOf(dev) } : null,
       fields,
     };
     project.components[comp.id] = comp;
@@ -302,7 +307,7 @@ function implicitPower(project, parts, pinNet, powered, report) {
         placedUnits.push({ sheet, ref: `${ref} ${g.attr('name')}` });
         ys = { sheet, y };
       }
-      const where = new Map(pinPositions(project, ys.y).map((x) => [x.pin.number, x.at]));
+      const where = new Map(pinPositions(project, ys.y).map((x) => [x.pin.key, x.at]));
       for (const pn of pins) {
         const net = eagleOverbar(pinBase(pn.attr('name')));
         for (const num of p.numbers.get(`${g.attr('name')}\t${pn.attr('name')}`) || []) {
@@ -495,7 +500,7 @@ function pinAt(project, parts, pr) {
   for (const s of project.schematic.sheets) for (const y of s.symbols) {
     if (y.componentId !== p.comp.id || p.gates[y.unit] !== pr.attr('gate')) continue;
     const want = new Set(p.numbers.get(`${pr.attr('gate')}\t${pr.attr('pin')}`) || []);
-    const hit = pinPositions(project, y).find((x) => want.has(x.pin.number));
+    const hit = pinPositions(project, y).find((x) => want.has(x.pin.key));
     if (hit) return hit.at;
   }
   return null;

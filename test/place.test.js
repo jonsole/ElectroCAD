@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { newProject, addComponent, pinPositions, padForPin, serialize } from '../src/renderer/core/project.js';
+import { newProject, addComponent, pinPositions, pinPads, serialize } from '../src/renderer/core/project.js';
+import { BUILTIN_LIBRARY } from '../src/renderer/library/starter.js';
+import { librarySource, connectStatus } from '../src/renderer/core/parts.js';
 import { History } from '../src/renderer/core/history.js';
 import { MINI_LIBRARY, RESISTOR, CAPACITOR, LED, searchParts } from '../src/renderer/library/mini.js';
 import { placeSymbol, rotateSymbols, mirrorSymbols, deleteSymbols, symbolBounds } from '../src/renderer/core/schematic.js';
@@ -8,15 +10,13 @@ import { SCH_GRID, mm } from '../src/renderer/core/units.js';
 
 const onGrid = ([x, y]) => x % SCH_GRID === 0 && y % SCH_GRID === 0;
 
-test('mini Library parts are valid: Pins on the grid, a Pin map for every Pin, Pads to match', () => {
+test('mini Library parts are valid: Pins on the grid, every Pin connected to a Pad in every variant', () => {
+  const src = librarySource(BUILTIN_LIBRARY);
   for (const part of MINI_LIBRARY) {
-    const pins = part.units.flatMap((u) => u.pins);
-    for (const pin of pins) assert.ok(onGrid(pin.at), `${part.name} pin ${pin.number} off grid`);
-    assert.equal(new Set(pins.map((x) => x.number)).size, pins.length, `${part.name}: pin numbers are unique across Units`);
-    for (const [fpId, fp] of Object.entries(part.footprints)) {
-      const pads = new Set(fp.pads.map((p) => p.number));
-      // a missing Pin map entry means Pin n -> Pad n
-      for (const pin of pins) assert.ok(pads.has(part.pinMap?.[fpId]?.[pin.number] ?? pin.number), `${part.name} pin ${pin.number} has no pad on ${fpId}`);
+    for (const u of part.units) for (const pin of src.symbol(u.symbol).pins) assert.ok(onGrid(pin.at), `${part.name} pin ${pin.name} off grid`);
+    for (const v of part.footprints) {
+      const st = connectStatus(src, part, v);
+      assert.deepEqual([st.pins, st.missing], [[], []], `${part.name} on ${v.name}`);
     }
   }
 });
@@ -54,8 +54,8 @@ test('placing snaps to the grid and allocates Reference designators per prefix',
   assert.ok(onGrid(a.sym.at), 'snapped to the 50 mil grid');
   assert.equal(d.sym.rot, 90);
   assert.equal(a.comp.value, '10k');
-  assert.deepEqual(a.comp.footprint, { fpId: 'R_0805' });
-  assert.equal(padForPin(p, d.comp, '2'), '2');
+  assert.deepEqual(a.comp.footprint, { variant: 'R_0805' });
+  assert.deepEqual(pinPads(p, d.comp, 'A.A'), ['2'], 'the anode goes to pad 2');
 });
 
 test('each placement is one undo step; undo and redo restore exactly', () => {

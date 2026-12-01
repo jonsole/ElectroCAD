@@ -31,10 +31,11 @@ document.querySelector('.fp-chip[data-fp="R_1206"]').click();
 check('chosen', document.querySelector('.fp-chip.on')?.textContent === '1206');
 const G = 1270000;
 ed.placing.at = [40 * G, 40 * G]; const a = ed.commitPlace(); ed.endPlace();
-check('applied', a.comp.footprint?.fpId === 'R_1206', a.comp.footprint);
+const fpName = (c) => { const v = app.project.parts[c.partId]?.footprints.find((x) => x.id === c.footprint?.variant); return v ? app.project.footprints[v.footprint]?.footprint.name : null; };
+check('applied', a.comp.footprint?.variant === 'R_1206', a.comp.footprint);
 ed.placeAtViewCenter(ed.parts.find((x) => x.name === 'Resistor'));
 const b = Object.values(app.project.components).find((c) => c.ref === 'R2');
-check('remembered', b?.footprint?.fpId === 'R_1206', b?.footprint);
+check('remembered', b?.footprint?.variant === 'R_1206', b?.footprint);
 // Other…: any Footprint, Pin n -> Pad n
 document.querySelector('.fp-other').click();
 const pop = document.querySelector('.fp-search-pop');
@@ -42,10 +43,10 @@ const q = pop.querySelector('input'); q.value = 'axial din0207'; q.dispatchEvent
 pop.querySelector('.menu-item').click();
 check('other-on', /R_Axial|DIN0207/.test(document.querySelector('.fp-other')?.textContent + document.querySelector('.fp-other')?.title) && document.querySelector('.fp-other.on'));
 ed.beginPlace(ed.parts.find((x) => x.name === 'Resistor')); ed.placing.at = [60 * G, 40 * G]; const c = ed.commitPlace(); ed.endPlace();
-check('other-applied', !!c.comp.footprint?.fpKey && app.project.footprints[c.comp.footprint.fpKey].footprint.name.startsWith('R_Axial'), c.comp.footprint);
+check('other-applied', fpName(c.comp)?.startsWith('R_Axial'), c.comp.footprint);
 // a different Part keeps its own choice (none: its default)
 ed.placeAtViewCenter(ed.parts.find((x) => x.name === 'Capacitor'));
-check('per-part', Object.values(app.project.components).find((x) => x.ref === 'C1')?.footprint?.fpId === 'C_0805');
+check('per-part', Object.values(app.project.components).find((x) => x.ref === 'C1')?.footprint?.variant === 'C_0805');
 check('no-preview-left', !document.querySelector('.fp-preview'));
 // views: Icons, Small icons, List, Details (Explorer's View menu), remembered in this browser
 document.querySelector('.picker-view').click();

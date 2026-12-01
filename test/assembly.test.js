@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { newProject, addComponent, footprintRef } from '../src/renderer/core/project.js';
+import { newProject, addComponent, footprintChoice } from '../src/renderer/core/project.js';
 import { changeList, applyChanges } from '../src/renderer/core/annotate.js';
 import { updateComponent } from '../src/renderer/core/components.js';
 import { bomRows, bomCsv, placementRows, placementCsv, assemblyFiles } from '../src/renderer/core/assembly.js';
@@ -30,7 +30,7 @@ function fixture() {
   const r3 = add('Resistor', 3, { value: '4k7' });
   const c1 = add('Capacitor', 4, { value: '100n, 50V', mpn: { manufacturer: 'Murata', number: 'GRM188R71H104KA93D' }, fields: { LCSC: 'C14663' } });
   const j1 = add('Resistor', 5, { value: 'HDR', ref: 'J1' });
-  j1.footprint = footprintRef(p, { library: 'builtin', footprint: fpNamed('PinHeader_1x03_P2.54mm_Vertical') });
+  j1.footprint = footprintChoice(p, j1.partId, { library: 'builtin', footprint: fpNamed('PinHeader_1x03_P2.54mm_Vertical') });
   void r1; void r2; void r10; void r3; void c1;
   applyChanges(p, changeList(p));
   const fp = (ref) => p.board.footprints.find((f) => p.components[f.componentId]?.ref === ref);

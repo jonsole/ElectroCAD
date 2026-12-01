@@ -11,8 +11,9 @@ import { History } from '../core/history.js';
 import { SCH_GRID as G, mm } from '../core/units.js';
 import { shapePoints, distToSegment2 } from '../core/geom.js';
 import { newLibrary, newPart, addUnit, removeUnit, addPin, partProblems, savePart, renameLibrary, unitName, PIN_TYPES, PART_CATEGORIES, LibraryError } from '../core/library.js';
-import { STARTER_LIBRARY } from '../library/starter.js';
+import { STARTER_LIBRARY, BUILTIN_LIBRARY } from '../library/starter.js';
 import { drawUnit } from '../schematic/render.js';
+import { partUnit, toInline, librarySource } from '../core/parts.js';
 import { shapeHandles, hitHandle, dragHandle, snapPoint } from '../core/handles.js';
 import { drawHandles, drawSnapMark } from '../view/handles.js';
 import { SCHEMATIC_GRIDS, DEFAULT_SCHEMATIC_GRID, gridLabel, setGridStep, snapToGrid } from '../core/grid.js';
@@ -633,7 +634,7 @@ export class LibraryEditor {
     // the origin (where the Symbol is placed from) is drawn by the canvas, as in every workspace
     if (!this.draft) return;
     const part = this.draft, u = this.unitObj;
-    drawUnit(ctx, toScreen, view.scale, part, this.unit, { at: [0, 0], rot: 0, mirror: false }, null, C, {});
+    drawUnit(ctx, toScreen, view.scale, partUnit(part, this.unit), { at: [0, 0], rot: 0, mirror: false }, null, C, {});
     // the selection, highlighted in the style chosen in Settings (the same in every editor)
     if (this.selection.size) {
       const boxes = [];
@@ -648,7 +649,7 @@ export class LibraryEditor {
         boxes.push(screenBox(view, { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) }));
       }
       const sub = { ...part, units: part.units.map((x, i) => (i === this.unit ? { ...x, pins: only.pins, graphics: only.graphics } : x)) };
-      highlight(ctx, C, this.app.highlightStyle(), (c, Cx) => drawUnit(c, toScreen, view.scale, sub, this.unit, { at: [0, 0], rot: 0, mirror: false }, null, Cx, {}), boxes);
+      highlight(ctx, C, this.app.highlightStyle(), (c, Cx) => drawUnit(c, toScreen, view.scale, partUnit(sub, this.unit), { at: [0, 0], rot: 0, mirror: false }, null, Cx, {}), boxes);
     }
     const hg = this._handleGraphic();
     if (hg) drawHandles(ctx, view, C, shapeHandles(hg.g), this.handleDrag?.key);
@@ -667,7 +668,7 @@ export class LibraryEditor {
     if (this.tool === 'pin' && this.cursor) {
       const at = this.snapped || snapPt(this.cursor, G);
       const ghost = { ...part, units: part.units.map((x, i) => (i === this.unit ? { ...x, graphics: [], pins: [{ number: '?', name: '~', at, dir: pinDirLocal(at), length: 2 * G, type: 'passive' }] } : x)) };
-      drawUnit(ctx, toScreen, view.scale, ghost, this.unit, { at: [0, 0], rot: 0, mirror: false }, null, C, { alpha: 0.5 });
+      drawUnit(ctx, toScreen, view.scale, partUnit(ghost, this.unit), { at: [0, 0], rot: 0, mirror: false }, null, C, { alpha: 0.5 });
     }
   }
 
@@ -775,7 +776,9 @@ export class LibraryEditor {
   /** Open a Part: a user Library's Part to edit, or a built-in one as a copy to save in a Library. */
   async openPart(lib, part, builtin = false) {
     if (!(await this._confirmDiscard())) return;
-    let draft = structuredClone(part);
+    // the editor works on a Part in the inline shape (each Unit with its own drawing and numbered
+    // Pins); saving puts it back into the Library as Symbols and Footprint variants (#111)
+    let draft = toInline(librarySource(builtin ? BUILTIN_LIBRARY : lib), part);
     if (builtin) {
       const target = this.libraries[0] || await this._ensureLibrary();
       if (!target) return;
@@ -846,7 +849,7 @@ export class LibraryEditor {
       throw e;
     }
     await this.app.saveLibrary(lib);
-    this.draft = structuredClone(stored);
+    this.draft = toInline(librarySource(lib), stored);
     this.saved = JSON.stringify(this.draft);
     toast(`Saved ${stored.name} (v${stored.origin.version}) to ${lib.name}. It's in the Schematic's part picker.`, 'info', 3500);
     this.refresh();

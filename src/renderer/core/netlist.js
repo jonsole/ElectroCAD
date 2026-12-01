@@ -4,7 +4,8 @@
 //   - points at the same coordinates join;
 // Every set that touches a Pin and has a Wire or a second Pin is a Net. Crossing Wires
 // don't connect unless one ends on the other. Labels join Nets from ticket #7.
-import { pinPositions, padForPin } from './project.js';
+import { pinPositions } from './project.js';
+import { pinText } from './parts.js';
 import { onSegment, key } from './geom.js';
 
 /** Natural order for Reference designators: C2 < R1 < R2 < R10. */
@@ -32,7 +33,8 @@ function sheetPins(project, sheet) {
     const comp = project.components[sym.componentId];
     if (!comp) continue;
     for (const { pin, at } of pinPositions(project, sym)) {
-      out.push({ at, ref: comp.ref, pin: pin.number, pad: padForPin(project, comp, pin.number), componentId: comp.id, symbolId: sym.id });
+      // a Pin is known by its key ("A.GND"); its Pads are where its Footprint variant connects it
+      out.push({ at, ref: comp.ref, pin: pin.key, pinName: pinText(pin.name), pad: pin.pads[0] ?? null, pads: pin.pads, componentId: comp.id, symbolId: sym.id });
     }
   }
   return out;
@@ -100,13 +102,13 @@ export function buildNetlist(project) {
   const nets = [];
   const unconnected = [];
   for (const [r, g] of groups) {
-    const ps = g.pins.map(({ ref, pin, pad, componentId }) => ({ ref, pin, pad, componentId }))
-      .sort((a, b) => compareRefs(a.ref, b.ref) || compareRefs(a.pin, b.pin));
+    const ps = g.pins.map(({ ref, pin, pinName, pad, pads, componentId }) => ({ ref, pin, pinName, pad, pads, componentId }))
+      .sort((a, b) => compareRefs(a.ref, b.ref) || compareRefs(a.pad ?? a.pin, b.pad ?? b.pin));
     const ls = groupLabels.get(r) || [];
     if (ps.length < 2 && !g.wired && !ls.length) { unconnected.push(...ps); continue; }
     const first = ps[0];
     const names = netNames(ls, rank);
-    const net = { name: names[0]?.spelling || `Net-(${first.ref}-Pad${first.pad})`, pins: ps };
+    const net = { name: names[0]?.spelling || (first.pad != null ? `Net-(${first.ref}-Pad${first.pad})` : `Net-(${first.ref}-${first.pinName})`), pins: ps };
     if (names.length > 1) net.conflict = names.map((n) => n.spelling); // two different names on one Net: an ERC error (#11)
     if (names[0]?.spellings.length > 1) net.spellings = names[0].spellings; // one name, mixed case: an ERC warning (ADR-0013)
     if (names[0] && names[0].rank === 2) net.sheet = sheetName.get(names[0].labels[0].id);
@@ -120,8 +122,8 @@ export function buildNetlist(project) {
   for (const n of nets) count.set(low(n), (count.get(low(n)) || 0) + 1);
   for (const n of nets) if (count.get(low(n)) > 1 && n.sheet) n.name = `${n.sheet}/${n.name}`;
   for (const n of nets) delete n.sheet;
-  nets.sort((a, b) => compareRefs(a.pins[0].ref, b.pins[0].ref) || compareRefs(a.pins[0].pad, b.pins[0].pad));
-  unconnected.sort((a, b) => compareRefs(a.ref, b.ref) || compareRefs(a.pin, b.pin));
+  nets.sort((a, b) => compareRefs(a.pins[0].ref, b.pins[0].ref) || compareRefs(a.pins[0].pad ?? a.pins[0].pin, b.pins[0].pad ?? b.pins[0].pin));
+  unconnected.sort((a, b) => compareRefs(a.ref, b.ref) || compareRefs(a.pad ?? a.pin, b.pad ?? b.pin));
   return { nets, unconnected };
 }
 
@@ -187,7 +189,7 @@ export function junctions(project, sheet) {
 
 /**
  * Pins with something attached: a Wire end or run touching the Pin tip, or another Pin at the
- * same point. Returns a Set of `${symbolId}:${pinNumber}`. Drawing only (connected Pins take the
+ * same point. Returns a Set of `${symbolId}:${pin key}` ("A.GND"). Drawing only (connected Pins take the
  * Wire colour); connectivity itself comes from buildNetlist.
  */
 export function connectedPins(project, sheet) {
@@ -197,7 +199,7 @@ export function connectedPins(project, sheet) {
     for (const { pin, at } of pinPositions(project, sym)) {
       const k = key(at);
       if (!tips.has(k)) tips.set(k, []);
-      tips.get(k).push(`${sym.id}:${pin.number}`);
+      tips.get(k).push(`${sym.id}:${pin.key}`);
     }
   }
   for (const [k, ids] of tips) {
@@ -225,3 +227,8 @@ export function wireCrossings(sheet) {
   }
   return out;
 }
+
+/** How a netlist Pin is shown: "U1.4" (its Pads), or "U1.GND" (its name, with no Pad). */
+export const netPinText = (x) => `${x.ref}.${x.pads?.length ? x.pads.join(',') : x.pinName ?? x.pin}`;
+/** Its tooltip: the Pin's name and Pads. */
+export const netPinTitle = (x) => `${x.ref} pin ${x.pinName ?? x.pin}${x.pads?.length ? ` → pad ${x.pads.join(', ')}` : ' (no pad)'}`;

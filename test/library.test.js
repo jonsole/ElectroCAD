@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chip, pinHeader, soic, dip, sot23, sot223, qfn, allFootprints, CHIP_SIZES } from '../src/renderer/library/footprints.js';
-import { STARTER_LIBRARY, CATEGORIES, RESISTOR, LM358, HC00, AMS1117, CONNECTORS } from '../src/renderer/library/starter.js';
-import { newProject, footprintOf, padForPin } from '../src/renderer/core/project.js';
+import { STARTER_LIBRARY, BUILTIN_LIBRARY, CATEGORIES, RESISTOR, LM358, HC00, AMS1117, CONNECTORS } from '../src/renderer/library/starter.js';
+import { librarySource, connectStatus, partMakeupProblems } from '../src/renderer/core/parts.js';
+import { newProject, footprintOf, pinPads } from '../src/renderer/core/project.js';
 import { placeSymbol } from '../src/renderer/core/schematic.js';
 import { mm } from '../src/renderer/core/units.js';
 
@@ -59,28 +60,31 @@ test('the starter Library: every Part in a category, Pins on the grid, every Pin
   assert.equal(new Set(ids).size, ids.length);
   for (const part of STARTER_LIBRARY) {
     assert.ok(CATEGORIES.includes(part.category), part.name);
-    assert.ok(Object.keys(part.footprints).length, part.name);
-    const pins = part.units.flatMap((u) => u.pins);
-    for (const [fpId, fp] of Object.entries(part.footprints)) {
-      const pads = new Set(fp.pads.map((p) => p.number));
-      for (const pin of pins) assert.ok(pads.has(part.pinMap?.[fpId]?.[pin.number] ?? pin.number), `${part.name} pin ${pin.number} on ${fpId}`);
-      assert.equal(new Set(pins.map((x) => x.number)).size, pads.size, `${part.name} on ${fpId}: every Pad has a Pin`);
+    assert.ok(part.footprints.length, part.name);
+    const src = librarySource(BUILTIN_LIBRARY);
+    assert.deepEqual(partMakeupProblems(src, part), [], part.name);
+    for (const v of part.footprints) {
+      const st = connectStatus(src, part, v);
+      assert.equal(st.connected, st.total, `${part.name} on ${v.name}: every Pin has a Pad`);
+      assert.deepEqual(st.pads, [], `${part.name} on ${v.name}: every Pad has a Pin`);
     }
   }
+  assert.equal(new Set(LM358.units.map((u) => BUILTIN_LIBRARY.parts.lm358.units.find((x) => x.name === u.name).symbol)).size, 2, 'the two op-amps share one Symbol');
   assert.equal(CONNECTORS.length, 19);
   assert.deepEqual([LM358, HC00].map((p) => p.units.length), [3, 5], 'multi-Unit ICs carry a power Unit');
   assert.ok(AMS1117.units[0].pins.some((p) => p.type === 'power_out'));
 });
 
-test('a dropped Component gets the chosen Footprint: Preferred by key, or any other into the table', () => {
+test('a dropped Component gets the chosen Footprint: a variant by id, or any other as a new variant', () => {
   const p = newProject(); const s = p.schematic.sheets[0];
   const a = placeSymbol(p, s, RESISTOR, [0, 0]);
-  assert.deepEqual(a.comp.footprint, { fpId: 'R_0805' }, 'default: the first Preferred footprint');
-  const b = placeSymbol(p, s, RESISTOR, [0, 0], { footprint: { fpId: 'R_0402' } });
+  assert.deepEqual(a.comp.footprint, { variant: 'R_0805' }, 'default: the first variant');
+  const b = placeSymbol(p, s, RESISTOR, [0, 0], { footprint: { variant: 'R_0402' } });
   assert.equal(footprintOf(p, b.comp).name, 'R_0402_1005Metric');
   const c = placeSymbol(p, s, RESISTOR, [0, 0], { footprint: { library: 'builtin', footprint: soic(8) } });
-  assert.deepEqual(c.comp.footprint, { fpKey: 'builtin/SOIC-8_3.9x4.9mm_P1.27mm' });
-  assert.equal(padForPin(p, c.comp, '2'), '2');
+  assert.deepEqual(c.comp.footprint, { variant: 'SOIC-8_3.9x4.9mm_P1.27mm' });
+  assert.ok(p.footprints['builtin/SOIC-8_3.9x4.9mm_P1.27mm']);
+  assert.equal(pinPads(p, c.comp, 'A.2')[0], '2');
 });
 
 import { groupParts, groupOf, searchParts } from '../src/renderer/library/starter.js';

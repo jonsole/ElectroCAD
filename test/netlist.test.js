@@ -7,8 +7,8 @@ import { RESISTOR, CAPACITOR, LED } from '../src/renderer/library/mini.js';
 import { mm, SCH_GRID as G } from '../src/renderer/core/units.js';
 
 const pinAt = (p, sym, number) => pinPositions(p, sym).find((x) => x.pin.number === number).at;
-const netOf = (nl, ref, pin) => nl.nets.find((n) => n.pins.some((x) => x.ref === ref && x.pin === pin));
-const names = (net) => net.pins.map((x) => `${x.ref}.${x.pin}`).sort();
+const netOf = (nl, ref, pin) => nl.nets.find((n) => n.pins.some((x) => x.ref === ref && x.pad === pin));
+const names = (net) => net.pins.map((x) => `${x.ref}.${x.pad}`).sort();
 
 function series() {
   const p = newProject();
@@ -25,7 +25,7 @@ test('two resistors in series share one Net, named after the lowest Reference de
   assert.equal(nl.nets.length, 1);
   assert.deepEqual(names(nl.nets[0]), ['R1.2', 'R2.1']);
   assert.equal(nl.nets[0].name, 'Net-(R1-Pad2)');
-  assert.deepEqual(nl.unconnected.map((x) => `${x.ref}.${x.pin}`), ['R1.1', 'R2.2']);
+  assert.deepEqual(nl.unconnected.map((x) => `${x.ref}.${x.pad}`), ['R1.1', 'R2.2']);
 });
 
 test('a Wire may bend: an L-shaped wire still joins its ends', () => {
@@ -171,11 +171,11 @@ import { connectedPins, wireCrossings } from '../src/renderer/core/netlist.js';
 test('connected Pins: a Wire on the tip, or another Pin, counts; a bare Pin does not', () => {
   const { p, s, r1, r2 } = series();
   const c = connectedPins(p, s);
-  assert.ok(c.has(`${r1.id}:2`) && c.has(`${r2.id}:1`));
-  assert.ok(!c.has(`${r1.id}:1`) && !c.has(`${r2.id}:2`));
+  assert.ok(c.has(`${r1.id}:A.2`) && c.has(`${r2.id}:A.1`));
+  assert.ok(!c.has(`${r1.id}:A.1`) && !c.has(`${r2.id}:A.2`));
   // pin-to-pin with no wire
   const r3 = placeSymbol(p, s, RESISTOR, [pinAt(p, r2, '2')[0] + mm(5.08), mm(25.4)]).sym;
-  assert.ok(connectedPins(p, s).has(`${r3.id}:1`) && connectedPins(p, s).has(`${r2.id}:2`));
+  assert.ok(connectedPins(p, s).has(`${r3.id}:A.1`) && connectedPins(p, s).has(`${r2.id}:A.2`));
 });
 
 test('crossings: a plain crossing is found, T-joins and corners are not', () => {

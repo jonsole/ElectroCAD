@@ -43,13 +43,13 @@ function crossing() {
 test('a wire ending on a bus joins the bus by name only, not a wire crossing it there', () => {
   const { p, s, r1, r2, X } = crossing();
   const nl = buildNetlist(p);
-  const netOf = (y, n) => nl.nets.find((x) => x.pins.some((q) => q.componentId === y.componentId && q.pin === n));
+  const netOf = (y, n) => nl.nets.find((x) => x.pins.some((q) => q.componentId === y.componentId && q.pad === n));
   assert.notEqual(netOf(r1, '1'), netOf(r2, '1'));
   assert.ok(!junctions(p, s).some((j) => j[0] === X[0] && j[1] === X[1]), 'no junction dot there');
   // without the bus, the end landing on R2's wire joins it
   s.busses = [];
   const nl2 = buildNetlist(p);
-  const n2 = (y, n) => nl2.nets.find((x) => x.pins.some((q) => q.componentId === y.componentId && q.pin === n));
+  const n2 = (y, n) => nl2.nets.find((x) => x.pins.some((q) => q.componentId === y.componentId && q.pad === n));
   assert.equal(n2(r1, '1'), n2(r2, '1'));
 });
 

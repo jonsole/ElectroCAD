@@ -4,6 +4,8 @@ import { APP_NAME, LOGO_SVG } from './brand.js';
 import { h, button, icon, modal, popupMenu, toast } from './ui/dom.js';
 import { platform } from './platform.js';
 import { parseLibrary, serializeLibrary } from './core/library.js';
+import { bindLibrary } from './core/parts.js';
+import { allFootprints } from './library/footprints.js';
 import { HIGHLIGHT_STYLES, DEFAULT_HIGHLIGHT } from './view/highlight.js';
 import { probeKey, probeIsEmpty } from './core/probe.js';
 import { openPrintDialog } from './print/dialog.js';
@@ -195,11 +197,15 @@ export class App {
     return out.sort((a, b) => a.name.localeCompare(b.name));
   }
 
+  /** Every Footprint to choose from, with its Library: [{ library, footprint }] (the user's first, then the built-in ones). */
+  footprintPool() { return [...this.libraries.flatMap((l) => Object.values(l.footprints || {}).map((footprint) => ({ library: l.id, footprint }))), ...(this._builtinFp ||= allFootprints()).map((footprint) => ({ library: 'builtin', footprint }))]; }
+
   /** Every Part in the user's Libraries (for the Schematic's picker). */
   userParts() { return this.libraries.flatMap((l) => Object.values(l.parts)); }
 
   async saveLibrary(lib) {
     if (!this.libraries.includes(lib)) { this.libraries.push(lib); this.libraries.sort((a, b) => a.name.localeCompare(b.name)); }
+    bindLibrary(lib); // its Parts know where their Symbols and Footprints are (#111)
     await platform.libraries.save(lib.id, serializeLibrary(lib));
     this.workspace('schematic')?.editor?.librariesChanged?.();
   }

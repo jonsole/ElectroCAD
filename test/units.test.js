@@ -59,9 +59,10 @@ test('every Unit\'s Pins map onto the one Footprint\'s Pads in the Netlist', () 
   // A's output (pin 1) to D's + input (pin 12); the power Unit's V+ (4) to C's output (8)
   addWire(p, s, [pin(u[0], '1'), [pin(u[0], '1')[0], G * 30], [pin(u[3], '12')[0], G * 30], pin(u[3], '12')]);
   addWire(p, s, [pin(u[4], '4'), [pin(u[4], '4')[0], G * 8], [pin(u[2], '8')[0], G * 8], pin(u[2], '8')]);
+  // Pins are known by Unit and name; their Pads come from the Footprint variant
   const nets = buildNetlist(p).nets.map((n) => n.pins.map((x) => `${x.ref}.${x.pin}>${x.pad}`).join(' '));
-  assert.ok(nets.includes('U1.1>1 U1.12>12'), nets.join(' | '));
-  assert.ok(nets.includes('U1.4>4 U1.8>8'), nets.join(' | '));
+  assert.ok(nets.includes('U1.A.OUT>1 U1.D.+>12'), nets.join(' | '));
+  assert.ok(nets.includes('U1.E.V+>4 U1.C.OUT>8'), nets.join(' | '));
   assert.equal(new Set(buildNetlist(p).unconnected.map((x) => x.componentId)).size, 1, 'one Component, one Footprint');
 });
 

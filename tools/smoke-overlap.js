@@ -11,7 +11,7 @@ const canvas = ws.view.canvas;
 const G = 1270000;
 const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 // the part with the biggest body
-const sized = ed.parts.map((p) => { const ys = p.units[0].pins.map((q) => q.at[1]); return { p, h: Math.max(...ys) - Math.min(...ys) }; }).sort((a, b) => b.h - a.h);
+const sized = ed.parts.map((p) => { const ys = window.electrocadLib.parts.partUnit(p, 0).pins.map((q) => q.at[1]); return { p, h: Math.max(...ys) - Math.min(...ys) }; }).sort((a, b) => b.h - a.h);
 const part = sized[0].p;
 ed.beginPlace(part); ed.placing.at = [60 * G, 40 * G]; const { sym } = ed.commitPlace(); ed.endPlace();
 const b = S.symbolBounds(app.project, sym);

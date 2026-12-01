@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { newProject, pinPositions, footprintRef } from '../src/renderer/core/project.js';
+import { newProject, pinPositions, footprintChoice } from '../src/renderer/core/project.js';
 import { placeSymbol, addWire, addLabel, toggleNoConnect, moveSelection, deleteItems, copySelection, pasteClip, unitSuggestion } from '../src/renderer/core/schematic.js';
 import { runErc, filterViolations } from '../src/renderer/core/erc.js';
 import { estimateWidth } from '../src/renderer/core/fields.js';
@@ -113,10 +113,10 @@ test('a Pin with no Pad on the Footprint is an error; no Footprint is a warning'
   const { p, s } = setup();
   const { comp, sym } = placeSymbol(p, s, RESISTOR, [G * 10, G * 10]);
   toggleNoConnect(p, s, pin(p, sym, '1')); toggleNoConnect(p, s, pin(p, sym, '2'));
-  comp.footprint = footprintRef(p, { library: 'mine', footprint: { name: 'One_pad', pads: [{ number: '1', at: [0, 0], shape: 'rect', size: [G, G], layers: ['F.Cu'] }] } });
+  comp.footprint = footprintChoice(p, comp.partId, { library: 'mine', footprint: { name: 'One_pad', pads: [{ number: '1', at: [0, 0], shape: 'rect', size: [G, G], layers: ['F.Cu'] }] } });
   const v = runErc(p);
   assert.deepEqual(v.filter((x) => x.severity !== 'info').map((x) => x.rule), ['pin-without-pad']);
-  assert.match(v[0].message, /R1 pin 2 has no pad 2 on One_pad/);
+  assert.match(v[0].message, /R1 pin 2 isn't connected to a pad of One_pad/);
   comp.footprint = null;
   assert.deepEqual(rules(p), ['warning:no-footprint']);
 });

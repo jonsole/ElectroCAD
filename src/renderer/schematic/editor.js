@@ -7,7 +7,7 @@ import { later } from '../workspaces/workspace.js';
 import { STARTER_LIBRARY, CATEGORIES, searchParts, groupParts } from '../library/starter.js';
 import { allFootprints } from '../library/footprints.js';
 import { addDrawing, toggleNoConnect, hitNoConnect, placedUnits, unitSuggestion, nextUnplacedUnit, unitLetter, placeSymbol, rotateSymbols, mirrorSymbols, setSymbolsLocked, deleteItems, symbolBounds, hitSymbol, addWire, addBus, addLabel, addSheet, renameSheet, moveSheet, deleteSheet, validateSheetName, hitWire, preferredAxis, routeWire, moveSelection, copySelection, pasteClip, itemsInRect, itemsBounds, cleanupWires } from '../core/schematic.js';
-import { buildNetlist } from '../core/netlist.js';
+import { buildNetlist, netPinText, netPinTitle } from '../core/netlist.js';
 import { runErc, filterViolations } from '../core/erc.js';
 import { shapeHandles, hitHandle, dragHandle, snapPoint } from '../core/handles.js';
 import { drawHandles, drawSnapMark } from '../view/handles.js';
@@ -21,6 +21,8 @@ import { highlight, screenBox, revealBox } from '../view/highlight.js';
 import { probeFromSchematic, schematicTargets, sheetForProbe } from '../core/probe.js';
 import { hitDrawing, drawingDefaults, paperRect, titleBlockLayout, PAPER_SIZES, TITLE_FIELDS, LINE_STYLES } from '../core/drawings.js';
 import { pinPositions, nextRef, partOf } from '../core/project.js';
+import { librarySource, libraryOf, projectSource, variantsOf } from '../core/parts.js';
+import { isPowerUnit } from '../core/library.js';
 import { onSegment, eq } from '../core/geom.js';
 import { hitBus, busAt } from '../core/bus.js';
 import { SCH_GRID, mm } from '../core/units.js';
@@ -66,7 +68,7 @@ const DETAIL_COLS = [
   { key: 'category', label: 'Category', get: (p) => p.category || '' },
   { key: 'value', label: 'Value', get: (p) => p.defaultValue || '' },
   { key: 'units', label: 'Units', short: 'Units', get: (p) => p.units.length },
-  { key: 'footprints', label: 'Footprints', short: 'Fp', get: (p) => Object.keys(p.footprints || {}).length },
+  { key: 'footprints', label: 'Footprints', short: 'Fp', get: (p) => variantsOf(p).length },
 ];
 const readPref = (k, d) => { try { return localStorage.getItem(k) || d; } catch { return d; } };
 const writePref = (k, v) => { try { localStorage.setItem(k, v); } catch { /* private window */ } };
@@ -425,9 +427,9 @@ export class SchematicEditor {
 
   /**
    * The footprint row under the tiles: for the hovered tile (or the last one clicked or dragged),
-   * its Preferred footprints as chips, smallest first, with a pad preview on hover, then
-   * "Other…" for any Footprint (identity Pin map). The chosen one goes on the next dropped
-   * Component and is remembered per Part.
+   * its Footprint variants as chips, smallest first, with a pad preview on hover, then "Other…"
+   * for any Footprint (a new variant, connected like the first). The chosen one goes on the next
+   * dropped Component and is remembered per Part.
    */
   renderFootprintRow() {
     const row = this.fpRow;
@@ -436,18 +438,20 @@ export class SchematicEditor {
     const part = this.fpHover || this.fpPart;
     if (!part) { row.replaceChildren(h('div', { class: 'fp-row-note' }, 'Footprint: pick a part to choose its footprint.')); return; }
     const choice = this.fpChoice.get(part.id);
-    const ids = Object.keys(part.footprints || {});
-    const current = choice ? (choice.fpId || `other:${choice.footprint.name}`) : ids[0];
-    const chips = ids.sort((a, b) => fpOrder(a) - fpOrder(b) || a.localeCompare(b)).map((fpId) => {
-      const fp = part.footprints[fpId];
+    const src = librarySource(libraryOf(part));
+    const vs = variantsOf(part).filter((v) => src.footprint(v.footprint));
+    const ids = vs.map((v) => v.id);
+    const current = choice ? (choice.variant || `other:${choice.footprint.name}`) : ids[0];
+    const chips = [...vs].sort((a, b) => fpOrder(a.id) - fpOrder(b.id) || a.id.localeCompare(b.id)).map((v) => {
+      const fp = src.footprint(v.footprint), fpId = v.id;
       const b = h('button', { class: 'fp-chip' + (current === fpId ? ' on' : ''), type: 'button', title: fp.name, dataset: { fp: fpId } }, shortFpLabel(fpId, fp));
-      b.addEventListener('click', () => this._chooseFootprint(part, ids[0] === fpId && !choice ? null : { fpId }));
+      b.addEventListener('click', () => this._chooseFootprint(part, ids[0] === fpId && !choice ? null : { variant: fpId }));
       b.addEventListener('pointerenter', () => this._fpPreview(b, fp));
       b.addEventListener('pointerleave', () => this._fpPreview(null));
       return b;
     });
-    const other = choice && !choice.fpId ? choice.footprint : null;
-    const otherBtn = h('button', { class: 'fp-chip fp-other' + (other ? ' on' : ''), type: 'button', title: other ? `${other.name} (any Footprint: Pin n to Pad n)` : 'Any other Footprint (Pin n goes to Pad n)' }, other ? shortFpLabel('', other) : 'Other…');
+    const other = choice && !choice.variant ? choice.footprint : null;
+    const otherBtn = h('button', { class: 'fp-chip fp-other' + (other ? ' on' : ''), type: 'button', title: other ? `${other.name} (another Footprint: its pins go to the same pad numbers as the first footprint's)` : 'Another Footprint (its pins go to the same pad numbers as the first footprint\'s)' }, other ? shortFpLabel('', other) : 'Other…');
     otherBtn.addEventListener('click', () => this._otherFootprint(part, otherBtn));
     if (other) { otherBtn.addEventListener('pointerenter', () => this._fpPreview(otherBtn, other)); otherBtn.addEventListener('pointerleave', () => this._fpPreview(null)); }
     row.replaceChildren(
@@ -485,10 +489,10 @@ export class SchematicEditor {
     const outside = (e) => { if (!pop.contains(e.target)) close(); };
     const render = () => {
       const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
-      const found = this.allFootprints().filter((f) => words.every((w) => f.name.toLowerCase().includes(w))).slice(0, 80);
-      list.replaceChildren(...found.map((f) => {
+      const found = this.app.footprintPool().filter(({ footprint: f }) => words.every((w) => f.name.toLowerCase().includes(w))).slice(0, 80);
+      list.replaceChildren(...found.map(({ library, footprint: f }) => {
         const b = h('button', { class: 'menu-item', type: 'button', role: 'option' }, h('span', { class: 'menu-label' }, f.name));
-        b.addEventListener('click', () => { this._chooseFootprint(part, { library: 'builtin', footprint: f }); close(); });
+        b.addEventListener('click', () => { this._chooseFootprint(part, { library, footprint: f }); close(); });
         b.addEventListener('pointerenter', () => this._fpPreview(pop, f));
         return b;
       }), found.length ? '' : h('div', { class: 'side-empty' }, 'No footprints match.'));
@@ -622,7 +626,7 @@ export class SchematicEditor {
     }
     else if (this.placing) text = `Placing ${this.placing.part.units.length > 1 ? `${this._placingName(this.placing)} (${this.placing.part.name})` : this.placing.part.name}: ${this.placing.drag ? 'release on the sheet to place' : 'click to place, keep clicking for more'} · R rotate · X mirror · Esc ${this.placing.drag ? 'cancel' : 'stop'}`;
     else if (this.selection.size) {
-      const refs = this.sheet.symbols.filter((y) => this.selection.has(y.id)).map((y) => { const c = this.project.components[y.componentId]; return c ? c.ref + unitLetter(partOf(this.project, c), y.unit) : ''; });
+      const refs = this.sheet.symbols.filter((y) => this.selection.has(y.id)).map((y) => { const c = this.project.components[y.componentId]; return c ? c.ref + unitLetter(partOf(this.project, c), y.unit, projectSource(this.project)) : ''; });
       const nw = this.sheet.wires.filter((w) => this.selection.has(w.id)).length;
       const labels = (this.sheet.labels || []).filter((l) => this.selection.has(l.id)).map((l) => l.net);
       const nnc = (this.sheet.noConnects || []).filter((n) => this.selection.has(n.id)).length;
@@ -1024,7 +1028,7 @@ export class SchematicEditor {
   _placingName(pl) {
     const comp = pl.componentId && this.project.components[pl.componentId];
     if (!comp && pl.part.units.length < 2) return pl.part.prefix + '?';
-    return `${comp ? comp.ref : nextRef(this.project, pl.part.prefix)}${unitLetter(pl.part, pl.unit)}`;
+    return `${comp ? comp.ref : nextRef(this.project, pl.part.prefix)}${unitLetter(pl.part, pl.unit, librarySource(libraryOf(pl.part)))}`;
   }
 
   /**
@@ -1041,13 +1045,14 @@ export class SchematicEditor {
     const placed = comp ? placedUnits(this.project, comp.id) : new Set();
     const choose = (componentId, unit) => { Object.assign(pl, { componentId, unit }); this.refresh(); };
     const newRef = nextRef(this.project, pl.part.prefix);
+    const lsrc = librarySource(libraryOf(pl.part));
     el.replaceChildren(
       h('span', { class: 'us-ref' }, comp ? comp.ref : newRef),
       ...pl.part.units.map((u, i) => h('button', {
         class: 'us-unit' + (i === pl.unit ? ' on' : ''), type: 'button', disabled: placed.has(i),
-        title: placed.has(i) ? `${comp.ref}${unitLetter(pl.part, i)} is already placed` : `Place ${comp ? comp.ref : newRef}${unitLetter(pl.part, i)}${u.pins.some((x) => x.type === 'power_in') && u.pins.every((x) => x.type === 'power_in') ? ' (power)' : ''}`,
+        title: placed.has(i) ? `${comp.ref}${unitLetter(pl.part, i, lsrc)} is already placed` : `Place ${comp ? comp.ref : newRef}${unitLetter(pl.part, i, lsrc)}${isPowerUnit(u, lsrc) ? ' (power)' : ''}`,
         onClick: () => choose(pl.componentId, i),
-      }, unitLetter(pl.part, i))),
+      }, unitLetter(pl.part, i, lsrc))),
       h('span', { class: 'us-sep' }),
       h('button', { class: 'us-new' + (!comp ? ' on' : ''), type: 'button', title: `Start a new ${pl.part.name}`, onClick: () => choose(null, 0) }, `New ${newRef}`));
   }
@@ -1529,7 +1534,7 @@ export class SchematicEditor {
     el.style.display = this.netlistOpen ? '' : 'none';
     if (!this.netlistOpen) return;
     const nl = buildNetlist(this.project);
-    const pin = (x) => h('span', { class: 'nl-pin', title: `${x.ref} pin ${x.pin} → pad ${x.pad}` }, `${x.ref}.${x.pin}`);
+    const pin = (x) => h('span', { class: 'nl-pin', title: netPinTitle(x) }, netPinText(x));
     el.replaceChildren(
       cardHead({ icon: 'netlist', title: 'Netlist', sub: `${nl.nets.length} net${nl.nets.length === 1 ? '' : 's'}`, onClose: () => this.toggleNetlist(false), closeTitle: 'Close (the Netlist button on the toolbar opens it again)' }),
       h('div', { class: 'fp-body' },

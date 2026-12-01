@@ -1,6 +1,6 @@
 {
  "format": "electrocad",
- "version": 8,
+ "version": 9,
  "id": "p1",
  "name": "LED indicator",
  "parts": {
@@ -18,180 +18,96 @@
    "units": [
     {
      "name": "A",
-     "hidePinNumbers": true,
-     "hidePinNames": true,
-     "graphics": [
-      {
-       "type": "line",
-       "pts": [[-508000, -2032000], [-508000, 2032000]],
-       "width": 2
-      },
-      {
-       "type": "line",
-       "pts": [[508000, -2032000], [508000, 2032000]],
-       "width": 2
-      }
-     ],
-     "pins": [
-      {
-       "number": "1",
-       "name": "~",
-       "at": [-3810000, 0],
-       "dir": "R",
-       "length": 3302000,
-       "type": "passive"
-      },
-      {
-       "number": "2",
-       "name": "~",
-       "at": [3810000, 0],
-       "dir": "L",
-       "length": 3302000,
-       "type": "passive"
-      }
-     ]
+     "symbol": "builtin/Capacitor"
     }
    ],
-   "footprints": {
-    "C_0805": {
-     "name": "C_0805_2012Metric",
-     "pads": [
+   "footprints": [
+    {
+     "id": "C_0805",
+     "name": "0805",
+     "footprint": "builtin/C_0805_2012Metric",
+     "connect": [
       {
-       "number": "1",
-       "at": [-912500, 0],
-       "shape": "roundrect",
-       "size": [1025000, 1400000],
-       "layers": ["F.Cu", "F.Paste", "F.Mask"]
+       "unit": "A",
+       "pin": "1",
+       "pads": ["1"]
       },
       {
-       "number": "2",
-       "at": [912500, 0],
-       "shape": "roundrect",
-       "size": [1025000, 1400000],
-       "layers": ["F.Cu", "F.Paste", "F.Mask"]
-      }
-     ],
-     "graphics": [
-      {
-       "type": "rect",
-       "layer": "F.CrtYd",
-       "a": [-1670000, -950000],
-       "b": [1680000, 950000]
+       "unit": "A",
+       "pin": "2",
+       "pads": ["2"]
       }
      ]
     },
-    "C_0402": {
-     "name": "C_0402_1005Metric",
-     "pads": [
+    {
+     "id": "C_0402",
+     "name": "0402",
+     "footprint": "builtin/C_0402_1005Metric",
+     "connect": [
       {
-       "number": "1",
-       "at": [-510000, 0],
-       "shape": "roundrect",
-       "size": [540000, 640000],
-       "layers": ["F.Cu", "F.Paste", "F.Mask"]
+       "unit": "A",
+       "pin": "1",
+       "pads": ["1"]
       },
       {
-       "number": "2",
-       "at": [510000, 0],
-       "shape": "roundrect",
-       "size": [540000, 640000],
-       "layers": ["F.Cu", "F.Paste", "F.Mask"]
-      }
-     ],
-     "graphics": [
-      {
-       "type": "rect",
-       "layer": "F.CrtYd",
-       "a": [-1030000, -570000],
-       "b": [1030000, 570000]
+       "unit": "A",
+       "pin": "2",
+       "pads": ["2"]
       }
      ]
     },
-    "C_0603": {
-     "name": "C_0603_1608Metric",
-     "pads": [
+    {
+     "id": "C_0603",
+     "name": "0603",
+     "footprint": "builtin/C_0603_1608Metric",
+     "connect": [
       {
-       "number": "1",
-       "at": [-825000, 0],
-       "shape": "roundrect",
-       "size": [800000, 950000],
-       "layers": ["F.Cu", "F.Paste", "F.Mask"]
+       "unit": "A",
+       "pin": "1",
+       "pads": ["1"]
       },
       {
-       "number": "2",
-       "at": [825000, 0],
-       "shape": "roundrect",
-       "size": [800000, 950000],
-       "layers": ["F.Cu", "F.Paste", "F.Mask"]
-      }
-     ],
-     "graphics": [
-      {
-       "type": "rect",
-       "layer": "F.CrtYd",
-       "a": [-1470000, -720000],
-       "b": [1480000, 730000]
+       "unit": "A",
+       "pin": "2",
+       "pads": ["2"]
       }
      ]
     },
-    "C_1206": {
-     "name": "C_1206_3216Metric",
-     "pads": [
+    {
+     "id": "C_1206",
+     "name": "1206",
+     "footprint": "builtin/C_1206_3216Metric",
+     "connect": [
       {
-       "number": "1",
-       "at": [-1462500, 0],
-       "shape": "roundrect",
-       "size": [1125000, 1750000],
-       "layers": ["F.Cu", "F.Paste", "F.Mask"]
+       "unit": "A",
+       "pin": "1",
+       "pads": ["1"]
       },
       {
-       "number": "2",
-       "at": [1462500, 0],
-       "shape": "roundrect",
-       "size": [1125000, 1750000],
-       "layers": ["F.Cu", "F.Paste", "F.Mask"]
-      }
-     ],
-     "graphics": [
-      {
-       "type": "rect",
-       "layer": "F.CrtYd",
-       "a": [-2270000, -1120000],
-       "b": [2280000, 1130000]
+       "unit": "A",
+       "pin": "2",
+       "pads": ["2"]
       }
      ]
     },
-    "C_THT": {
-     "name": "C_Disc_D5.0mm_W2.5mm_P5.00mm",
-     "pads": [
+    {
+     "id": "C_THT",
+     "name": "THT",
+     "footprint": "builtin/C_Disc_D5.0mm_W2.5mm_P5.00mm",
+     "connect": [
       {
-       "number": "1",
-       "at": [-2500000, 0],
-       "shape": "rect",
-       "size": [1600000, 1600000],
-       "drill": 800000,
-       "layers": ["*.Cu", "*.Mask"]
+       "unit": "A",
+       "pin": "1",
+       "pads": ["1"]
       },
       {
-       "number": "2",
-       "at": [2500000, 0],
-       "shape": "circle",
-       "size": [1600000, 1600000],
-       "drill": 800000,
-       "layers": ["*.Cu", "*.Mask"]
-      }
-     ],
-     "graphics": [
-      {
-       "type": "rect",
-       "layer": "F.CrtYd",
-       "a": [-3550000, -1050000],
-       "b": [3550000, 1050000]
+       "unit": "A",
+       "pin": "2",
+       "pads": ["2"]
       }
      ]
     }
-   },
-   "pinMap": {}
+   ]
   },
   "builtin/resistor@1": {
    "id": "builtin/resistor@1",
@@ -207,176 +123,96 @@
    "units": [
     {
      "name": "A",
-     "hidePinNumbers": true,
-     "hidePinNames": true,
-     "graphics": [
-      {
-       "type": "rect",
-       "a": [-2540000, -1016000],
-       "b": [2540000, 1016000],
-       "fill": "background"
-      }
-     ],
-     "pins": [
-      {
-       "number": "1",
-       "name": "~",
-       "at": [-5080000, 0],
-       "dir": "R",
-       "length": 2540000,
-       "type": "passive"
-      },
-      {
-       "number": "2",
-       "name": "~",
-       "at": [5080000, 0],
-       "dir": "L",
-       "length": 2540000,
-       "type": "passive"
-      }
-     ]
+     "symbol": "builtin/Resistor"
     }
    ],
-   "footprints": {
-    "R_0805": {
-     "name": "R_0805_2012Metric",
-     "pads": [
+   "footprints": [
+    {
+     "id": "R_0805",
+     "name": "0805",
+     "footprint": "builtin/R_0805_2012Metric",
+     "connect": [
       {
-       "number": "1",
-       "at": [-912500, 0],
-       "shape": "roundrect",
-       "size": [1025000, 1400000],
-       "layers": ["F.Cu", "F.Paste", "F.Mask"]
+       "unit": "A",
+       "pin": "1",
+       "pads": ["1"]
       },
       {
-       "number": "2",
-       "at": [912500, 0],
-       "shape": "roundrect",
-       "size": [1025000, 1400000],
-       "layers": ["F.Cu", "F.Paste", "F.Mask"]
-      }
-     ],
-     "graphics": [
-      {
-       "type": "rect",
-       "layer": "F.CrtYd",
-       "a": [-1670000, -950000],
-       "b": [1680000, 950000]
+       "unit": "A",
+       "pin": "2",
+       "pads": ["2"]
       }
      ]
     },
-    "R_0402": {
-     "name": "R_0402_1005Metric",
-     "pads": [
+    {
+     "id": "R_0402",
+     "name": "0402",
+     "footprint": "builtin/R_0402_1005Metric",
+     "connect": [
       {
-       "number": "1",
-       "at": [-510000, 0],
-       "shape": "roundrect",
-       "size": [540000, 640000],
-       "layers": ["F.Cu", "F.Paste", "F.Mask"]
+       "unit": "A",
+       "pin": "1",
+       "pads": ["1"]
       },
       {
-       "number": "2",
-       "at": [510000, 0],
-       "shape": "roundrect",
-       "size": [540000, 640000],
-       "layers": ["F.Cu", "F.Paste", "F.Mask"]
-      }
-     ],
-     "graphics": [
-      {
-       "type": "rect",
-       "layer": "F.CrtYd",
-       "a": [-1030000, -570000],
-       "b": [1030000, 570000]
+       "unit": "A",
+       "pin": "2",
+       "pads": ["2"]
       }
      ]
     },
-    "R_0603": {
-     "name": "R_0603_1608Metric",
-     "pads": [
+    {
+     "id": "R_0603",
+     "name": "0603",
+     "footprint": "builtin/R_0603_1608Metric",
+     "connect": [
       {
-       "number": "1",
-       "at": [-825000, 0],
-       "shape": "roundrect",
-       "size": [800000, 950000],
-       "layers": ["F.Cu", "F.Paste", "F.Mask"]
+       "unit": "A",
+       "pin": "1",
+       "pads": ["1"]
       },
       {
-       "number": "2",
-       "at": [825000, 0],
-       "shape": "roundrect",
-       "size": [800000, 950000],
-       "layers": ["F.Cu", "F.Paste", "F.Mask"]
-      }
-     ],
-     "graphics": [
-      {
-       "type": "rect",
-       "layer": "F.CrtYd",
-       "a": [-1470000, -720000],
-       "b": [1480000, 730000]
+       "unit": "A",
+       "pin": "2",
+       "pads": ["2"]
       }
      ]
     },
-    "R_1206": {
-     "name": "R_1206_3216Metric",
-     "pads": [
+    {
+     "id": "R_1206",
+     "name": "1206",
+     "footprint": "builtin/R_1206_3216Metric",
+     "connect": [
       {
-       "number": "1",
-       "at": [-1462500, 0],
-       "shape": "roundrect",
-       "size": [1125000, 1750000],
-       "layers": ["F.Cu", "F.Paste", "F.Mask"]
+       "unit": "A",
+       "pin": "1",
+       "pads": ["1"]
       },
       {
-       "number": "2",
-       "at": [1462500, 0],
-       "shape": "roundrect",
-       "size": [1125000, 1750000],
-       "layers": ["F.Cu", "F.Paste", "F.Mask"]
-      }
-     ],
-     "graphics": [
-      {
-       "type": "rect",
-       "layer": "F.CrtYd",
-       "a": [-2270000, -1120000],
-       "b": [2280000, 1130000]
+       "unit": "A",
+       "pin": "2",
+       "pads": ["2"]
       }
      ]
     },
-    "R_THT": {
-     "name": "R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal",
-     "pads": [
+    {
+     "id": "R_THT",
+     "name": "THT",
+     "footprint": "builtin/R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal",
+     "connect": [
       {
-       "number": "1",
-       "at": [-5080000, 0],
-       "shape": "rect",
-       "size": [1600000, 1600000],
-       "drill": 800000,
-       "layers": ["*.Cu", "*.Mask"]
+       "unit": "A",
+       "pin": "1",
+       "pads": ["1"]
       },
       {
-       "number": "2",
-       "at": [5080000, 0],
-       "shape": "circle",
-       "size": [1600000, 1600000],
-       "drill": 800000,
-       "layers": ["*.Cu", "*.Mask"]
-      }
-     ],
-     "graphics": [
-      {
-       "type": "rect",
-       "layer": "F.CrtYd",
-       "a": [-6130000, -1050000],
-       "b": [6130000, 1050000]
+       "unit": "A",
+       "pin": "2",
+       "pads": ["2"]
       }
      ]
     }
-   },
-   "pinMap": {}
+   ]
   },
   "builtin/led@1": {
    "id": "builtin/led@1",
@@ -392,196 +228,235 @@
    "units": [
     {
      "name": "A",
-     "hidePinNumbers": true,
-     "hidePinNames": true,
-     "graphics": [
-      {
-       "type": "poly",
-       "pts": [[-1270000, -1270000], [1270000, 0], [-1270000, 1270000], [-1270000, -1270000]],
-       "fill": "background"
-      },
-      {
-       "type": "line",
-       "pts": [[1270000, -1270000], [1270000, 1270000]],
-       "width": 1.5
-      },
-      {
-       "type": "line",
-       "pts": [[-254000, -1778000], [762000, -2794000]]
-      },
-      {
-       "type": "line",
-       "pts": [[254000, -2794000], [762000, -2794000], [762000, -2286000]]
-      },
-      {
-       "type": "line",
-       "pts": [[635000, -1778000], [1651000, -2794000]]
-      },
-      {
-       "type": "line",
-       "pts": [[1143000, -2794000], [1651000, -2794000], [1651000, -2286000]]
-      }
-     ],
-     "pins": [
-      {
-       "number": "2",
-       "name": "A",
-       "at": [-3810000, 0],
-       "dir": "R",
-       "length": 2540000,
-       "type": "passive"
-      },
-      {
-       "number": "1",
-       "name": "K",
-       "at": [3810000, 0],
-       "dir": "L",
-       "length": 2540000,
-       "type": "passive"
-      }
-     ]
+     "symbol": "builtin/LED"
     }
    ],
-   "footprints": {
-    "LED_0805": {
-     "name": "LED_0805_2012Metric",
-     "pads": [
+   "footprints": [
+    {
+     "id": "LED_0805",
+     "name": "0805",
+     "footprint": "builtin/LED_0805_2012Metric",
+     "connect": [
       {
-       "number": "1",
-       "at": [-912500, 0],
-       "shape": "roundrect",
-       "size": [1025000, 1400000],
-       "layers": ["F.Cu", "F.Paste", "F.Mask"]
+       "unit": "A",
+       "pin": "A",
+       "pads": ["2"]
       },
       {
-       "number": "2",
-       "at": [912500, 0],
-       "shape": "roundrect",
-       "size": [1025000, 1400000],
-       "layers": ["F.Cu", "F.Paste", "F.Mask"]
-      }
-     ],
-     "graphics": [
-      {
-       "type": "rect",
-       "layer": "F.CrtYd",
-       "a": [-1670000, -950000],
-       "b": [1680000, 950000]
+       "unit": "A",
+       "pin": "K",
+       "pads": ["1"]
       }
      ]
     },
-    "LED_0402": {
-     "name": "LED_0402_1005Metric",
-     "pads": [
+    {
+     "id": "LED_0402",
+     "name": "0402",
+     "footprint": "builtin/LED_0402_1005Metric",
+     "connect": [
       {
-       "number": "1",
-       "at": [-510000, 0],
-       "shape": "roundrect",
-       "size": [540000, 640000],
-       "layers": ["F.Cu", "F.Paste", "F.Mask"]
+       "unit": "A",
+       "pin": "A",
+       "pads": ["2"]
       },
       {
-       "number": "2",
-       "at": [510000, 0],
-       "shape": "roundrect",
-       "size": [540000, 640000],
-       "layers": ["F.Cu", "F.Paste", "F.Mask"]
-      }
-     ],
-     "graphics": [
-      {
-       "type": "rect",
-       "layer": "F.CrtYd",
-       "a": [-1030000, -570000],
-       "b": [1030000, 570000]
+       "unit": "A",
+       "pin": "K",
+       "pads": ["1"]
       }
      ]
     },
-    "LED_0603": {
-     "name": "LED_0603_1608Metric",
-     "pads": [
+    {
+     "id": "LED_0603",
+     "name": "0603",
+     "footprint": "builtin/LED_0603_1608Metric",
+     "connect": [
       {
-       "number": "1",
-       "at": [-825000, 0],
-       "shape": "roundrect",
-       "size": [800000, 950000],
-       "layers": ["F.Cu", "F.Paste", "F.Mask"]
+       "unit": "A",
+       "pin": "A",
+       "pads": ["2"]
       },
       {
-       "number": "2",
-       "at": [825000, 0],
-       "shape": "roundrect",
-       "size": [800000, 950000],
-       "layers": ["F.Cu", "F.Paste", "F.Mask"]
-      }
-     ],
-     "graphics": [
-      {
-       "type": "rect",
-       "layer": "F.CrtYd",
-       "a": [-1470000, -720000],
-       "b": [1480000, 730000]
+       "unit": "A",
+       "pin": "K",
+       "pads": ["1"]
       }
      ]
     },
-    "LED_1206": {
-     "name": "LED_1206_3216Metric",
-     "pads": [
+    {
+     "id": "LED_1206",
+     "name": "1206",
+     "footprint": "builtin/LED_1206_3216Metric",
+     "connect": [
       {
-       "number": "1",
-       "at": [-1462500, 0],
-       "shape": "roundrect",
-       "size": [1125000, 1750000],
-       "layers": ["F.Cu", "F.Paste", "F.Mask"]
+       "unit": "A",
+       "pin": "A",
+       "pads": ["2"]
       },
       {
-       "number": "2",
-       "at": [1462500, 0],
-       "shape": "roundrect",
-       "size": [1125000, 1750000],
-       "layers": ["F.Cu", "F.Paste", "F.Mask"]
-      }
-     ],
-     "graphics": [
-      {
-       "type": "rect",
-       "layer": "F.CrtYd",
-       "a": [-2270000, -1120000],
-       "b": [2280000, 1130000]
+       "unit": "A",
+       "pin": "K",
+       "pads": ["1"]
       }
      ]
     },
-    "LED_THT": {
-     "name": "LED_D5.0mm",
-     "pads": [
+    {
+     "id": "LED_THT",
+     "name": "THT",
+     "footprint": "builtin/LED_D5.0mm",
+     "connect": [
       {
-       "number": "1",
-       "at": [-1270000, 0],
-       "shape": "rect",
-       "size": [1800000, 1800000],
-       "drill": 900000,
-       "layers": ["*.Cu", "*.Mask"]
+       "unit": "A",
+       "pin": "A",
+       "pads": ["2"]
       },
       {
-       "number": "2",
-       "at": [1270000, 0],
-       "shape": "circle",
-       "size": [1800000, 1800000],
-       "drill": 900000,
-       "layers": ["*.Cu", "*.Mask"]
+       "unit": "A",
+       "pin": "K",
+       "pads": ["1"]
       }
-     ],
-     "graphics": [
+     ]
+    },
+    {
+     "id": "LED_1206~2",
+     "name": "LED_1206",
+     "footprint": "User/LED_1206",
+     "connect": [
       {
-       "type": "rect",
-       "layer": "F.CrtYd",
-       "a": [-2420000, -1150000],
-       "b": [2420000, 1150000]
+       "unit": "A",
+       "pin": "A",
+       "pads": ["2"]
+      },
+      {
+       "unit": "A",
+       "pin": "K",
+       "pads": ["1"]
       }
      ]
     }
-   },
-   "pinMap": {}
+   ]
+  }
+ },
+ "symbols": {
+  "builtin/Capacitor": {
+   "library": "builtin",
+   "symbol": {
+    "name": "Capacitor",
+    "graphics": [
+     {
+      "type": "line",
+      "pts": [[-508000, -2032000], [-508000, 2032000]],
+      "width": 2
+     },
+     {
+      "type": "line",
+      "pts": [[508000, -2032000], [508000, 2032000]],
+      "width": 2
+     }
+    ],
+    "pins": [
+     {
+      "name": "1",
+      "at": [-3810000, 0],
+      "dir": "R",
+      "length": 3302000,
+      "type": "passive"
+     },
+     {
+      "name": "2",
+      "at": [3810000, 0],
+      "dir": "L",
+      "length": 3302000,
+      "type": "passive"
+     }
+    ],
+    "hidePinNumbers": true,
+    "hidePinNames": true
+   }
+  },
+  "builtin/Resistor": {
+   "library": "builtin",
+   "symbol": {
+    "name": "Resistor",
+    "graphics": [
+     {
+      "type": "rect",
+      "a": [-2540000, -1016000],
+      "b": [2540000, 1016000],
+      "fill": "background"
+     }
+    ],
+    "pins": [
+     {
+      "name": "1",
+      "at": [-5080000, 0],
+      "dir": "R",
+      "length": 2540000,
+      "type": "passive"
+     },
+     {
+      "name": "2",
+      "at": [5080000, 0],
+      "dir": "L",
+      "length": 2540000,
+      "type": "passive"
+     }
+    ],
+    "hidePinNumbers": true,
+    "hidePinNames": true
+   }
+  },
+  "builtin/LED": {
+   "library": "builtin",
+   "symbol": {
+    "name": "LED",
+    "graphics": [
+     {
+      "type": "poly",
+      "pts": [[-1270000, -1270000], [1270000, 0], [-1270000, 1270000], [-1270000, -1270000]],
+      "fill": "background"
+     },
+     {
+      "type": "line",
+      "pts": [[1270000, -1270000], [1270000, 1270000]],
+      "width": 1.5
+     },
+     {
+      "type": "line",
+      "pts": [[-254000, -1778000], [762000, -2794000]]
+     },
+     {
+      "type": "line",
+      "pts": [[254000, -2794000], [762000, -2794000], [762000, -2286000]]
+     },
+     {
+      "type": "line",
+      "pts": [[635000, -1778000], [1651000, -2794000]]
+     },
+     {
+      "type": "line",
+      "pts": [[1143000, -2794000], [1651000, -2794000], [1651000, -2286000]]
+     }
+    ],
+    "pins": [
+     {
+      "name": "A",
+      "at": [-3810000, 0],
+      "dir": "R",
+      "length": 2540000,
+      "type": "passive"
+     },
+     {
+      "name": "K",
+      "at": [3810000, 0],
+      "dir": "L",
+      "length": 2540000,
+      "type": "passive"
+     }
+    ],
+    "hidePinNumbers": true,
+    "hidePinNames": true
+   }
   }
  },
  "components": {
@@ -592,7 +467,7 @@
    "value": "100n",
    "mpn": null,
    "footprint": {
-    "fpId": "C_0805"
+    "variant": "C_0805"
    },
    "fields": {}
   },
@@ -606,7 +481,7 @@
     "number": "RC0805FR-07330RL"
    },
    "footprint": {
-    "fpId": "R_0805"
+    "variant": "R_0805"
    },
    "fields": {
     "Tolerance": "1%"
@@ -619,13 +494,469 @@
    "value": "LED",
    "mpn": null,
    "footprint": {
-    "fpKey": "User/LED_1206"
+    "variant": "LED_1206~2"
    },
    "fields": {},
    "fieldStyle": "rkm"
   }
  },
  "footprints": {
+  "builtin/C_0805_2012Metric": {
+   "library": "builtin",
+   "footprint": {
+    "name": "C_0805_2012Metric",
+    "pads": [
+     {
+      "number": "1",
+      "at": [-912500, 0],
+      "shape": "roundrect",
+      "size": [1025000, 1400000],
+      "layers": ["F.Cu", "F.Paste", "F.Mask"]
+     },
+     {
+      "number": "2",
+      "at": [912500, 0],
+      "shape": "roundrect",
+      "size": [1025000, 1400000],
+      "layers": ["F.Cu", "F.Paste", "F.Mask"]
+     }
+    ],
+    "graphics": [
+     {
+      "type": "rect",
+      "layer": "F.CrtYd",
+      "a": [-1670000, -950000],
+      "b": [1680000, 950000]
+     }
+    ]
+   }
+  },
+  "builtin/C_0402_1005Metric": {
+   "library": "builtin",
+   "footprint": {
+    "name": "C_0402_1005Metric",
+    "pads": [
+     {
+      "number": "1",
+      "at": [-510000, 0],
+      "shape": "roundrect",
+      "size": [540000, 640000],
+      "layers": ["F.Cu", "F.Paste", "F.Mask"]
+     },
+     {
+      "number": "2",
+      "at": [510000, 0],
+      "shape": "roundrect",
+      "size": [540000, 640000],
+      "layers": ["F.Cu", "F.Paste", "F.Mask"]
+     }
+    ],
+    "graphics": [
+     {
+      "type": "rect",
+      "layer": "F.CrtYd",
+      "a": [-1030000, -570000],
+      "b": [1030000, 570000]
+     }
+    ]
+   }
+  },
+  "builtin/C_0603_1608Metric": {
+   "library": "builtin",
+   "footprint": {
+    "name": "C_0603_1608Metric",
+    "pads": [
+     {
+      "number": "1",
+      "at": [-825000, 0],
+      "shape": "roundrect",
+      "size": [800000, 950000],
+      "layers": ["F.Cu", "F.Paste", "F.Mask"]
+     },
+     {
+      "number": "2",
+      "at": [825000, 0],
+      "shape": "roundrect",
+      "size": [800000, 950000],
+      "layers": ["F.Cu", "F.Paste", "F.Mask"]
+     }
+    ],
+    "graphics": [
+     {
+      "type": "rect",
+      "layer": "F.CrtYd",
+      "a": [-1470000, -720000],
+      "b": [1480000, 730000]
+     }
+    ]
+   }
+  },
+  "builtin/C_1206_3216Metric": {
+   "library": "builtin",
+   "footprint": {
+    "name": "C_1206_3216Metric",
+    "pads": [
+     {
+      "number": "1",
+      "at": [-1462500, 0],
+      "shape": "roundrect",
+      "size": [1125000, 1750000],
+      "layers": ["F.Cu", "F.Paste", "F.Mask"]
+     },
+     {
+      "number": "2",
+      "at": [1462500, 0],
+      "shape": "roundrect",
+      "size": [1125000, 1750000],
+      "layers": ["F.Cu", "F.Paste", "F.Mask"]
+     }
+    ],
+    "graphics": [
+     {
+      "type": "rect",
+      "layer": "F.CrtYd",
+      "a": [-2270000, -1120000],
+      "b": [2280000, 1130000]
+     }
+    ]
+   }
+  },
+  "builtin/C_Disc_D5.0mm_W2.5mm_P5.00mm": {
+   "library": "builtin",
+   "footprint": {
+    "name": "C_Disc_D5.0mm_W2.5mm_P5.00mm",
+    "pads": [
+     {
+      "number": "1",
+      "at": [-2500000, 0],
+      "shape": "rect",
+      "size": [1600000, 1600000],
+      "drill": 800000,
+      "layers": ["*.Cu", "*.Mask"]
+     },
+     {
+      "number": "2",
+      "at": [2500000, 0],
+      "shape": "circle",
+      "size": [1600000, 1600000],
+      "drill": 800000,
+      "layers": ["*.Cu", "*.Mask"]
+     }
+    ],
+    "graphics": [
+     {
+      "type": "rect",
+      "layer": "F.CrtYd",
+      "a": [-3550000, -1050000],
+      "b": [3550000, 1050000]
+     }
+    ]
+   }
+  },
+  "builtin/R_0805_2012Metric": {
+   "library": "builtin",
+   "footprint": {
+    "name": "R_0805_2012Metric",
+    "pads": [
+     {
+      "number": "1",
+      "at": [-912500, 0],
+      "shape": "roundrect",
+      "size": [1025000, 1400000],
+      "layers": ["F.Cu", "F.Paste", "F.Mask"]
+     },
+     {
+      "number": "2",
+      "at": [912500, 0],
+      "shape": "roundrect",
+      "size": [1025000, 1400000],
+      "layers": ["F.Cu", "F.Paste", "F.Mask"]
+     }
+    ],
+    "graphics": [
+     {
+      "type": "rect",
+      "layer": "F.CrtYd",
+      "a": [-1670000, -950000],
+      "b": [1680000, 950000]
+     }
+    ]
+   }
+  },
+  "builtin/R_0402_1005Metric": {
+   "library": "builtin",
+   "footprint": {
+    "name": "R_0402_1005Metric",
+    "pads": [
+     {
+      "number": "1",
+      "at": [-510000, 0],
+      "shape": "roundrect",
+      "size": [540000, 640000],
+      "layers": ["F.Cu", "F.Paste", "F.Mask"]
+     },
+     {
+      "number": "2",
+      "at": [510000, 0],
+      "shape": "roundrect",
+      "size": [540000, 640000],
+      "layers": ["F.Cu", "F.Paste", "F.Mask"]
+     }
+    ],
+    "graphics": [
+     {
+      "type": "rect",
+      "layer": "F.CrtYd",
+      "a": [-1030000, -570000],
+      "b": [1030000, 570000]
+     }
+    ]
+   }
+  },
+  "builtin/R_0603_1608Metric": {
+   "library": "builtin",
+   "footprint": {
+    "name": "R_0603_1608Metric",
+    "pads": [
+     {
+      "number": "1",
+      "at": [-825000, 0],
+      "shape": "roundrect",
+      "size": [800000, 950000],
+      "layers": ["F.Cu", "F.Paste", "F.Mask"]
+     },
+     {
+      "number": "2",
+      "at": [825000, 0],
+      "shape": "roundrect",
+      "size": [800000, 950000],
+      "layers": ["F.Cu", "F.Paste", "F.Mask"]
+     }
+    ],
+    "graphics": [
+     {
+      "type": "rect",
+      "layer": "F.CrtYd",
+      "a": [-1470000, -720000],
+      "b": [1480000, 730000]
+     }
+    ]
+   }
+  },
+  "builtin/R_1206_3216Metric": {
+   "library": "builtin",
+   "footprint": {
+    "name": "R_1206_3216Metric",
+    "pads": [
+     {
+      "number": "1",
+      "at": [-1462500, 0],
+      "shape": "roundrect",
+      "size": [1125000, 1750000],
+      "layers": ["F.Cu", "F.Paste", "F.Mask"]
+     },
+     {
+      "number": "2",
+      "at": [1462500, 0],
+      "shape": "roundrect",
+      "size": [1125000, 1750000],
+      "layers": ["F.Cu", "F.Paste", "F.Mask"]
+     }
+    ],
+    "graphics": [
+     {
+      "type": "rect",
+      "layer": "F.CrtYd",
+      "a": [-2270000, -1120000],
+      "b": [2280000, 1130000]
+     }
+    ]
+   }
+  },
+  "builtin/R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal": {
+   "library": "builtin",
+   "footprint": {
+    "name": "R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal",
+    "pads": [
+     {
+      "number": "1",
+      "at": [-5080000, 0],
+      "shape": "rect",
+      "size": [1600000, 1600000],
+      "drill": 800000,
+      "layers": ["*.Cu", "*.Mask"]
+     },
+     {
+      "number": "2",
+      "at": [5080000, 0],
+      "shape": "circle",
+      "size": [1600000, 1600000],
+      "drill": 800000,
+      "layers": ["*.Cu", "*.Mask"]
+     }
+    ],
+    "graphics": [
+     {
+      "type": "rect",
+      "layer": "F.CrtYd",
+      "a": [-6130000, -1050000],
+      "b": [6130000, 1050000]
+     }
+    ]
+   }
+  },
+  "builtin/LED_0805_2012Metric": {
+   "library": "builtin",
+   "footprint": {
+    "name": "LED_0805_2012Metric",
+    "pads": [
+     {
+      "number": "1",
+      "at": [-912500, 0],
+      "shape": "roundrect",
+      "size": [1025000, 1400000],
+      "layers": ["F.Cu", "F.Paste", "F.Mask"]
+     },
+     {
+      "number": "2",
+      "at": [912500, 0],
+      "shape": "roundrect",
+      "size": [1025000, 1400000],
+      "layers": ["F.Cu", "F.Paste", "F.Mask"]
+     }
+    ],
+    "graphics": [
+     {
+      "type": "rect",
+      "layer": "F.CrtYd",
+      "a": [-1670000, -950000],
+      "b": [1680000, 950000]
+     }
+    ]
+   }
+  },
+  "builtin/LED_0402_1005Metric": {
+   "library": "builtin",
+   "footprint": {
+    "name": "LED_0402_1005Metric",
+    "pads": [
+     {
+      "number": "1",
+      "at": [-510000, 0],
+      "shape": "roundrect",
+      "size": [540000, 640000],
+      "layers": ["F.Cu", "F.Paste", "F.Mask"]
+     },
+     {
+      "number": "2",
+      "at": [510000, 0],
+      "shape": "roundrect",
+      "size": [540000, 640000],
+      "layers": ["F.Cu", "F.Paste", "F.Mask"]
+     }
+    ],
+    "graphics": [
+     {
+      "type": "rect",
+      "layer": "F.CrtYd",
+      "a": [-1030000, -570000],
+      "b": [1030000, 570000]
+     }
+    ]
+   }
+  },
+  "builtin/LED_0603_1608Metric": {
+   "library": "builtin",
+   "footprint": {
+    "name": "LED_0603_1608Metric",
+    "pads": [
+     {
+      "number": "1",
+      "at": [-825000, 0],
+      "shape": "roundrect",
+      "size": [800000, 950000],
+      "layers": ["F.Cu", "F.Paste", "F.Mask"]
+     },
+     {
+      "number": "2",
+      "at": [825000, 0],
+      "shape": "roundrect",
+      "size": [800000, 950000],
+      "layers": ["F.Cu", "F.Paste", "F.Mask"]
+     }
+    ],
+    "graphics": [
+     {
+      "type": "rect",
+      "layer": "F.CrtYd",
+      "a": [-1470000, -720000],
+      "b": [1480000, 730000]
+     }
+    ]
+   }
+  },
+  "builtin/LED_1206_3216Metric": {
+   "library": "builtin",
+   "footprint": {
+    "name": "LED_1206_3216Metric",
+    "pads": [
+     {
+      "number": "1",
+      "at": [-1462500, 0],
+      "shape": "roundrect",
+      "size": [1125000, 1750000],
+      "layers": ["F.Cu", "F.Paste", "F.Mask"]
+     },
+     {
+      "number": "2",
+      "at": [1462500, 0],
+      "shape": "roundrect",
+      "size": [1125000, 1750000],
+      "layers": ["F.Cu", "F.Paste", "F.Mask"]
+     }
+    ],
+    "graphics": [
+     {
+      "type": "rect",
+      "layer": "F.CrtYd",
+      "a": [-2270000, -1120000],
+      "b": [2280000, 1130000]
+     }
+    ]
+   }
+  },
+  "builtin/LED_D5.0mm": {
+   "library": "builtin",
+   "footprint": {
+    "name": "LED_D5.0mm",
+    "pads": [
+     {
+      "number": "1",
+      "at": [-1270000, 0],
+      "shape": "rect",
+      "size": [1800000, 1800000],
+      "drill": 900000,
+      "layers": ["*.Cu", "*.Mask"]
+     },
+     {
+      "number": "2",
+      "at": [1270000, 0],
+      "shape": "circle",
+      "size": [1800000, 1800000],
+      "drill": 900000,
+      "layers": ["*.Cu", "*.Mask"]
+     }
+    ],
+    "graphics": [
+     {
+      "type": "rect",
+      "layer": "F.CrtYd",
+      "a": [-2420000, -1150000],
+      "b": [2420000, 1150000]
+     }
+    ]
+   }
+  },
   "User/LED_1206": {
    "library": "User",
    "footprint": {
