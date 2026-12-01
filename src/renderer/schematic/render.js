@@ -674,11 +674,18 @@ export function drawFootprintPreview(canvas, fp, C) {
     ctx.fill();
     if (p.drill) { ctx.fillStyle = C.drill || '#000'; ctx.beginPath(); ctx.arc(cx, cy, (p.drill * s) / 2, 0, Math.PI * 2); ctx.fill(); }
   }
-  const fs = Math.max(8, Math.min(12, Math.min(...fp.pads.map((p) => Math.min(p.size[0], p.size[1]) * s)) * 0.7));
-  if (fs >= 8) {
+  // pad numbers only where they fit inside their pad: a fine-pitch package shows its pads, not a smear of digits
+  const fs = Math.min(12, Math.min(...fp.pads.map((p) => Math.min(p.size[0], p.size[1]) * s)) * 0.7);
+  if (fs >= 7) {
     ctx.fillStyle = '#fff'; ctx.font = `600 ${fs}px "Segoe UI", system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.shadowColor = 'rgba(0,0,0,.7)'; ctx.shadowBlur = 2;
     const seen = new Set();
-    for (const p of fp.pads) { if (seen.has(p.number) && fp.pads.length > 3) continue; seen.add(p.number); const [cx, cy] = T(p.at); fillText(ctx, p.number, cx, cy); }
+    for (const p of fp.pads) {
+      if (seen.has(p.number) && fp.pads.length > 3) continue;
+      seen.add(p.number);
+      const across = Math.round((p.rot || 0) / 90) % 2 ? p.size[1] : p.size[0]; // the pad's width on screen (text runs across)
+      if (ctx.measureText(p.number).width > across * s * 0.95) continue; // wouldn't fit its pad
+      const [cx, cy] = T(p.at); fillText(ctx, p.number, cx, cy);
+    }
   }
 }
