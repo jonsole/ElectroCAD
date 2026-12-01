@@ -1,6 +1,6 @@
 {
  "format": "electrocad",
- "version": 7,
+ "version": 8,
  "id": "p1",
  "name": "LED indicator",
  "parts": {

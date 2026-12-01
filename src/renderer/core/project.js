@@ -13,7 +13,8 @@ export const FORMAT = 'electrocad';
 // 3: Parts keyed by Library origin, Project footprints table, no Unit.fields, Board object shapes.
 // 4: text in Symbol and Footprint graphics (#13).
 // 5: Schematic markup, Sheet paper sizes and the title block (#59).
-export const VERSION = 7;
+// 8: Footprint 3D models (#110, ADR-0016).
+export const VERSION = 8;
 
 /** Thrown when a file can't be opened as a Project; the message is shown to the user. */
 export class ProjectFileError extends Error {

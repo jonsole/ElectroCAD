@@ -1,4 +1,4 @@
-# The ElectroCAD Project file (`.ecad`), version 6
+# The ElectroCAD Project file (`.ecad`), version 8
 
 A Project is one JSON file, the Native format ([ADR-0004](../adr/0004-native-format-is-json-foreign-formats-are-lossy-converters.md)). This page describes every key the app writes today, for review and for anyone writing a tool that reads or writes `.ecad` files.
 
@@ -94,7 +94,16 @@ A Unit says nothing about where fields go: Field styles place them ([ADR-0012](.
 
 Every shape may have `fill` (`none`, `background` = the theme's symbol fill, `outline` = filled with the line colour), `width` (a **multiplier** on the standard line width, not nm) and, in Footprints, `layer` (`F.SilkS`, `F.CrtYd`, `F.Fab`…).
 
-**Footprint:** `name`, `pads`, and optional `graphics` (Shapes with a `layer`). A **Pad** has `number`, `at`, `shape` (`rect`, `circle`, `oval`, `roundrect`), `size` (`[w, h]`), `layers` (e.g. `["F.Cu", "F.Paste", "F.Mask"]`) and, for through-hole, `drill`.
+**Footprint:** `name`, `pads`, optional `graphics` (Shapes with a `layer`) and optional `model` (its 3D model, below). A **Pad** has `number`, `at`, `shape` (`rect`, `circle`, `oval`, `roundrect`), `size` (`[w, h]`), `layers` (e.g. `["F.Cu", "F.Paste", "F.Mask"]`) and, for through-hole, `drill`.
+
+**Model** (a Footprint's 3D model, #110, ADR-0016): it lives in the Footprint's frame, with x to the right, y down (as in 2D) and z up from the board's top surface. Lengths are nm and angles are degrees. Its optional `placement` is `{ offset: [x, y, z], rotate: [x, y, z], scale }`. The model has one of three sources:
+- **Generated:** `{ source: "generated", generator, params }`. `generator` is a package family in `library/models.js`: `chip`, `soic`, `dip`, `sot23`, `sot23-5`, `sot223`, `qfn`, `header`, `axial`, `radial` or `led5`. `params` holds its editable parameters; the mesh is rebuilt from them.
+- **Shapes:** `{ source: "shapes", shapes: [Shape3D] }`. Each **Shape3D** has `id`, `kind`, `material` and an optional `name`. `material` is one of `plastic-black`, `plastic-grey`, `plastic-beige`, `tin`, `gold`, `copper`, `ceramic`, `led-clear`, or `led`, which takes a `color` (`#rrggbb`). By `kind`:
+  - `box`: `at` (the centre of its base), `size` `[x, y, z]` and optional `rot`;
+  - `cylinder`: `at` (the centre of its base), `r`, `h`, `axis` (`x`, `y` or `z`) and optional `rot`;
+  - `extrude`: an `outline` `{ start, steps: [{ to, mid? }] }` (lines, and arcs through `mid`) raised by `h` from height `at[2]`;
+  - `lead`: from `from` `[x, y, z]`, where it leaves the body, to pad `pad`, `w` wide and `t` thick, in a `style`: `gullwing`, `jlead`, `straight` (down through the drill) or `flat`. It always ends on its pad.
+- **Mesh:** `{ source: "mesh", meshKey }`, an imported mesh in a models table (#57).
 
 Footprint text (#84) can carry `rot` (degrees, relative to the Footprint; it turns with it and is kept readable), `align` (Eagle's anchors: `at` is that point of the text, placed with the real string) and `spin` (never turned the other way up). Text without `rot` is drawn upright, centred on `at`.
 

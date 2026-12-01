@@ -1,0 +1,109 @@
+// Footprint 3D models (#110): generators fit the built-in Footprints (leads on their pads), shapes
+// become meshes of the right size, leads follow their pads, and models are saved in the format.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { allFootprints } from '../src/renderer/library/footprints.js';
+import { fitFamilies, generatedModel, modelMesh, meshBounds, checkModel, shapeMesh, toShapesModel, newShape, leadPath, GENERATORS3D, modelShapes, triangulate } from '../src/renderer/library/models.js';
+import { newProject, addFootprint, serialize, deserialize } from '../src/renderer/core/project.js';
+
+const MM = 1e6;
+const fp = (name) => allFootprints().find((f) => f.name === name);
+const tris = (parts) => parts.reduce((a, p) => a + p.positions.length / 9, 0);
+
+test('each family is offered first for its kind of Footprint, and its leads land on their pads', () => {
+  const cases = [['R_0603_1608Metric', 'chip'], ['SOIC-8_3.9x4.9mm_P1.27mm', 'soic'], ['DIP-8_W7.62mm', 'dip'], ['SOT-23', 'sot23'], ['SOT-23-5', 'sot23-5'],
+    ['SOT-223-3_TabPin2', 'sot223'], ['QFN-16-1EP_3x3mm_P0.5mm_EP1.65x1.65mm', 'qfn'], ['PinHeader_2x05_P2.54mm_Vertical', 'header'],
+    ['R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal', 'axial'], ['CP_Radial_D5.0mm_P2.00mm', 'radial'], ['LED_D5.0mm', 'led5']];
+  for (const [name, family] of cases) {
+    const f = fp(name);
+    assert.equal(fitFamilies(f)[0], family, name);
+    const m = generatedModel(f);
+    assert.equal(m.generator, family);
+    const parts = modelMesh(f, m);
+    assert.ok(tris(parts) >= 12, `${name}: a mesh`);
+    assert.deepEqual(checkModel(f, m).filter((p) => /pad/.test(p.text)), [], `${name}: every lead on its pad`);
+    // every lead ends over its pad, on the board (SMD) or down through it (through-hole)
+    for (const s of modelShapes(f, m).filter((x) => x.kind === 'lead')) {
+      // (a number can be on more than one pad, a SOT-223's tab: the lead goes to the nearest)
+      const end = leadPath(f, s).at(-1), pad = f.pads.filter((p) => p.number === s.pad).reduce((a, b) => (Math.hypot(b.at[0] - end[0] * MM, b.at[1] + end[1] * MM) < Math.hypot(a.at[0] - end[0] * MM, a.at[1] + end[1] * MM) ? b : a));
+      assert.ok(Math.abs(end[0] * MM - pad.at[0]) < 1000 && Math.abs(-end[1] * MM - pad.at[1]) < 1000, `${name} lead ${s.pad}`);
+      assert.ok(pad.drill ? end[2] < -1.6 : end[2] < 0.2, `${name} lead ${s.pad} height ${end[2]}`);
+    }
+  }
+});
+
+test('SMD bodies sit inside their courtyards, at package heights', () => {
+  for (const name of ['R_0603_1608Metric', 'C_1206_3216Metric', 'SOIC-8_3.9x4.9mm_P1.27mm', 'SOT-23', 'QFN-16-1EP_3x3mm_P0.5mm_EP1.65x1.65mm']) {
+    const f = fp(name), m = generatedModel(f);
+    assert.deepEqual(checkModel(f, m), [], name);
+    const top = meshBounds(modelMesh(f, m)).max[2];
+    assert.ok(top > 0.2 && top < 2, `${name} is ${top} mm high`);
+  }
+  const soic = generatedModel(fp('SOIC-8_3.9x4.9mm_P1.27mm')).params;
+  assert.ok(Math.abs(soic.length - 3.9 * MM) < 0.1 * MM && Math.abs(soic.width - 4.9 * MM) < 0.2 * MM, 'an SOIC-8 body is 3.9 × 4.9 mm');
+  const axial = generatedModel(fp('R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal')).params;
+  assert.deepEqual([axial.length, axial.diameter], [6.3 * MM, 2.5 * MM], 'sizes from the name');
+});
+
+test('generator parameters can be changed and the model follows', () => {
+  const f = fp('SOIC-8_3.9x4.9mm_P1.27mm'), m = generatedModel(f);
+  const h0 = meshBounds(modelMesh(f, m)).max[2];
+  const taller = { ...m, params: { ...m.params, height: 3 * MM } };
+  assert.ok(meshBounds(modelMesh(f, taller)).max[2] > h0 + 1);
+  for (const g of Object.values(GENERATORS3D)) assert.ok(g.fields.length && g.name, g.id);
+});
+
+test('Convert to shapes keeps the same model, as editable shapes', () => {
+  const f = fp('SOT-23'), m = generatedModel(f), s = toShapesModel(f, m);
+  assert.equal(s.source, 'shapes');
+  assert.equal(s.shapes.length, modelShapes(f, m).length);
+  assert.deepEqual(meshBounds(modelMesh(f, s)), meshBounds(modelMesh(f, m)));
+  assert.equal(new Set(s.shapes.map((x) => x.id)).size, s.shapes.length, 'fresh, distinct ids');
+});
+
+test('shapes as meshes: a box, a cylinder, an extrusion with an arc, in the mesh frame (mm, Y up)', () => {
+  const f = fp('SOIC-8_3.9x4.9mm_P1.27mm');
+  const box = shapeMesh(f, { id: 'b', kind: 'box', material: 'plastic-black', at: [MM, 2 * MM, 0], size: [2 * MM, 4 * MM, MM] });
+  assert.equal(box.positions.length / 9, 12);
+  assert.deepEqual(meshBounds([box]), { min: [0, -4, 0], max: [2, 0, 1] });
+  const cyl = shapeMesh(f, { id: 'c', kind: 'cylinder', material: 'tin', at: [0, 0, 0], r: MM, h: 3 * MM, axis: 'x' });
+  const cb = meshBounds([cyl]);
+  assert.ok(Math.abs(cb.min[0]) < 1e-9 && Math.abs(cb.max[0] - 3) < 1e-9 && Math.abs(cb.max[2] - 1) < 1e-6, JSON.stringify(cb));
+  const ex = shapeMesh(f, { id: 'e', kind: 'extrude', material: 'gold', at: [0, 0, MM], h: MM, outline: { start: [0, 0], steps: [{ to: [2 * MM, 0] }, { to: [2 * MM, 2 * MM], mid: [3 * MM, MM] }, { to: [0, 2 * MM] }, { to: [0, 0] }] } });
+  const eb = meshBounds([ex]);
+  assert.ok(Math.abs(eb.max[0] - 3) < 0.01 && eb.min[2] === 1 && eb.max[2] === 2, JSON.stringify(eb));
+  assert.equal(triangulate([[0, 0], [2, 0], [2, 2], [1, 1], [0, 2]]).length, 3, 'a concave outline');
+});
+
+test('a lead follows its pad when the pad moves, and a lead whose pad has gone is flagged', () => {
+  const f = structuredClone(fp('SOIC-8_3.9x4.9mm_P1.27mm'));
+  const lead = { ...newShape(f, 'lead'), pad: '1' };
+  const model = { source: 'shapes', shapes: [lead] };
+  f.pads.find((p) => p.number === '1').at = [-5 * MM, -3 * MM];
+  const end = leadPath(f, lead).at(-1);
+  assert.ok(Math.abs(end[0] + 5) < 1e-9 && Math.abs(end[1] - 3) < 1e-9);
+  f.pads = f.pads.filter((p) => p.number !== '1');
+  assert.match(checkModel(f, model)[0].text, /no pad 1/);
+});
+
+test('a model reaching outside the courtyard is flagged; a placement moves the whole model', () => {
+  const f = fp('R_0603_1608Metric');
+  const big = { source: 'shapes', shapes: [{ ...newShape(f, 'box'), size: [10 * MM, MM, MM] }] };
+  assert.match(checkModel(f, big)[0].text, /outside the courtyard/);
+  const m = { ...generatedModel(f), placement: { offset: [0, 0, 2 * MM], rotate: [0, 0, 90], scale: 1 } };
+  const a = meshBounds(modelMesh(f, generatedModel(f))), b = meshBounds(modelMesh(f, m));
+  assert.ok(Math.abs(b.min[2] - (a.min[2] + 2)) < 1e-6, 'raised 2 mm');
+  assert.ok(Math.abs((b.max[0] - b.min[0]) - (a.max[1] - a.min[1])) < 1e-6, 'turned a quarter');
+});
+
+test('a Footprint model is saved in the Native format and read back', () => {
+  const p = newProject('M');
+  const f = structuredClone(fp('SOIC-8_3.9x4.9mm_P1.27mm'));
+  f.model = { ...toShapesModel(f, generatedModel(f)), placement: { offset: [0, 0, 0], rotate: [0, 0, 0], scale: 1 } };
+  const g = structuredClone(fp('SOT-23'));
+  g.model = generatedModel(g);
+  addFootprint(p, 'test', f); addFootprint(p, 'test', g);
+  const q = deserialize(serialize(p));
+  assert.deepEqual(q.footprints['test/' + f.name].footprint.model, f.model);
+  assert.deepEqual(q.footprints['test/' + g.name].footprint.model, g.model);
+});
