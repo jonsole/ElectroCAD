@@ -3,7 +3,7 @@
 import { APP_NAME, LOGO_SVG } from './brand.js';
 import { h, button, icon, modal, popupMenu, toast } from './ui/dom.js';
 import { platform } from './platform.js';
-import { parseLibrary, serializeLibrary } from './core/library.js';
+import { parseLibrary, serializeLibrary, newLibrary, addProjectToLibrary, linkProjectToLibrary } from './core/library.js';
 import { bindLibrary } from './core/parts.js';
 import { allFootprints } from './library/footprints.js';
 import { HIGHLIGHT_STYLES, DEFAULT_HIGHLIGHT } from './view/highlight.js';
@@ -323,6 +323,7 @@ export class App {
       toast(`Couldn't import ${name}: ${err.message || err}`, 'error', 9000);
       return null;
     }
+    await this._designLibrary(r, name);
     await this.saveNow();
     this.setProject(r.project);
     await this.saveNow();
@@ -368,7 +369,9 @@ export class App {
       const trial = deserialize(serialize(this.project));
       run(trial, file.text);
       deserialize(serialize(trial));
-      this.edit(`Import ${file.name}`, (p) => { r = run(p, file.text); });
+      let lib = null;
+      this.edit(`Import ${file.name}`, (p) => { r = run(p, file.text); lib = this._designLibrarySync(r, file.name.replace(/\.(sch|brd)$/i, ''), p); });
+      if (lib) await this.saveLibrary(lib);
     } catch (err) {
       console.error(err);
       toast(`Couldn't import ${file.name}: ${err.message || err}`, 'error', 9000);
@@ -384,6 +387,34 @@ export class App {
     return r;
   }
 
+  /**
+   * An imported design's Parts go into a Library named after it (#111): made, or merged into one of
+   * that name; the Project's Parts are linked to it and the Project uses it. Notes it on `r`.
+   */
+  async _designLibrary(r, name, project = r.project) {
+    const lib = this._designLibrarySync(r, name, project);
+    if (lib) await this.saveLibrary(lib);
+  }
+
+  _designLibrarySync(r, name, project) {
+    try {
+      let lib = this.libraries.find((l) => l.name.toLowerCase() === name.toLowerCase());
+      const merged = !!lib;
+      lib ||= newLibrary(name, this.libraries.map((l) => l.id));
+      // a board-only import's stub parts are placeholders, not devices: only their packages go in
+      const { map, added, reused } = addProjectToLibrary(lib, project, { skip: (key) => key.startsWith('eagle-stub/') });
+      linkProjectToLibrary(project, lib, map);
+      const note = `The parts went into the Library ${lib.name} (${added.length} added${reused ? `, ${reused} already there` : ''}${merged ? ', merged into the Library of that name' : ''}); the project uses it.`;
+      r.library = { name: lib.name, added: added.length, reused, merged, note };
+      r.report = [...(r.report || []), note];
+      return lib;
+    } catch (err) {
+      console.error(err);
+      r.report = [...(r.report || []), `The parts couldn't be put in a Library (${err.message || err}); they are still in the project.`];
+      return null;
+    }
+  }
+
   _importReport(r, { sch, brd, into = false }) {
     const p = r.project, b = p.board;
     const m = modal({ title: `Imported ${p.name}`, width: 640, cls: 'import-report' });
@@ -394,6 +425,7 @@ export class App {
     keep();
     const facts = [
       sch ? `${sch.name}: ${p.schematic.sheets.length} sheet${p.schematic.sheets.length === 1 ? '' : 's'}, ${Object.keys(p.components).length} parts, ${nl ? nl.nets.length : '?'} nets` : null,
+      r.library ? `Its parts are in the Library ${r.library.name}: ${r.library.added} added${r.library.reused ? `, ${r.library.reused} already there` : ''}${r.library.merged ? ' (merged into the Library of that name)' : ''}. The project uses it.` : null,
       brd ? `${brd.name}: ${b.stack.copper}-layer, ${b.footprints.length} footprints, ${b.tracks.length} track segments, ${b.vias.length} vias, ${b.zones.length} zones` : null,
     ].filter(Boolean);
     const ok = r.check.schematic.ok && !r.check.signals.length;
@@ -404,7 +436,7 @@ export class App {
       sch ? row(r.check.schematic.ok ? 'ok' : 'bad', r.check.schematic.ok ? 'The Netlist matches Eagle\'s nets, pin for pin.' : `${r.check.schematic.mismatches.length} net${r.check.schematic.mismatches.length === 1 ? '' : 's'} differ from Eagle's (see the log).`) : null,
       (brd && sch) || into ? row(r.check.signals.length ? 'bad' : 'ok', r.check.signals.length ? `${r.check.signals.length} board signal${r.check.signals.length === 1 ? '' : 's'} don't match the Schematic (see the log).` : 'Every board signal matches the Schematic\'s nets.') : null,
       brd ? drcRow : null,
-      r.report.length ? h('div', { class: 'import-notes' }, h('div', { class: 'set-group-title' }, 'Not carried over, or changed'), h('ul', {}, ...r.report.map((t) => h('li', {}, t)))) : h('p', { class: 'side-note' }, 'Nothing was left out.'),
+      (() => { const notes = r.report.filter((t) => t !== r.library?.note); return notes.length ? h('div', { class: 'import-notes' }, h('div', { class: 'set-group-title' }, 'Not carried over, or changed'), h('ul', {}, ...notes.map((t) => h('li', {}, t)))) : h('p', { class: 'side-note' }, 'Nothing was left out.'); })(),
       h('p', { class: 'side-note' }, 'The import log has all of this as text, with the DRC results once they are in: copy it or save it to report a problem. Import → Show the last import log brings it back.'),
       h('div', { class: 'modal-actions' },
         button({ label: 'Copy log', icon: 'copy', cls: 'btn-outline', title: 'Copy the import log to the clipboard', onClick: () => this.copyImportLog() }),

@@ -380,3 +380,49 @@ export function libraryFromProject(project, name, takenIds = []) {
 export function bumpPart(part) {
   part.origin = { ...(part.origin || {}), version: (part.origin?.version || 0) + 1 };
 }
+
+const sameContent = (a, b) => { const k = ({ id, origin, ...rest }) => { void id; void origin; return JSON.stringify(rest); }; return k(a) === k(b); };
+
+/**
+ * Put a Project's Parts (with their Symbols and Footprints) and its board-only Footprints into a
+ * Library, merging: an identical Part already there is reused, a different one gets an id of its
+ * own. `skip(key, part)`: Parts left out (their Footprints still go in). Returns
+ * { map: Map(project part key -> Library part id), added: [part names], reused: n }.
+ */
+export function addProjectToLibrary(lib, project, { skip = () => false } = {}) {
+  const map = new Map(), added = [];
+  let reused = 0;
+  const before = new Set(Object.keys(lib.parts));
+  const skipped = Object.entries(project.parts).filter(([key, part]) => skip(key, part));
+  for (const [, part] of skipped) for (const v of part.footprints || []) { const f = project.footprints?.[v.footprint]; if (f) addLibraryFootprint(lib, f.footprint); }
+  for (const [key, part] of Object.entries(project.parts)) {
+    if (skipped.some(([k]) => k === key)) continue;
+    const copy = copyPartToLibrary(lib, project, part);
+    const same = [...before].map((id) => lib.parts[id]).find((p) => p && p.name === copy.name && sameContent({ ...p, category: copy.category }, copy));
+    if (same) { delete lib.parts[copy.id]; map.set(key, same.id); reused++; } else { map.set(key, copy.id); added.push(copy.name); }
+  }
+  const used = new Set(Object.values(project.parts).flatMap((p) => (p.footprints || []).map((v) => v.footprint)));
+  for (const [k, f] of Object.entries(project.footprints || {})) if (!used.has(k)) addLibraryFootprint(lib, f.footprint); // board-only (#74)
+  bindLibrary(lib);
+  return { map, added, reused };
+}
+
+/**
+ * Link a Project's Parts to their copies in a Library (from addProjectToLibrary): each takes the
+ * Library origin, under its new key, and the Project uses the Library.
+ */
+export function linkProjectToLibrary(project, lib, map) {
+  const rekey = new Map();
+  for (const [key, id] of map) {
+    const part = project.parts[key], lp = lib.parts[id];
+    if (!part || !lp) continue;
+    const origin = { library: lib.id, partId: id, version: lp.origin?.version || 1 };
+    const nk = `${origin.library}/${origin.partId}@${origin.version}`;
+    if (nk === key) continue;
+    delete project.parts[key];
+    project.parts[nk] = { ...part, id: nk, origin };
+    rekey.set(key, nk);
+  }
+  for (const c of Object.values(project.components)) if (rekey.has(c.partId)) c.partId = rekey.get(c.partId);
+  project.libraries = [...new Set([...(project.libraries || []), lib.id])];
+}

@@ -29,6 +29,11 @@ check('on-board', app.active.id === 'board');
 // the summary
 const m = document.querySelector('.import-report');
 check('report', !!m && /The Netlist matches Eagle's nets, pin for pin/.test(m.textContent) && /Every board signal matches/.test(m.textContent), m?.textContent);
+// the design's parts are in a Library named after it, which the project uses (#111)
+const dlib = app.libraries.find((l) => l.name === 'regulator');
+check('design-library', !!dlib && Object.keys(dlib.parts).length === Object.keys(p.parts).length && (p.libraries || []).includes(dlib.id) && Object.values(p.parts).every((x) => x.origin?.library === dlib.id), [app.libraries.map((l) => l.name), p.libraries]);
+check('library-in-report', /in the Library regulator/.test(m?.textContent || ''));
+check('picker-has-them', app.workspace('schematic').editor.parts.some((x) => x.origin?.library === dlib?.id));
 check('losses', !/Octagonal pads became round/.test(m?.textContent || '') && !/Curved tracks/.test(m?.textContent || '')); // octagons stay octagons (#70), curves stay arcs (#93)
 // the DRC row fills in once the Zones have filled, and the log has it
 for (let i = 0; i < 100 && /waiting for the Zones/.test(m?.textContent || ''); i++) await new Promise((r) => setTimeout(r, 100));

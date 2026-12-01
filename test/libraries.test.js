@@ -72,3 +72,27 @@ test('a Project lists the Libraries it uses; new Projects use Built-in', () => {
   p.libraries.push('my-parts');
   assert.deepEqual(deserialize(serialize(p)).libraries, ['builtin', 'my-parts']);
 });
+
+test('an imported design\'s Parts go into a Library of its name; a second import merges', async () => {
+  const fs = await import('node:fs');
+  const { importEagle } = await import('../src/renderer/io/eagle/index.js');
+  const { addProjectToLibrary, linkProjectToLibrary } = await import('../src/renderer/core/library.js');
+  const { buildNetlist } = await import('../src/renderer/core/netlist.js');
+  const read = (n) => fs.readFileSync(new URL(`./fixtures/eagle/${n}`, import.meta.url), 'utf8');
+  const { project } = importEagle({ sch: read('regulator.sch'), brd: read('regulator.brd'), name: 'regulator' });
+  const nets = JSON.stringify(buildNetlist(project).nets.map((n) => n.pins.map((x) => `${x.ref}.${x.pad}`)));
+  const lib = newLibrary('regulator');
+  const r = addProjectToLibrary(lib, project);
+  assert.equal(r.added.length, Object.keys(project.parts).length);
+  for (const part of Object.values(lib.parts)) assert.deepEqual(partProblems(part, lib).filter((x) => /Damaged|missing/.test(x)), [], part.name);
+  linkProjectToLibrary(project, lib, r.map);
+  assert.ok(Object.values(project.parts).every((p) => p.origin.library === lib.id), 'Parts take the Library origin');
+  assert.ok(project.libraries.includes(lib.id));
+  assert.equal(JSON.stringify(buildNetlist(project).nets.map((n) => n.pins.map((x) => `${x.ref}.${x.pad}`))), nets, 'the nets are as before');
+  deserialize(serialize(project));
+  // the same design again: everything reused, nothing added
+  const again = importEagle({ sch: read('regulator.sch'), brd: read('regulator.brd'), name: 'regulator' }).project;
+  const r2 = addProjectToLibrary(lib, again);
+  assert.deepEqual([r2.added.length, r2.reused], [0, Object.keys(again.parts).length]);
+  assert.equal(Object.keys(lib.parts).length, r.added.length);
+});
