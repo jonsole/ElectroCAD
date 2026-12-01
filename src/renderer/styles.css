@@ -1029,3 +1029,7 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .lib-props-pane { width: 320px; flex: none; overflow: auto; background: var(--panel); border-left: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; padding: 8px; }
 .lib-props-pane[hidden] { display: none; }
 .lib-props-pane .fixed-card { position: static; width: auto; max-height: none; box-shadow: none; }
+.pp-card.pp-drag { cursor: grab; }
+.pp-card.dragging { opacity: 0.4; }
+.pp-card.drop-before { box-shadow: -3px 0 0 0 var(--accent); }
+.pp-card.drop-after { box-shadow: 3px 0 0 0 var(--accent); }

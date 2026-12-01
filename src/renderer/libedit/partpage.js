@@ -98,11 +98,11 @@ export class PartPage {
         h('label', { class: 'pp-field' }, h('span', {}, 'Category'), cat), text('Manufacturer', 'manufacturer', { placeholder: 'Generic' }),
         text('Description', 'description', { cls: 'wide', placeholder: 'What it is' }), text('Keywords', 'keywords', { cls: 'wide', placeholder: 'for the picker search' })),
       h('section', { class: 'pp-section' },
-        h('div', { class: 'pp-title' }, h('h3', {}, 'Units'), h('span', { class: 'pp-sub' }, 'Each is placed on the Schematic on its own (U1A, U1B…) and shows a Symbol'),
+        h('div', { class: 'pp-title' }, h('h3', {}, 'Units'), h('span', { class: 'pp-sub' }, 'Each is placed on the Schematic on its own (U1A, U1B…) and shows a Symbol · drag to reorder'),
           ro ? null : button({ label: 'Add unit', icon: 'plus', cls: 'btn-outline btn-xs', onClick: (e) => this.addUnitMenu(e.currentTarget) })),
         h('div', { class: 'pp-cards' }, ...d.units.map((u, i) => this.unitCard(u, i, C)), d.units.length ? null : h('div', { class: 'pp-none' }, 'No units yet.'))),
       h('section', { class: 'pp-section' },
-        h('div', { class: 'pp-title' }, h('h3', {}, 'Footprints'), h('span', { class: 'pp-sub' }, 'Each variant joins the pins to its pads; a Component chooses one'),
+        h('div', { class: 'pp-title' }, h('h3', {}, 'Footprints'), h('span', { class: 'pp-sub' }, 'Each variant joins the pins to its pads; a Component chooses one · drag to reorder (the first is the default)'),
           ro ? null : button({ label: 'Add footprint', icon: 'plus', cls: 'btn-outline btn-xs', onClick: (e) => this.addFootprintMenu(e.currentTarget) })),
         h('div', { class: 'pp-cards' }, ...d.footprints.map((v, i) => this.variantCard(v, i)), d.footprints.length ? null : h('div', { class: 'pp-none' }, 'No footprints yet.'))),
       problems.length
@@ -141,16 +141,16 @@ export class PartPage {
     const name = h('input', { class: 'input pp-unit-name', type: 'text', value: u.name, 'aria-label': 'Unit name', disabled: ro, title: 'The Unit\'s name: U1A, U1B… use it' });
     name.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') name.blur(); });
     name.addEventListener('change', () => this.renameUnit(i, name.value.trim()));
-    return h('div', { class: 'pp-card', dataset: { unit: u.name } },
+    return this.dragCard(h('div', { class: 'pp-card', dataset: { unit: u.name } },
       img,
       h('div', { class: 'pp-card-row' }, name,
         h('button', { class: 'pp-link', type: 'button', title: 'Open the Symbol (shared by every Part that uses it)', onClick: () => this.host.openItem('symbol', u.symbol, { from: this.partId }) }, sym ? sym.name : `${u.symbol} (missing)`)),
       h('div', { class: 'pp-card-meta' }, `${sym?.pins.length ?? 0} pin${sym?.pins.length === 1 ? '' : 's'}`),
       ro ? null : h('div', { class: 'pp-card-actions' },
-        button({ icon: 'arrowLeft', title: 'Move left', cls: 'btn-ghost btn-xs', onClick: () => this.moveUnit(i, -1) }),
-        button({ icon: 'arrowRight', title: 'Move right', cls: 'btn-ghost btn-xs', onClick: () => this.moveUnit(i, 1) }),
+        button({ label: 'Edit', icon: 'pencil', cls: 'btn-outline btn-xs', title: 'Edit its Symbol (shared by every Part that uses it)', onClick: () => this.host.openItem('symbol', u.symbol, { from: this.partId }) }),
+        button({ label: 'Duplicate', icon: 'duplicate', cls: 'btn-outline btn-xs', title: 'Another Unit showing the same Symbol (as an op-amp\'s second half)', onClick: () => this.duplicateUnit(i) }),
         button({ icon: 'swapVert', title: 'Show another Symbol', cls: 'btn-ghost btn-xs', onClick: (e) => this.symbolMenu(e.currentTarget, (id) => this.edit('Unit symbol', (p) => { p.units[i].symbol = id; })) }),
-        button({ icon: 'trash', title: `Remove unit ${u.name}`, cls: 'btn-ghost btn-xs', onClick: () => this.removeUnit(i) })));
+        button({ icon: 'trash', title: `Remove unit ${u.name}`, cls: 'btn-ghost btn-xs', onClick: () => this.removeUnit(i) }))), 'units', i);
   }
 
   variantCard(v, i) {
@@ -165,15 +165,88 @@ export class PartPage {
     name.addEventListener('change', () => { if (name.value.trim()) this.edit('Rename footprint variant', (p) => { p.footprints[i].name = name.value.trim(); }); });
     const status = !st.footprint ? 'Its footprint is missing'
       : `${st.connected} / ${st.total} pins connected${st.pads.length ? ` · ${st.pads.length} pad${st.pads.length === 1 ? '' : 's'} unused` : ''}${st.missing.length ? ` · ${st.missing.length} to pads it hasn't got` : ''}`;
-    return h('div', { class: 'pp-card', dataset: { variant: v.id } },
+    return this.dragCard(h('div', { class: 'pp-card', dataset: { variant: v.id } },
       c,
       h('div', { class: 'pp-card-row' }, name,
         h('button', { class: 'pp-link', type: 'button', title: 'Open the Footprint (shared by every Part that uses it)', onClick: () => this.host.openItem('footprint', v.footprint, { from: this.partId }) }, fp ? fp.name : `${v.footprint} (missing)`)),
       h('div', { class: 'pp-card-meta ' + (ok ? 'pp-good' : 'pp-bad'), title: st.pins.length ? `Not connected: ${st.pins.map((p) => (this.draft.units.length > 1 ? `${p.unit}.` : '') + pinText(p.pin)).join(', ')}` : '' }, status),
       ro ? null : h('div', { class: 'pp-card-actions' },
+        button({ label: 'Edit', icon: 'pencil', cls: 'btn-outline btn-xs', title: 'Edit its Footprint (shared by every Part that uses it)', onClick: () => this.host.openItem('footprint', v.footprint, { from: this.partId }) }),
+        button({ label: 'Duplicate', icon: 'duplicate', cls: 'btn-outline btn-xs', title: 'A copy of this Footprint as another variant, its pins on the same pads (to change it without changing this one)', onClick: () => this.duplicateVariant(i) }),
         button({ label: 'Connect', icon: 'wire', cls: 'btn-outline btn-xs', title: 'Which pad each pin goes to', onClick: (e) => this.connectMenu(i, e.currentTarget) }),
-        i ? button({ icon: 'star', title: 'Make it the default (first) footprint', cls: 'btn-ghost btn-xs', onClick: () => this.edit('Default footprint', (p) => { const [x] = p.footprints.splice(i, 1); p.footprints.unshift(x); }) }) : null,
-        button({ icon: 'trash', title: `Remove ${v.name}`, cls: 'btn-ghost btn-xs', onClick: () => this.edit('Remove footprint', (p) => { p.footprints.splice(i, 1); }) })));
+        button({ icon: 'trash', title: `Remove ${v.name}`, cls: 'btn-ghost btn-xs', onClick: () => this.edit('Remove footprint', (p) => { p.footprints.splice(i, 1); }) }))), 'footprints', i);
+  }
+
+  /**
+   * Cards in a row reorder by dragging (#112): drop one before or after another. The first footprint
+   * is the default for a new Component.
+   */
+  dragCard(card, list, i) {
+    if (this.readOnly) return card;
+    card.draggable = true;
+    card.classList.add('pp-drag');
+    card.title = list === 'footprints' ? 'Drag to reorder: the first is the default for a new part' : 'Drag to reorder';
+    // fields and buttons inside work as usual; the card drags from anywhere else
+    for (const el of card.querySelectorAll('input, button')) { el.draggable = false; el.addEventListener('dragstart', (e) => e.preventDefault()); }
+    card.addEventListener('dragstart', (e) => {
+      if (e.target !== card) return;
+      this._drag = { list, i };
+      e.dataTransfer.effectAllowed = 'move';
+      try { e.dataTransfer.setData('text/plain', `${list}:${i}`); } catch { /* some browsers */ }
+      card.classList.add('dragging');
+    });
+    card.addEventListener('dragend', () => { this._drag = null; card.classList.remove('dragging'); this.el.querySelectorAll('.drop-before, .drop-after').forEach((x) => x.classList.remove('drop-before', 'drop-after')); });
+    const side = (e) => { const r = card.getBoundingClientRect(); return e.clientX < r.left + r.width / 2 ? 'before' : 'after'; };
+    card.addEventListener('dragover', (e) => {
+      if (this._drag?.list !== list) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      const sd = side(e);
+      card.classList.toggle('drop-before', sd === 'before'); card.classList.toggle('drop-after', sd === 'after');
+    });
+    card.addEventListener('dragleave', () => card.classList.remove('drop-before', 'drop-after'));
+    card.addEventListener('drop', (e) => {
+      if (this._drag?.list !== list) return;
+      e.preventDefault();
+      const from = this._drag.i;
+      let to = side(e) === 'before' ? i : i + 1;
+      if (from < to) to--;
+      this._drag = null;
+      if (to !== from) this.move(list, from, to);
+    });
+    return card;
+  }
+
+  /** Move a Unit or footprint variant from `from` to `to` in its list. */
+  move(list, from, to) {
+    this.edit(list === 'units' ? 'Move unit' : 'Move footprint', (p) => { const [x] = p[list].splice(from, 1); p[list].splice(to, 0, x); });
+  }
+
+  /** Another Unit showing the same Symbol, after this one; named with the next free letter. */
+  duplicateUnit(i) {
+    this.edit('Duplicate unit', (p) => {
+      const names = new Set(p.units.map((u) => u.name));
+      let k = p.units.length, name = unitName(k);
+      while (names.has(name)) name = unitName(++k);
+      p.units.splice(i + 1, 0, { ...p.units[i], name });
+      for (const v of p.footprints) autoConnect(this.src, p, v, 'name', { replace: false });
+    });
+  }
+
+  /** A copy of variant `i`'s Footprint (a new Library item), as a new variant after it with the same connections. */
+  duplicateVariant(i) {
+    const v = this.draft.footprints[i], fp = this.src.footprint(v.footprint);
+    if (!fp) return;
+    const names = new Set(Object.values(this.lib.footprints).map((f) => f.name));
+    let name = `${fp.name} copy`;
+    for (let k = 2; names.has(name); k++) name = `${fp.name} copy ${k}`;
+    const fpId = addLibraryFootprint(this.lib, { ...structuredClone(fp), name });
+    this.edit('Duplicate footprint', (p) => {
+      const ids = new Set(p.footprints.map((x) => x.id));
+      let id = `${v.id}-copy`;
+      for (let k = 2; ids.has(id); k++) id = `${v.id}-copy${k}`;
+      p.footprints.splice(i + 1, 0, { id, name: `${v.name} copy`, footprint: fpId, connect: structuredClone(v.connect) });
+    });
   }
 
   // ---------------------------------------------------------------- Units
@@ -209,12 +282,6 @@ export class PartPage {
       p.units[i].name = name;
       for (const v of p.footprints) for (const c of v.connect) if (c.unit === old) c.unit = name;
     });
-  }
-
-  moveUnit(i, by) {
-    const j = i + by;
-    if (j < 0 || j >= this.draft.units.length) return;
-    this.edit('Move unit', (p) => { const [u] = p.units.splice(i, 1); p.units.splice(j, 0, u); });
   }
 
   removeUnit(i) {
