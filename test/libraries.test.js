@@ -96,3 +96,25 @@ test('an imported design\'s Parts go into a Library of its name; a second import
   assert.deepEqual([r2.added.length, r2.reused], [0, Object.keys(again.parts).length]);
   assert.equal(Object.keys(lib.parts).length, r.added.length);
 });
+
+test('an Eagle .lbr becomes a Library: symbols shared, packages, devices as variants with Eagle\'s connects', async () => {
+  const fs = await import('node:fs');
+  const { importEagleLbr } = await import('../src/renderer/io/eagle/lbr.js');
+  const { mergeLibrary } = await import('../src/renderer/core/library.js');
+  const text = fs.readFileSync(new URL('./fixtures/eagle/regulator.lbr', import.meta.url), 'utf8');
+  const { library: lib } = importEagleLbr(text, { name: 'regulator-parts' });
+  assert.equal(lib.name, 'regulator-parts');
+  const lm = Object.values(lib.parts).find((p) => p.name === 'LM358');
+  assert.deepEqual(lm.units.map((u) => u.name), ['A', 'B', 'P'], 'gates as Units, Eagle\'s names kept');
+  assert.equal(lm.units[0].symbol, lm.units[1].symbol, 'the two op-amps share one Symbol');
+  assert.equal(lm.footprints.length, 1);
+  const src = librarySource(lib);
+  assert.equal(connectStatus(src, lm, lm.footprints[0]).connected, 8);
+  for (const p of Object.values(lib.parts)) assert.deepEqual(partProblems(p, lib), [], p.name);
+  assert.ok(Object.values(lib.parts).every((p) => /^[A-Za-z]/.test(p.prefix)), 'supply symbols get a usable prefix');
+  assert.deepEqual(parseLibrary(serializeLibrary(lib)).parts, lib.parts, 'it saves and reads back');
+  // imported again into a Library of the same name: nothing new
+  const again = importEagleLbr(text, { name: 'regulator-parts' }).library;
+  const m = mergeLibrary(lib, again);
+  assert.deepEqual([m.added.length, m.reused], [0, Object.keys(lib.parts).length]);
+});

@@ -6,7 +6,9 @@
 // later; Built-in is read-only.
 import { h, icon, button, popupMenu, toast, confirmDialog, promptDialog } from '../ui/dom.js';
 import { CardSet } from '../ui/cards.js';
-import { newLibrary, newSymbol, newLibraryPart, newFootprint, addLibraryFootprint, symbolUsers, footprintUsers, copyPartToLibrary, bumpPart, renameLibrary } from '../core/library.js';
+import { newLibrary, newSymbol, newLibraryPart, newFootprint, addLibraryFootprint, symbolUsers, footprintUsers, copyPartToLibrary, bumpPart, renameLibrary, parseLibrary, serializeLibrary, mergeLibrary, libraryFromProject, slugId, LibraryError } from '../core/library.js';
+import { platform } from '../platform.js';
+import { importEagleLbr } from '../io/eagle/lbr.js';
 import { isInline, bindLibrary } from '../core/parts.js';
 import { BUILTIN_LIBRARY } from '../library/starter.js';
 import { allFootprints } from '../library/footprints.js';
@@ -244,6 +246,70 @@ export class LibraryTab {
     this.setMode();
   }
 
+  // ---------------------------------------------------------------- files (M2b)
+
+  /** Open .ecadlib files: each becomes one of your Libraries (a copy with its own id if that id is taken). */
+  async openFiles() {
+    let files;
+    try { files = await platform.importFiles('library'); } catch (e) { toast(`Couldn't read those files: ${e.message || e}`, 'error'); return; }
+    let last = null;
+    for (const f of files || []) {
+      try {
+        const lib = parseLibrary(f.text);
+        const ids = this.libraries.map((l) => l.id);
+        if (ids.includes(lib.id)) {
+          // a Library with that id is already here: keep both (Projects know Libraries by id)
+          const id = slugId(lib.name, ids);
+          for (const part of Object.values(lib.parts)) part.origin = { ...(part.origin || {}), library: id };
+          lib.id = id; lib.name = `${lib.name} (opened)`;
+        }
+        await this.app.saveLibrary(lib);
+        last = lib;
+      } catch (e) { toast(`${f.name}: ${e instanceof LibraryError ? e.message : e.message || e}`, 'error', 6000); }
+    }
+    if (last) { this.openLibrary(last.id); toast(`Opened ${last.name}.`, 'info', 2500); }
+  }
+
+  /** Save a Library as an .ecadlib file, to share it. */
+  async exportLibrary(lib) {
+    await this.flush();
+    const r = await platform.exportFile(`${lib.name}.ecadlib`, serializeLibrary(lib), 'library');
+    if (r) toast(`Saved ${r.name}.`, 'info', 2500);
+  }
+
+  /** Import Eagle .lbr files: each one Library, named after the file (merged into one of that name). */
+  async importLbr() {
+    let files;
+    try { files = await platform.importFiles('lbr'); } catch (e) { toast(`Couldn't read those files: ${e.message || e}`, 'error'); return; }
+    let last = null;
+    for (const f of files || []) {
+      const name = f.name.replace(/\.lbr$/i, '');
+      try {
+        const { library, report } = importEagleLbr(f.text, { name, takenIds: this.libraries.map((l) => l.id) });
+        let lib = this.app.libraries.find((l) => l.name.toLowerCase() === name.toLowerCase());
+        let note;
+        if (lib) { const m = mergeLibrary(lib, library); note = `${m.added.length} parts added to ${lib.name}${m.reused ? `, ${m.reused} already there` : ''}`; } else { lib = library; note = `${Object.keys(lib.parts).length} parts, ${Object.keys(lib.symbols).length} symbols, ${Object.keys(lib.footprints).length} footprints`; }
+        await this.app.saveLibrary(lib);
+        last = lib;
+        toast(`${f.name}: ${note}.${report.length ? ` ${report.join('; ')}.` : ''}`, 'info', 6000);
+      } catch (e) { toast(`${f.name}: ${e.message || e}`, 'error', 6000); }
+    }
+    if (last) this.openLibrary(last.id);
+  }
+
+  /** A new Library holding the open Project's Parts (with their Symbols and Footprints); the Project uses it. */
+  async fromProject() {
+    const p = this.app.project;
+    if (!p || !Object.keys(p.parts).length) { toast('This project has no parts yet.', 'info'); return; }
+    const name = await promptDialog('Library from this project', 'Name', `${p.name} parts`);
+    if (!name?.trim()) return;
+    const lib = libraryFromProject(p, name.trim(), this.libraries.map((l) => l.id));
+    await this.app.saveLibrary(lib);
+    this.openLibrary(lib.id);
+    this.setUse(lib.id, true);
+    toast(`${lib.name}: ${Object.keys(lib.parts).length} parts from ${p.name}.`, 'info', 3000);
+  }
+
   /** Is Library `id` in the open Project's use-list? */
   uses(id) { return (this.app.project?.libraries || []).includes(id); }
 
@@ -270,7 +336,12 @@ export class LibraryTab {
     this.contentsEl = h('div', { class: 'lib-list lib-contents', role: 'tree', 'aria-label': 'Library contents' });
     this.cards = new CardSet('library-tree');
     this.cards.add({ id: 'libraries', title: 'Libraries', icon: 'library', cls: 'lib-side', tip: 'Libraries: open one to edit it; tick the ones this Project uses', body: [this.libsEl,
-      h('div', { class: 'lib-actions' }, button({ icon: 'plus', label: 'New library', cls: 'btn-outline', onClick: () => this.createLibrary() }))] });
+      h('div', { class: 'lib-actions' }, button({ icon: 'plus', label: 'New library', cls: 'btn-outline', onClick: () => this.createLibrary() }),
+        button({ icon: 'import', label: 'Add…', cls: 'btn-outline', title: 'Open a library file, import an Eagle library, or make one from this project', onClick: (e) => popupMenu([
+          { label: 'Open library file (.ecadlib)…', icon: 'folder', onClick: () => this.openFiles() },
+          { label: 'Import Eagle library (.lbr)…', icon: 'import', onClick: () => this.importLbr() },
+          { label: 'Library from this project…', icon: 'parts', onClick: () => this.fromProject() },
+        ], e.currentTarget) }))] });
     this.cards.add({ id: 'contents', title: 'Contents', icon: 'parts', cls: 'lib-side', tip: 'The open Library: its Parts, Symbols and Footprints', body: [h('div', { class: 'side-search lib-search' }, icon('search', 16), this.search), this.contentsEl] });
     return this.cards;
   }
@@ -315,6 +386,7 @@ export class LibraryTab {
         icon(builtin ? 'library' : 'folder', 15), h('span', { class: 'lib-name' }, lib.name), h('span', { class: 'lib-count' }, String(n)),
         builtin ? h('span', { class: 'lib-ver', title: 'Read-only' }, 'built-in') : button({ icon: 'settings', title: `${lib.name}: rename, delete`, cls: 'btn-ghost btn-xs', onClick: (e) => { e.stopPropagation(); popupMenu([
           { label: 'Rename…', icon: 'pencil', onClick: () => this.renameLibrary(lib) },
+          { label: 'Export (.ecadlib)…', icon: 'export', onClick: () => this.exportLibrary(lib) },
           { label: 'Delete…', icon: 'trash', onClick: () => this.deleteLibrary(lib) }], e.currentTarget); } }));
     };
     // Libraries the Project uses that aren't on this computer: its placed Parts still work (they're copies)

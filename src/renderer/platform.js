@@ -151,12 +151,12 @@ export const platform = {
   /** Pick several files to import (an Eagle .sch with its .brd): [{ name, text }] or null. */
   /** Fab files as bytes (a zip, or loose Gerber and drill files): [{ name, bytes }] or null. */
   importFabFiles: () => (native ? native.importBytes('fab') : pickBytes('.zip,.gbr,.ger,.gtl,.gbl,.gts,.gbs,.gto,.gbo,.gtp,.gbp,.gko,.gml,.g1,.g2,.g2l,.g3l,.drl,.xln,.txt,.exc,.cmp,.sol,.stc,.sts,.plc,.pls')),
-  importFiles: (kind = 'eagle') => (native ? native.importFiles(kind) : pickFiles('.sch,.brd')),
+  importFiles: (kind = 'eagle') => (native ? native.importFiles(kind) : pickFiles({ eagle: '.sch,.brd', library: '.ecadlib,.json', lbr: '.lbr' }[kind] || '*')),
   importFile: (kind = 'project') => (native ? native.importFile(kind) : pickFile(kind === 'theme' ? '.json,application/json' : '.ecad,application/json')),
   /** Write an .ecad file: a Save dialog on desktop, a download in the browser. Resolves to { name } or null. */
   async exportFile(suggestedName, text, kind = 'project') {
     if (native) return native.exportFile(suggestedName, text, kind);
-    download(suggestedName, text, { pdf: 'application/pdf', svg: 'image/svg+xml', zip: 'application/zip', log: 'text/plain', csv: 'text/csv' }[kind] || 'application/json');
+    download(suggestedName, text, { pdf: 'application/pdf', svg: 'image/svg+xml', zip: 'application/zip', log: 'text/plain', csv: 'text/csv', library: 'application/json' }[kind] || 'application/json');
     return { name: suggestedName };
   },
 

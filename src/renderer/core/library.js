@@ -381,7 +381,9 @@ export function bumpPart(part) {
   part.origin = { ...(part.origin || {}), version: (part.origin?.version || 0) + 1 };
 }
 
-const sameContent = (a, b) => { const k = ({ id, origin, ...rest }) => { void id; void origin; return JSON.stringify(rest); }; return k(a) === k(b); };
+// JSON with keys in order, so two copies of a Part compare equal however they were built
+const canon = (v) => (Array.isArray(v) ? `[${v.map(canon).join(',')}]` : v && typeof v === 'object' ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(',')}}` : JSON.stringify(v));
+const sameContent = (a, b) => { const k = ({ id, origin, ...rest }) => { void id; void origin; return canon(rest); }; return k(a) === k(b); };
 
 /**
  * Put a Project's Parts (with their Symbols and Footprints) and its board-only Footprints into a
@@ -425,4 +427,25 @@ export function linkProjectToLibrary(project, lib, map) {
   }
   for (const c of Object.values(project.components)) if (rekey.has(c.partId)) c.partId = rekey.get(c.partId);
   project.libraries = [...new Set([...(project.libraries || []), lib.id])];
+}
+
+/**
+ * Merge Library `src` into `dst`: its Parts (with their Symbols and Footprints) and its other
+ * Symbols and Footprints. An identical Part already there is reused; a different one with the
+ * same name gets an id of its own. Returns { added: [part names], reused: n }.
+ */
+export function mergeLibrary(dst, src) {
+  const added = [];
+  let reused = 0;
+  const before = new Set(Object.keys(dst.parts));
+  for (const part of Object.values(src.parts || {})) {
+    if (isInline(part)) continue;
+    const copy = copyPartToLibrary(dst, src, part);
+    const same = [...before].map((id) => dst.parts[id]).find((p) => p && p.name === copy.name && sameContent({ ...p, category: copy.category }, copy));
+    if (same) { delete dst.parts[copy.id]; reused++; } else added.push(copy.name);
+  }
+  for (const s of Object.values(src.symbols || {})) addLibrarySymbol(dst, s);
+  for (const f of Object.values(src.footprints || {})) addLibraryFootprint(dst, f);
+  bindLibrary(dst);
+  return { added, reused };
 }

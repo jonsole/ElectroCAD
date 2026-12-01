@@ -149,7 +149,7 @@ export function packageToFootprint(pkg, { report = new Report(), rules = DEFAULT
 // Eagle pin functions (#63)
 const PIN_SHAPE = { dot: 'inverted', clk: 'clock', dotclk: 'inverted-clock' };
 
-function symbolUnit(sym, gateName, numberOf) {
+export function symbolUnit(sym, gateName, numberOf) {
   const pins = [];
   for (const p of sym.all('pin')) {
     const name = p.attr('name');
