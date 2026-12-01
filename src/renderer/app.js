@@ -371,7 +371,7 @@ export class App {
       deserialize(serialize(trial));
       let lib = null;
       this.edit(`Import ${file.name}`, (p) => { r = run(p, file.text); lib = this._designLibrarySync(r, file.name.replace(/\.(sch|brd)$/i, ''), p); });
-      if (lib) await this.saveLibrary(lib);
+      if (lib) { await this.saveLibrary(lib); this.libraryTab?.openLibrary(lib.id); }
     } catch (err) {
       console.error(err);
       toast(`Couldn't import ${file.name}: ${err.message || err}`, 'error', 9000);
@@ -393,7 +393,7 @@ export class App {
    */
   async _designLibrary(r, name, project = r.project) {
     const lib = this._designLibrarySync(r, name, project);
-    if (lib) await this.saveLibrary(lib);
+    if (lib) { await this.saveLibrary(lib); this.libraryTab?.openLibrary(lib.id); }
   }
 
   _designLibrarySync(r, name, project) {

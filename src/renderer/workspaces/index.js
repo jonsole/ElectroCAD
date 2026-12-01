@@ -139,7 +139,11 @@ function library(app) {
   treeCards.mount(ws);
   symCards.mount(ws);
   fpCards.mount(ws);
-  if (!lt.libId) lt.libId = app.libraries[0]?.id || 'builtin';
+  // the Library to show: one this Project uses (its own, e.g. an import's, before Built-in), else
+  // the one open before, else the first of the user's
+  const used = (app.project?.libraries || []).filter((id) => id !== 'builtin' && app.libraries.some((l) => l.id === id));
+  if (used.length && !used.includes(lt.libId)) lt.libId = used.at(-1);
+  if (!lt.libId || !lt.lib) lt.libId = app.libraries[0]?.id || 'builtin';
   lt.setMode();
   return ws;
 }

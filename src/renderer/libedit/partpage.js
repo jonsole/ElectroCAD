@@ -74,7 +74,7 @@ export class PartPage {
 
   render() {
     const d = this.draft;
-    if (!d) { this.el.replaceChildren(h('div', { class: 'pp-empty' }, 'Open a Part from the Library on the left, or make a New part.')); return; }
+    if (!d) { this.renderOverview(); return; }
     const C = this.app.canvasColors('schematic');
     const ro = this.readOnly;
     const text = (label, key, opts = {}) => {
@@ -109,6 +109,28 @@ export class PartPage {
         ? h('section', { class: 'pp-problems lib-problems', role: 'status' }, h('b', {}, 'To finish this part:'), h('ul', {}, ...problems.map((x) => h('li', {}, x))))
         : h('section', { class: 'pp-ok lib-ok' }, 'Ready to place: every pin has a pad in every footprint.'),
     );
+  }
+
+  /** No Part open: the open Library's Parts as tiles (click one to open it). */
+  renderOverview() {
+    const lib = this.host.lib;
+    if (!lib) { this.el.replaceChildren(h('div', { class: 'pp-empty' }, 'Open a Library on the Libraries card.')); return; }
+    const C = this.app.canvasColors('schematic');
+    const parts = Object.values(lib.parts || {}).filter((p) => Array.isArray(p.footprints)).sort((a, b) => a.name.localeCompare(b.name));
+    const src = librarySource(lib);
+    const tile = (p) => {
+      const view = p.units.length ? unitView(src, p, 0, p.footprints[0] || null) : null;
+      return h('button', { class: 'pp-tile', type: 'button', title: `Open ${p.name}`, dataset: { part: p.id }, onClick: () => this.host.openItem('part', p.id) },
+        h('img', { alt: '', src: view ? unitThumbnail(view, C, 150) : '', style: { background: C.paper || C.background } }),
+        h('span', { class: 'pp-tile-name' }, p.name),
+        h('span', { class: 'pp-tile-meta' }, `${p.units.length > 1 ? `${p.units.length} units · ` : ''}${p.footprints.map((v) => v.name).join(', ') || 'no footprint'}`));
+    };
+    const ro = this.host.readOnly;
+    this.el.replaceChildren(
+      h('div', { class: 'pp-head' }, h('h2', {}, lib.name, ro ? h('span', { class: 'pp-ro' }, 'Built-in, read-only') : null),
+        ro ? null : button({ label: 'New part…', icon: 'plus', cls: 'btn-primary', onClick: () => this.host.newPartWizard() })),
+      h('p', { class: 'side-note' }, `${parts.length} part${parts.length === 1 ? '' : 's'}, ${Object.keys(lib.symbols || {}).length} symbols, ${Object.keys(lib.footprints || {}).length} footprints. Click a part to open it; the Contents card lists its symbols and footprints too.`),
+      parts.length ? h('div', { class: 'pp-tiles' }, ...parts.map(tile)) : h('div', { class: 'pp-empty' }, ro ? 'No parts.' : 'No parts yet: New part… makes one.'));
   }
 
   unitCard(u, i, C) {
