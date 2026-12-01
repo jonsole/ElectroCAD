@@ -62,7 +62,7 @@ const sel = ed.propsEl.querySelector('select[aria-label="Footprint"]');
 const tht = [...sel.options].find((o) => /THT|Axial|PinHeader/.test(o.textContent));
 sel.value = tht.value; sel.dispatchEvent(new Event('change'));
 const comp = () => app.project.components[ids.r1];
-check('swap-board', window.electrocadLib.project.footprintOf(app.project, comp()).name === tht.textContent && fp(ids.r1).rot === 33.33 && fp(ids.r1).side === 'B', [window.electrocadLib.project.footprintOf(app.project, comp())?.name, tht.textContent]);
+check('swap-board', 'p:' + comp().footprint?.variant === tht.value && /Axial/.test(window.electrocadLib.project.footprintOf(app.project, comp()).name) && fp(ids.r1).rot === 33.33 && fp(ids.r1).side === 'B', [window.electrocadLib.project.footprintOf(app.project, comp())?.name, tht.textContent]);
 check('swap-rats', Object.values(ed._rats.unrouted).reduce((a, b) => a + b, 0) === 1);
 // …and from the Schematic inspector
 app.setWorkspace('schematic');
@@ -74,7 +74,7 @@ ssel.value = smd.value; ssel.dispatchEvent(new Event('change'));
 check('swap-schematic', /0603/.test(window.electrocadLib.project.footprintOf(app.project, comp()).name) && fp(ids.r1).side === 'B' && fp(ids.r1).rot === 33.33);
 // undo the swap: back to the THT one, still in place
 key('z', { ctrlKey: true });
-check('undo-swap', window.electrocadLib.project.footprintOf(app.project, comp()).name === tht.textContent);
+check('undo-swap', 'p:' + comp().footprint?.variant === tht.value);
 app.setWorkspace('board');
 await app.saveNow();
 return { fails };

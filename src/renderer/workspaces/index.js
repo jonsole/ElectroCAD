@@ -6,8 +6,7 @@ import { Workspace, later, sep, spacer, section, segmented, toolButton } from '.
 import { SCH_GRID, mm } from '../core/units.js';
 import { BoardEditor } from '../board/editor.js';
 import { SchematicEditor } from '../schematic/editor.js';
-import { LibraryEditor } from '../libedit/editor.js';
-import { FootprintEditor } from '../libedit/fpeditor.js';
+import { LibraryTab } from '../libedit/library.js';
 import { openPrintDialog } from '../print/dialog.js';
 import { GerberPanel } from '../gerber/panel.js';
 
@@ -89,51 +88,58 @@ function gerber(app) {
 }
 
 function library(app) {
-  // the editors live on the app, so an unsaved Part or Footprint survives switching Projects
-  const sym = (app.libEditor ||= new LibraryEditor(app));
-  const fpe = (app.fpEditor ||= new FootprintEditor(app));
-  app.libMode ||= 'symbol';
-  const cur = () => (app.libMode === 'footprint' ? fpe : sym);
-  // both editors' toolbars, palettes and side panels are built; the Symbol | Footprint switch shows one
+  // the Library tab's controller lives on the app, so what's open survives switching Projects (#111)
+  const lt = (app.libraryTab ||= new LibraryTab(app));
+  const page = lt.page, sym = lt.sym, fpe = lt.fpe;
+  if (!['part', 'symbol', 'footprint'].includes(app.libMode)) app.libMode = 'part';
+  const cur = () => lt.editor;
   const part = (cls, kids) => h('div', { class: `lib-mode ${cls}` }, ...kids.map((k) => k || h('span', { class: 'sep-h' })));
-  const symCards = sym.buildSide(), fpCards = fpe.buildSide(); // each editor's cards over the canvas
-  const symBar = h('div', { class: 'lib-mode-bar' }, ...sym.toolbar(), sep(), ...symCards.buttons()), fpBar = h('div', { class: 'lib-mode-bar' }, ...fpe.toolbar(), sep(), ...fpCards.buttons());
+  // the Libraries and Contents cards, and each editor's own cards, over the canvas
+  const treeCards = lt.buildSide(), symCards = sym.buildSide(), fpCards = fpe.buildSide();
+  const bar = (ed, cards) => h('div', { class: 'lib-mode-bar' }, ...ed.toolbar(), ...(cards ? [sep(), ...cards.buttons()] : []));
+  const pageBar = bar(page), symBar = bar(sym, symCards), fpBar = bar(fpe, fpCards);
   const symTools = part('tool-set', sym.tools()), fpTools = part('tool-set', fpe.tools());
   let ws;
-  const seg = segmented([['symbol', 'Symbol', 'schematic', 'Edit Symbols (Parts)'], ['footprint', 'Footprint', 'pad', 'Edit Footprints: pads, silk, courtyard, fab; Generator…']], app.libMode, (id) => setMode(id));
-  function setMode(id) {
-    app.libMode = id;
-    for (const b of seg.querySelectorAll('button')) b.classList.toggle('active', b.dataset.id === id);
-    const f = id === 'footprint';
-    symBar.hidden = f; symTools.hidden = f; symCards.setVisible(!f);
-    fpBar.hidden = !f; fpTools.hidden = !f; fpCards.setVisible(f);
+  lt.onMode = () => {
+    const m = app.libMode;
+    pageBar.hidden = m !== 'part'; symBar.hidden = m !== 'symbol'; fpBar.hidden = m !== 'footprint';
+    symTools.hidden = m !== 'symbol'; fpTools.hidden = m !== 'footprint';
+    symCards.setVisible(m === 'symbol'); fpCards.setVisible(m === 'footprint');
+    page.el.hidden = m !== 'part';
     if (ws) {
       ws.editor = cur();
       ws.view.canvas.style.cursor = '';
       ws.refresh(); ws.recolor();
       sym._updateStrip?.(); fpe._updateStrip?.(); // only the shown editor's context strip shows
-      if (f && !fpe.draft) ws.view.fitHome();
+      fpe.model3d?.sync();
+      page.refresh();
+      if (m === 'symbol') ws.view.fitHome();
     }
-  }
+  };
   ws = new Workspace({
     colors: () => app.canvasColors(app.libMode === 'footprint' ? 'board' : 'schematic'), // the Footprint editor uses the Board theme
     draw: (ctx, view, C) => cur().draw(ctx, view, C),
-    onRefresh: () => cur().refresh(),
-    id: 'library', label: 'Library', icon: 'library', title: 'Library: your Libraries, and the Symbol and Footprint editors',
+    onRefresh: () => { cur().refresh(); lt.refresh(); },
+    id: 'library', label: 'Library', icon: 'library', title: 'Library: your Libraries, with their Parts, Symbols and Footprints',
     grid: SCH_GRID, home: { x0: -20e6, y0: -15e6, x1: 20e6, y1: 15e6 },
-    toolbar: [seg, sep(), symBar, fpBar],
+    toolbar: [lt.crumbs(), sep(), pageBar, symBar, fpBar],
     hint: '',
     tools: [symTools, fpTools],
-    side: '', // Libraries, Part and Properties are cards over the canvas
+    side: '', // the cards float over the canvas
     chips: () => cur().chips(),
     status: () => cur().status(),
   });
   sym.attach(ws);
   fpe.attach(ws);
+  ws.view.canvas.after(page.el); // the Part page covers the canvas
+  page.host = lt;
+  lt.ws = ws;
   ws.view.onContextMenu = (e) => cur().contextMenu?.(e); // right-click: the shown editor's menu
+  treeCards.mount(ws);
   symCards.mount(ws);
   fpCards.mount(ws);
-  setMode(app.libMode);
+  if (!lt.libId) lt.libId = app.libraries[0]?.id || 'builtin';
+  lt.setMode();
   return ws;
 }
 

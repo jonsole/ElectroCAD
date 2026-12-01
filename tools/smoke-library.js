@@ -1,13 +1,20 @@
-// Library journey (#13): make a two-Unit Part from scratch (a save with a Unit without Pins is
-// refused), save it to a new Library, find it in the Schematic picker, place it (recording its
-// Library origin), undo stays in the Library tab, copy a built-in Part; it survives a restart.
+// Library journey (#13, #111), as Eagle works: make a Library; in it a Part whose two Units show
+// one shared Symbol drawn here (pins named, not numbered); give it an SOIC-8 from the built-in
+// footprints and connect pins to pads; the Project uses the Library, so the picker has the Part;
+// place it (pad numbers on the pins); copy a built-in Part into the Library; it survives a restart.
 const app = window.electrocad;
 const fails = [];
 const check = (name, cond, info) => { if (!cond) fails.push(name + (info !== undefined ? ' -> ' + JSON.stringify(info) : '')); };
 const G = 1270000;
+const tick = () => new Promise((r) => setTimeout(r, 30));
+const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+// answer the next prompt dialog
+const answer = async (text) => { await tick(); const m = [...document.querySelectorAll('.modal')].at(-1); const i = m.querySelector('input'); i.value = text; [...m.querySelectorAll('button')].find((b) => b.textContent === 'OK').click(); await tick(); };
+const menu = async (label) => { await tick(); const it = [...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent.includes(label)); it?.click(); await tick(); return !!it; };
 app.setWorkspace('library');
+await raf();
 const ws = app.workspace('library');
-const ed = ws.editor;
+const lt = app.libraryTab;
 const key = (k, more = {}) => document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, ...more }));
 const click = (x, y) => {
   const r = ws.view.canvas.getBoundingClientRect(); const [sx, sy] = ws.view.view.toScreen([x * G, y * G]);
@@ -15,62 +22,74 @@ const click = (x, y) => {
   ws.view.canvas.dispatchEvent(new PointerEvent('pointermove', { ...o, buttons: 0 }));
   ws.view.canvas.dispatchEvent(new PointerEvent('pointerdown', o)); ws.view.canvas.dispatchEvent(new PointerEvent('pointerup', { ...o, buttons: 0 }));
 };
-await ed.createPart();
-check('new-part', ed.draft && ed.tool === 'pin' && app.libraries.length === 1 && app.libraries[0].name === 'My parts');
-click(-6, -2); click(-6, 2); click(6, 0);
-check('pins', ed.draft.units[0].pins.map((p) => `${p.number}${p.dir}`).join() === '1R,2R,3L', ed.draft.units[0].pins.map((p) => `${p.number}${p.dir}`));
+check('libraries-card', !!document.querySelector('.lib-lib[data-library="builtin"]'));
+// a new Library, opened
+const made = lt.createLibrary(); await answer('My parts'); await made;
+check('library', app.libraries.length === 1 && lt.libId === 'my-parts', app.libraries.map((l) => l.id));
+// a new Part: its page says what's missing
+const np = lt.newPart(); await answer('Dual buffer'); await np;
+const page = lt.page, lib = app.libraries[0];
+check('part-page', app.libMode === 'part' && page.draft?.name === 'Dual buffer' && /Add a unit/.test(page.el.textContent), page.el.textContent.slice(0, 200));
+// Add unit -> New symbol: Unit A shows it
+[...page.el.querySelectorAll('button')].find((b) => b.textContent === 'Add unit').click();
+check('new-symbol', await menu('New symbol'));
+check('unit-a', page.draft.units.length === 1 && lib.symbols[page.draft.units[0].symbol], page.draft.units);
+const symId = page.draft.units[0].symbol;
+// open the Symbol from its card: draw three pins and a body
+page.el.querySelector('.pp-card[data-unit="A"] .pp-link').click();
+await raf();
+const ed = lt.sym;
+check('symbol-editor', app.libMode === 'symbol' && ed.symId === symId && /Dual buffer/.test(document.querySelector('.lib-crumbs').textContent));
+ed.edit('Clear', (d) => { d.graphics = []; });
+key('p'); click(-6, -2); click(-6, 2); click(6, 0);
+check('pins', ed.draft.pins.map((p) => `${p.name}${p.dir}`).join() === '1R,2R,3L', ed.draft.pins.map((p) => `${p.name}${p.dir}`));
 key('b'); click(-2, -1); click(2, 1);
-check('rect', ed.draft.units[0].graphics.length === 2);
-// the Project's undo history is untouched by Part edits
+check('rect', ed.draft.graphics.length === 1);
+// the Project's undo history is untouched by Library edits
 const projectUndo = app.history.undoStack.length;
 key('z', { ctrlKey: true });
-check('undo-in-library', ed.draft.units[0].graphics.length === 1 && app.history.undoStack.length === projectUndo);
+check('undo-in-library', ed.draft.graphics.length === 0 && app.history.undoStack.length === projectUndo);
 key('z', { ctrlKey: true, shiftKey: true });
-check('redo', ed.draft.units[0].graphics.length === 2);
-// resize handles: drag the box's right side out half a grid, then undo
-const drag = (x0, y0, x1, y1) => {
-  const r = ws.view.canvas.getBoundingClientRect();
-  const o = (x, y, buttons) => { const [sx, sy] = ws.view.view.toScreen([x * G, y * G]); return { clientX: r.left + sx, clientY: r.top + sy, button: 0, buttons, bubbles: true, cancelable: true, pointerId: 15 }; };
-  ws.view.canvas.dispatchEvent(new PointerEvent('pointermove', o(x0, y0, 0)));
-  ws.view.canvas.dispatchEvent(new PointerEvent('pointerdown', o(x0, y0, 1)));
-  ws.view.canvas.dispatchEvent(new PointerEvent('pointermove', o(x1, y1, 1)));
-  ws.view.canvas.dispatchEvent(new PointerEvent('pointerup', o(x1, y1, 0)));
-};
-ed.setTool('select'); ed.selection = new Set(['g:1']); ed.refresh();
-drag(2, 0, 2.5, 0);
-check('lib-resize', ed.draft.units[0].graphics[1].b[0] === 2.5 * G, ed.draft.units[0].graphics[1]);
-key('z', { ctrlKey: true });
-check('lib-resize-undo', ed.draft.units[0].graphics[1].b[0] === 2 * G);
-ed.selection.clear(); ed.refresh();
-// the Origin tool makes a clicked point the anchor: click Pin 1's tip, the Part shifts
-key('o'); click(-6.1, -2);
-check('lib-origin', JSON.stringify(ed.draft.units[0].pins[0].at) === '[0,0]' && ed.draft.units[0].pins[2].at[0] === 12 * G && ed.tool === 'select', ed.draft.units[0].pins.map((p) => p.at));
-key('z', { ctrlKey: true });
-check('lib-origin-undo', ed.draft.units[0].pins[0].at[0] === -6 * G);
-// a second Unit without Pins can't be saved
-document.querySelector('.ws-root[data-ws="library"] .chip-add').click();
-check('unit-b', ed.draft.units.length === 2 && ed.unit === 1);
-check('problem-shown', /Unit B has no pins/.test(document.querySelector('.lib-problems')?.textContent || ''));
-check('save-refused', (await ed.save()) === false && !Object.keys(app.libraries[0].parts).length);
-key('p'); click(-6, 0);
-const name = document.querySelector('.lib-part input[aria-label="Name"]');
-name.value = 'Dual buffer'; name.dispatchEvent(new Event('change'));
-check('saved', (await ed.save()) === true && app.libraries[0].parts['new-part']?.origin.version === 1, Object.keys(app.libraries[0].parts));
-// the Schematic picker has it, under the Library in the category select
-app.setWorkspace('schematic');
+check('redo', ed.draft.graphics.length === 1 && lib.symbols[symId].graphics.length === 1, 'edits are in the Library');
+// name pin 3 OUT (Properties)
+ed.setTool('select'); ed.selection = new Set(['pin:2']); ed.openProperties();
+const pname = ed.propsEl.querySelector('input[aria-label="Name"]'); pname.value = 'OUT'; pname.dispatchEvent(new Event('change'));
+check('pin-named', lib.symbols[symId].pins[2].name === 'OUT');
+// back to the Part (breadcrumb); Unit B shows the same Symbol
+[...document.querySelectorAll('.lib-crumbs .crumb')].find((b) => b.textContent === 'Dual buffer').click();
+await raf();
+[...page.el.querySelectorAll('button')].find((b) => b.textContent === 'Add unit').click();
+check('pick-symbol', await menu('Dual buffer (3 pins)'));
+check('shared', page.draft.units.length === 2 && page.draft.units[1].symbol === symId);
+// a footprint: SOIC-8 from the built-in ones; then connect the pins in order
+[...page.el.querySelectorAll('button')].find((b) => b.textContent === 'Add footprint').click();
+await menu('From the built-in footprints');
+const pop = document.querySelector('.fp-search-pop'); const q = pop.querySelector('input'); q.value = 'SOIC-8_'; q.dispatchEvent(new Event('input'));
+pop.querySelector('.menu-item').click(); await tick();
+check('variant', page.draft.footprints.length === 1 && page.draft.footprints[0].name === 'SOIC-8' && Object.values(lib.footprints).some((f) => /^SOIC-8/.test(f.name)), page.draft.footprints);
+page.el.querySelector('.pp-card[data-variant] .btn-outline').click();
+check('auto-order', await menu('pins in order'));
+check('connected', /6 \/ 6 pins connected/.test(page.el.querySelector('.pp-card[data-variant]').textContent), page.el.querySelector('.pp-card[data-variant]')?.textContent);
+// the Project uses the Library: tick it; the picker has the Part
+const use = document.querySelector('.lib-lib[data-library="my-parts"] input[type="checkbox"]');
+use.click(); await tick();
+check('uses', (app.project.libraries || []).includes('my-parts'));
+await new Promise((r) => setTimeout(r, 400)); // saved
+app.setWorkspace('schematic'); await raf();
 const sch = app.workspace('schematic').editor;
-const opt = [...document.querySelectorAll('.side-filter select option')].find((o) => o.textContent === 'My parts');
-check('category-option', !!opt);
-check('in-picker', !!document.querySelector('.part-tile[aria-label="Dual buffer"]'));
 const part = sch.parts.find((p) => p.name === 'Dual buffer');
+check('in-picker', !!part && !!document.querySelector('.part-tile[aria-label="Dual buffer"]'));
 sch.beginPlace(part); sch.placing.at = [40 * G, 40 * G]; const r = sch.commitPlace(); sch.endPlace();
-check('origin', r && app.project.parts[r.comp.partId]?.origin?.library === 'my-parts' && r.comp.partId === 'my-parts/new-part@1', r?.comp.partId);
-// a built-in Part opens as a copy, saved into the Library
-app.setWorkspace('library');
-const builtinRow = [...document.querySelectorAll('.lib-group[data-library="builtin"] .lib-part-row')].find((b) => b.textContent.includes('NE555'));
-builtinRow.click();
-await new Promise((res) => setTimeout(res, 50));
-check('copy-open', ed.draft?.name === 'NE555' && ed.libId === 'my-parts');
-check('copy-saved', (await ed.save()) === true && Object.keys(app.libraries[0].parts).length === 2);
+const L = window.electrocadLib;
+check('origin', r && app.project.parts[r.comp.partId]?.origin?.library === 'my-parts', r?.comp.partId);
+check('pad-numbers', r && L.project.pinPositions(app.project, r.sym).map((x) => x.pin.number).join() === '1,2,3', r && L.project.pinPositions(app.project, r.sym).map((x) => x.pin.number));
+// a built-in Part: Copy to my library
+app.setWorkspace('library'); await raf();
+lt.openLibrary('builtin'); lt.openItem('part', 'ne555');
+[...page.el.querySelectorAll('button')].find((b) => /Copy to my library/.test(b.textContent)).click();
+check('copy-menu', await menu('My parts'));
+await new Promise((r) => setTimeout(r, 100));
+check('copied', lt.libId === 'my-parts' && page.draft?.name === 'NE555' && Object.keys(lib.parts).length === 2, Object.keys(lib.parts));
+await lt.flush();
 localStorage.setItem('smoke.lib', JSON.stringify(Object.keys(app.libraries[0].parts).sort()));
 return { fails };

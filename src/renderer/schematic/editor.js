@@ -3,7 +3,7 @@
 // and deleting. Every change is one History transaction (one undo step).
 import { h, icon, button, popupMenu, toast, modal } from '../ui/dom.js';
 import { allFieldStyles, fieldStyleById } from '../ui/fieldStyles.js';
-import { later } from '../workspaces/workspace.js';
+
 import { STARTER_LIBRARY, CATEGORIES, searchParts, groupParts } from '../library/starter.js';
 import { allFootprints } from '../library/footprints.js';
 import { addDrawing, toggleNoConnect, hitNoConnect, placedUnits, unitSuggestion, nextUnplacedUnit, unitLetter, placeSymbol, rotateSymbols, mirrorSymbols, setSymbolsLocked, deleteItems, symbolBounds, hitSymbol, addWire, addBus, addLabel, addSheet, renameSheet, moveSheet, deleteSheet, validateSheetName, hitWire, preferredAxis, routeWire, moveSelection, copySelection, pasteClip, itemsInRect, itemsBounds, cleanupWires } from '../core/schematic.js';
@@ -21,7 +21,7 @@ import { highlight, screenBox, revealBox } from '../view/highlight.js';
 import { probeFromSchematic, schematicTargets, sheetForProbe } from '../core/probe.js';
 import { hitDrawing, drawingDefaults, paperRect, titleBlockLayout, PAPER_SIZES, TITLE_FIELDS, LINE_STYLES } from '../core/drawings.js';
 import { pinPositions, nextRef, partOf } from '../core/project.js';
-import { librarySource, libraryOf, projectSource, variantsOf } from '../core/parts.js';
+import { librarySource, libraryOf, projectSource, variantsOf, isInline } from '../core/parts.js';
 import { isPowerUnit } from '../core/library.js';
 import { onSegment, eq } from '../core/geom.js';
 import { hitBus, busAt } from '../core/bus.js';
@@ -128,17 +128,35 @@ export class SchematicEditor {
   get project() { return this.app.project; }
 
   /** The picker's Parts: the built-in starter Library, then the user's own Libraries (#13). */
-  get parts() { return [...STARTER_LIBRARY, ...(this.app.userParts?.() || [])]; }
+  /** The Parts the picker offers: those of the Libraries this Project uses (#111). */
+  get parts() {
+    const use = new Set(this.project.libraries || []);
+    return [...(use.has('builtin') ? STARTER_LIBRARY : []), ...(this.app.libraries || []).filter((l) => use.has(l.id)).flatMap((l) => Object.values(l.parts).filter((p) => !isInline(p)))];
+  }
 
   /** A user Library was saved, renamed or deleted: refresh the categories and tiles. */
   librariesChanged() { this._fillCategories(); this.renderTiles(); }
 
+  /** The picker's Libraries… menu: tick the Libraries this Project uses (#111). */
+  librariesMenu(anchor) {
+    const lt = this.app.libraryTab;
+    const all = [{ id: 'builtin', name: 'Built-in' }, ...(this.app.libraries || [])];
+    const uses = (id) => (this.project.libraries || []).includes(id);
+    const toggle = (id) => {
+      this.app.edit(uses(id) ? 'Stop using a library' : 'Use a library', (p) => { const l = (p.libraries || []).filter((x) => x !== id); if (!uses(id)) l.push(id); p.libraries = l; });
+      this.librariesChanged(); lt?.renderTree();
+    };
+    popupMenu([...all.map((l) => ({ label: l.name, checked: uses(l.id), onClick: () => toggle(l.id) })), 'sep',
+      { label: 'Open the Library tab', icon: 'library', onClick: () => this.app.setWorkspace('library') }], anchor);
+  }
+
   _fillCategories() {
     const sel = this.catSel;
     if (!sel) return;
-    const libs = this.app.libraries || [];
+    const use = new Set(this.project.libraries || []);
+    const libs = [...(use.has('builtin') ? [{ id: 'builtin', name: 'Built-in' }] : []), ...(this.app.libraries || []).filter((l) => use.has(l.id))];
     sel.replaceChildren(h('option', { value: 'All' }, 'All parts'), ...CATEGORIES.map((c) => h('option', { value: c }, c)),
-      libs.length ? h('optgroup', { label: 'My libraries' }, ...libs.map((l) => h('option', { value: `lib:${l.id}` }, l.name))) : '');
+      libs.length ? h('optgroup', { label: 'Libraries in this project' }, ...libs.map((l) => h('option', { value: `lib:${l.id}` }, l.name))) : '');
     if (![...sel.options].some((o) => o.value === this.category)) this.category = 'All';
     sel.value = this.category;
   }
@@ -219,7 +237,7 @@ export class SchematicEditor {
       this.grid,
       this.fpRow = h('div', { class: 'fp-row', 'aria-label': 'Footprint for the next part' }),
       this.styleFoot = h('div', { class: 'side-foot field-style-foot' }),
-      h('div', { class: 'side-foot' }, later({ label: 'Import', icon: 'import', title: 'Import KiCad or Eagle libraries' }, 32), button({ label: 'New part', icon: 'plus', title: 'Draw a new Part in the Library tab', onClick: () => { this.app.setWorkspace('library'); this.app.libEditor?.createPart(); } }))));
+      h('div', { class: 'side-foot' }, button({ label: 'Libraries…', icon: 'library', title: 'Which Libraries this Project uses (their Parts are in this picker)', onClick: (e) => this.librariesMenu(e.currentTarget) }), button({ label: 'New part', icon: 'plus', title: 'Draw a new Part in the Library tab', onClick: () => { this.app.setWorkspace('library'); this.app.libraryTab?.newPart(); } }))));
     this.panel.addEventListener('wheel', (e) => e.stopPropagation(), { passive: true });
     return this.panel;
   }
@@ -1989,7 +2007,7 @@ export class SchematicEditor {
     const clip = this.clipboard;
     if (!clip) return;
     const ids0 = [...clip.symbols.map((y) => y.id), ...clip.wires.map((w) => w.id), ...(clip.labels || []).map((l) => l.id)];
-    const tmp = { components: clip.components, parts: clip.parts, schematic: { sheets: [{ symbols: clip.symbols, wires: clip.wires, labels: clip.labels || [] }] } };
+    const tmp = { components: clip.components, parts: clip.parts, symbols: clip.partSymbols || {}, footprints: clip.footprints || {}, schematic: { sheets: [{ symbols: clip.symbols, wires: clip.wires, labels: clip.labels || [] }] } };
     const b = itemsBounds(tmp, tmp.schematic.sheets[0], ids0);
     let delta = offset;
     if (!delta) {

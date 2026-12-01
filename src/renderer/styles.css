@@ -901,3 +901,42 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .model-card input[type=color] { padding: 0 2px; height: 24px; }
 .viewer3d-error { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; color: var(--muted); padding: 24px; }
 .viewer3d-error p { max-width: 420px; margin: 6px 0 0; }
+
+/* the Library tab (#111): breadcrumb, Libraries and Contents cards, the Part page */
+.lib-crumbs { display: flex; align-items: center; gap: 2px; min-width: 0; padding: 0 4px; }
+.lib-crumbs .crumb { display: inline-flex; align-items: center; gap: 5px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; padding: 4px 6px; border-radius: 6px; cursor: pointer; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.lib-crumbs .crumb:hover { background: var(--panel-2); color: var(--text); }
+.lib-crumbs .crumb.on { color: var(--text); font-weight: 600; cursor: default; }
+.lib-crumbs .crumb-sep { color: var(--muted); font-size: 11px; }
+.lib-crumbs .crumb-note { color: var(--muted); font-size: 13px; }
+.lib-lib { cursor: pointer; }
+.lib-lib.on { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.lib-use { display: inline-flex; align-items: center; }
+.lib-missing { color: var(--muted); font-style: italic; }
+.lib-kind { margin-top: 6px; }
+.part-page { position: absolute; inset: 0; overflow: auto; background: var(--bg); padding: 20px 28px 40px; padding-right: min(380px, 30vw); z-index: 1; }
+.part-page[hidden] { display: none; }
+.pp-empty { color: var(--muted); margin-top: 40px; text-align: center; }
+.pp-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.pp-head h2 { margin: 0; font-size: 20px; display: flex; align-items: center; gap: 10px; }
+.pp-ro { font-size: 12px; font-weight: 500; color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 2px 8px; }
+.pp-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px 12px; max-width: 900px; }
+.pp-field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+.pp-field.wide { grid-column: span 2; }
+.pp-section { margin-top: 22px; }
+.pp-title { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; }
+.pp-title h3 { margin: 0; font-size: 15px; }
+.pp-sub { color: var(--muted); font-size: 12px; flex: 1; }
+.pp-cards { display: flex; flex-wrap: wrap; gap: 12px; }
+.pp-card { width: 236px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.pp-thumb { width: 220px; height: 150px; border-radius: 6px; display: block; }
+.pp-card-row { display: flex; align-items: center; gap: 6px; }
+.pp-unit-name { width: 70px; flex: none; }
+.pp-link { border: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; padding: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.pp-link:hover { text-decoration: underline; }
+.pp-card-meta { font-size: 12px; color: var(--muted); }
+.pp-card-meta.pp-good { color: color-mix(in srgb, #3fb950 80%, var(--text)); }
+.pp-card-meta.pp-bad { color: var(--danger); }
+.pp-card-actions { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+.pp-none { color: var(--muted); font-size: 13px; padding: 8px 0; }
+.pp-problems, .pp-ok { max-width: 760px; margin-top: 22px; }

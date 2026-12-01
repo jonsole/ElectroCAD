@@ -3,6 +3,7 @@
  "version": 9,
  "id": "p1",
  "name": "LED indicator",
+ "libraries": ["builtin"],
  "parts": {
   "builtin/capacitor@1": {
    "id": "builtin/capacitor@1",

@@ -311,3 +311,72 @@ export function saveFootprint(library, fp, id = null) {
 
 /** Every Footprint in these Libraries: [{ library, id, footprint }]. */
 export const libraryFootprints = (libraries) => libraries.flatMap((l) => Object.entries(l.footprints || {}).map(([id, footprint]) => ({ library: l, id, footprint })));
+
+// ---------------------------------------------------------------- Libraries as Eagle has them (#111)
+
+/** A new, empty Symbol in a Library: a body rectangle and no Pins. Returns its id. */
+export function newSymbol(library, name = 'New symbol') {
+  library.symbols ||= {};
+  const id = slugId(name, Object.keys(library.symbols));
+  library.symbols[id] = { name, graphics: [{ type: 'rect', a: [-4 * G, -4 * G], b: [4 * G, 4 * G], fill: 'background' }], pins: [] };
+  return id;
+}
+
+/** A new Part in a Library (the new shape): no Units or Footprints yet. Returns it, stored. */
+export function newLibraryPart(library, name = 'New part') {
+  const id = slugId(name, Object.keys(library.parts));
+  const part = { id, name, prefix: 'U', defaultValue: name, category: 'ICs', keywords: '', origin: { library: library.id, partId: id, version: 1 }, units: [], footprints: [] };
+  library.parts[id] = part;
+  bindLibrary(library);
+  return part;
+}
+
+/** Put an item into a Library table under an id from its name; an identical one already there is reused. */
+function putItem(table, item) {
+  const same = JSON.stringify(item);
+  for (const [id, x] of Object.entries(table)) if (JSON.stringify(x) === same) return id;
+  const id = slugId(item.name, Object.keys(table));
+  table[id] = structuredClone(item);
+  return id;
+}
+/** Add a Footprint to a Library (a copy; an identical one is reused). Returns its id. */
+export const addLibraryFootprint = (library, fp) => putItem((library.footprints ||= {}), fp);
+/** Add a Symbol to a Library (a copy; an identical one is reused). Returns its id. */
+export const addLibrarySymbol = (library, sym) => putItem((library.symbols ||= {}), sym);
+
+/** The Parts of a Library that use Symbol `id`. */
+export const symbolUsers = (library, id) => Object.values(library.parts || {}).filter((p) => !isInline(p) && p.units.some((u) => u.symbol === id));
+/** The Parts of a Library that use Footprint `id` in a variant. */
+export const footprintUsers = (library, id) => Object.values(library.parts || {}).filter((p) => !isInline(p) && (p.footprints || []).some((v) => v.footprint === id));
+
+/**
+ * Copy a Part from one Library (or anything with symbols and footprints tables: a Project's items
+ * are { library, symbol }) into another, with the Symbols and Footprints it uses. A new id if its
+ * own is taken. Returns the stored copy.
+ */
+export function copyPartToLibrary(dst, src, part, { name = part.name } = {}) {
+  const read = (table, k, key) => { const x = table?.[k]; return x && x[key] && x.library !== undefined ? x[key] : x; };
+  const { category, manufacturer, origin, ...rest } = structuredClone(part);
+  const id = slugId(part.id.replace(/^.*\//, '').replace(/@\d+$/, '') || name, Object.keys(dst.parts));
+  const copy = {
+    ...rest, id, name, category: category || 'Other', ...(manufacturer ? { manufacturer } : {}),
+    origin: { library: dst.id, partId: id, version: 1 },
+    units: part.units.map((u) => ({ ...u, symbol: addLibrarySymbol(dst, read(src.symbols, u.symbol, 'symbol')) })),
+    footprints: (part.footprints || []).filter((v) => read(src.footprints, v.footprint, 'footprint')).map((v) => ({ ...structuredClone(v), footprint: addLibraryFootprint(dst, read(src.footprints, v.footprint, 'footprint')) })),
+  };
+  dst.parts[id] = copy;
+  bindLibrary(dst);
+  return copy;
+}
+
+/** A new Library made of the Parts a Project has (with their Symbols and Footprints). */
+export function libraryFromProject(project, name, takenIds = []) {
+  const lib = newLibrary(name, takenIds);
+  for (const part of Object.values(project.parts)) copyPartToLibrary(lib, project, part);
+  return lib;
+}
+
+/** Raise a Part's version (its content changed since a Project last took it). */
+export function bumpPart(part) {
+  part.origin = { ...(part.origin || {}), version: (part.origin?.version || 0) + 1 };
+}

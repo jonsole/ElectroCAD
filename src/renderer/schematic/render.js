@@ -613,23 +613,25 @@ export function drawSheet(ctx, view, C, project, sheet0, { selection = new Set()
 }
 
 /** A tile thumbnail of a Part's first Unit, centred and fitted into size x size px. */
-export function symbolThumbnail(part, C, size = 144) {
+export function symbolThumbnail(part, C, size = 144) { return unitThumbnail(partUnit(part, 0), C, size); }
+
+/** A tile thumbnail of a Unit as shown (core/parts.js unitView), fitted into size x size px. `labels`: draw pin text. */
+export function unitThumbnail(unit, C, size = 144, { labels = false, height = size } = {}) {
   const c = document.createElement('canvas');
-  c.width = size; c.height = size;
+  c.width = size; c.height = height;
   const ctx = c.getContext('2d');
-  const unit = partUnit(part, 0);
   if (!unit) return '';
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   const add = ([x, y]) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); };
   for (const g of unit.graphics) shapePoints(g).forEach(add);
   for (const p of unit.pins) add(p.at);
-  const pad = size * 0.14;
-  const scale = Math.min((size - 2 * pad) / Math.max(1, x1 - x0), (size - 2 * pad) / Math.max(1, y1 - y0));
-  const ox = size / 2 - ((x0 + x1) / 2) * scale, oy = size / 2 - ((y0 + y1) / 2) * scale;
+  const pad = Math.min(size, height) * (labels ? 0.08 : 0.14);
+  const scale = Math.min((size - 2 * pad) / Math.max(1, x1 - x0), (height - 2 * pad) / Math.max(1, y1 - y0));
+  const ox = size / 2 - ((x0 + x1) / 2) * scale, oy = height / 2 - ((y0 + y1) / 2) * scale;
   const toScreen = ([x, y]) => [x * scale + ox, y * scale + oy];
-  // thick enough to read at tile size
-  // just the shape: pin names and numbers are unreadable at tile size
-  drawUnit(ctx, toScreen, Math.max(scale, 3 / LINE), unit, { at: [0, 0], rot: 0, mirror: false }, null, C, { bare: true });
+  if (labels) { ctx.fillStyle = C.paper || C.background; ctx.fillRect(0, 0, size, height); }
+  // thick enough to read at tile size; pin text only when asked for (a bigger preview)
+  drawUnit(ctx, toScreen, labels ? scale : Math.max(scale, 3 / LINE), unit, { at: [0, 0], rot: 0, mirror: false }, null, C, { bare: !labels });
   return c.toDataURL('image/png');
 }
 

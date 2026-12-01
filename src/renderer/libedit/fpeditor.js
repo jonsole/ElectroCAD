@@ -1,10 +1,10 @@
-// The Footprint editor (#19): the Library tab with the toolbar's Symbol | Footprint switch on
-// Footprint. Pads (rect, roundrect, circle, oval, chamfered; SMD or through-hole with a drill), and
-// silkscreen, courtyard and fab graphics (lines, rectangles, circles, arcs, text with ${REF} and
-// ${VALUE}); one bottom chip per layer (the active layer for new graphics). A Generator… makes
-// standard packages from parameters with a live preview. Footprints save into the user's
-// Libraries; the Symbol editor's PART section attaches them to Parts as Preferred footprints.
-// It has its own undo history, like the Symbol editor, and draws in the Board's colours.
+// The Footprint editor (#19, #111): edits one Footprint of the open Library (the Library tab opens
+// it from the Library's tree or a Part page). Pads (rect, roundrect, circle, oval, chamfered; SMD or
+// through-hole with a drill), and silkscreen, courtyard and fab graphics (lines, rectangles,
+// circles, arcs, text with ${REF} and ${VALUE}); one bottom chip per layer (the active layer for new
+// graphics). A Generator… makes a standard package from parameters, as a new Footprint of the
+// Library. Edits go straight into the Library; the editor has its own undo history and draws in the
+// Board's colours. A Built-in Footprint is shown read-only.
 import { OCTAGON } from '../core/collision.js';
 import { inPolygon } from '../core/zones.js';
 import { h, icon, button, popupMenu, toast, confirmDialog, promptDialog, modal } from '../ui/dom.js';
@@ -12,11 +12,10 @@ import { section, segmented } from '../workspaces/workspace.js';
 import { FootprintModel } from './fpmodel.js';
 import { History } from '../core/history.js';
 import { mm } from '../core/units.js';
-import { newLibrary, newFootprint, footprintProblems, saveFootprint, renameLibrary, SMD_LAYERS, THT_LAYERS, FOOTPRINT_LAYERS, PAD_SHAPES, LibraryError } from '../core/library.js';
+import { footprintProblems, footprintUsers, SMD_LAYERS, THT_LAYERS, FOOTPRINT_LAYERS, PAD_SHAPES } from '../core/library.js';
 import { BOARD_GRIDS, gridLabel, setGridStep, snapToGrid } from '../core/grid.js';
 import { shapeHandles, hitHandle, dragHandle, snapPoint } from '../core/handles.js';
 import { arcCircle, distToSegment2 } from '../core/geom.js';
-import { allFootprints } from '../library/footprints.js';
 import { GENERATORS, generatorDefaults, generatorById } from '../library/generators.js';
 import { drawFootprintGraphics, drawPad } from '../board/render.js';
 import { drawFootprintPreview } from '../schematic/render.js';
@@ -48,9 +47,10 @@ export class FootprintEditor {
     this.app = app;
     this.ownHistory = true;
     this.draft = null;     // the Footprint being edited (a copy; saved explicitly)
-    this.libId = null;     // the Library it is saved to, and its id there (null: not saved yet)
+    this.lib = null;       // the open Library, and the Footprint's id in it (#111)
     this.fpId = null;
-    this.saved = null;
+    this.readOnly = false; // Built-in
+    this.onChange = null;  // (lib, fpId) after each edit: the Library tab saves the Library
     this.tool = 'select';
     this.selection = new Set(); // 'pad:<i>' / 'g:<i>'
     this.activeLayer = 'F.SilkS';
@@ -58,13 +58,29 @@ export class FootprintEditor {
     this.query = '';
     this.grid = loadGrid();
     this.padTpl = { shape: 'roundrect', w: mm(1.5), h: mm(0.6), tht: false, drill: mm(0.8) }; // the next pad
-    this.history = new History(() => this.draft, (d) => { this.draft = d; }, () => this.refresh());
+    this.history = new History(() => this.draft, (d) => { this.draft = d; }, () => { this._commit(); this.refresh(); });
     this.model3d = new FootprintModel(this); // the 2D | 3D switch's 3D view, and the Model card (#110)
   }
 
   get libraries() { return this.app.libraries; }
-  get library() { return this.libraries.find((l) => l.id === this.libId) || null; }
-  get dirty() { return !!this.draft && JSON.stringify(this.draft) !== this.saved; }
+  get library() { return this.lib; }
+  get dirty() { return false; } // every edit is in the Library at once
+
+  /** Write the draft back into its Library. */
+  _commit() {
+    if (!this.draft || this.readOnly || !this.lib?.footprints?.[this.fpId]) return;
+    this.lib.footprints[this.fpId] = structuredClone(this.draft);
+    this.onChange?.(this.lib, this.fpId);
+  }
+
+  /** Open Footprint `fpId` of Library `lib` (read-only when `readOnly`). */
+  open(lib, fpId, readOnly = false) {
+    if (this.lib === lib && this.fpId === fpId && this.draft) return;
+    this.readOnly = readOnly;
+    this.load(structuredClone(lib.footprints[fpId]), lib, fpId);
+  }
+
+  close() { this.lib = null; this.fpId = null; this.draft = null; this.history.clear(); this.selection.clear(); this.refresh(); }
   get gridStep() { return this.alt ? this.grid.alt : this.grid.main; }
   get active() { return this.app.libMode === 'footprint'; }
 
@@ -74,9 +90,7 @@ export class FootprintEditor {
     this.btn = {
       undo: button({ icon: 'undo', title: 'Undo (Ctrl+Z)', onClick: () => this.undo() }),
       redo: button({ icon: 'redo', title: 'Redo (Ctrl+Shift+Z)', onClick: () => this.redo() }),
-      gen: button({ label: 'Generator…', icon: 'wand', title: 'Make a standard package from parameters (chip, SOIC, pin header, DIP)', onClick: () => this.generator() }),
-      newFp: button({ label: 'New footprint', icon: 'plus', title: 'An empty footprint', onClick: () => this.createFootprint() }),
-      save: button({ label: 'Save', icon: 'check', cls: 'btn-primary', title: 'Save the footprint to its Library (Ctrl+S)', onClick: () => this.save() }),
+      gen: button({ label: 'Generator…', icon: 'wand', title: 'Make a standard package from parameters (chip, SOIC, pin header, DIP): a new Footprint in the open Library', onClick: () => this.generator() }),
     };
     this.viewSeg = segmented([['2d', '', 'twoD', '2D: draw the pads and graphics'], ['3d', '', 'cube', '3D: the footprint on a board, with its 3D model (the Model card makes it)']], '2d', (id) => this.set3d(id === '3d'));
     this.viewSeg.setAttribute('aria-label', '2D or 3D');
@@ -87,7 +101,7 @@ export class FootprintEditor {
       state: () => ({ grid: this.grid, origin: [0, 0], scope: 'Footprint editor', originEditable: false, originNote: 'The footprint\'s origin is where the board places it from.' }),
       onGrid: (which, nm) => { setGridStep(this.grid, which, nm); try { localStorage.setItem(GRID_KEY, JSON.stringify(this.grid)); } catch { /* private */ } this.refresh(); },
     });
-    return [this.btn.undo, this.btn.redo, h('span', { class: 'sep' }), this.viewSeg, h('span', { class: 'sep' }), this.gridCard.button, h('span', { class: 'sep' }), this.btn.gen, this.btn.newFp, this.btn.save];
+    return [this.btn.undo, this.btn.redo, h('span', { class: 'sep' }), this.viewSeg, h('span', { class: 'sep' }), this.gridCard.button, h('span', { class: 'sep' }), this.btn.gen];
   }
 
   tools() {
@@ -98,14 +112,9 @@ export class FootprintEditor {
   }
 
   buildSide() {
-    this.search = h('input', { class: 'input', type: 'search', placeholder: 'Search footprints', 'aria-label': 'Search footprints' });
-    this.search.addEventListener('input', () => { this.query = this.search.value; this.renderList(); });
-    this.search.addEventListener('keydown', (e) => e.stopPropagation());
-    this.listEl = h('div', { class: 'lib-list', role: 'tree', 'aria-label': 'Footprints' });
     this.fpEl = h('div', { class: 'lib-part' });
     this.propsEl = h('div', { class: 'lib-props' });
     this.cards = new CardSet('library-footprint');
-    this.cards.add({ id: 'list', title: 'Footprints', icon: 'library', cls: 'lib-side', tip: 'Footprints: your Libraries\' and the built-in ones', body: [h('div', { class: 'side-search lib-search' }, icon('search', 16), this.search), this.listEl] });
     this.cards.add({ id: 'fp', title: 'Footprint', icon: 'pad', cls: 'lib-side', tip: 'Footprint: name, Library and problems', body: [this.fpEl] });
     this.modelEl = h('div', { class: 'lib-props model-card' });
     this.cards.add({ id: 'model', title: 'Model', icon: 'cube', cls: 'lib-side', tip: 'Model: the footprint\'s 3D model (Generated or Shapes), shown in the 3D view', body: [this.modelEl], open: false });
@@ -124,32 +133,9 @@ export class FootprintEditor {
 
   status() {
     if (!this.draft) return 'No footprint open';
-    return `${this.draft.name}${this.dirty ? ' (unsaved)' : ''} · ${this.library?.name || 'not saved'} · ${this.draft.pads.length} pad${this.draft.pads.length === 1 ? '' : 's'} · layer ${this.activeLayer} · grid ${gridLabel(this.gridStep)}${this.alt ? ' (Alt)' : ''}`;
+    return `Footprint ${this.draft.name}${this.readOnly ? ' (read-only)' : ''} · ${this.lib?.name || ''} · ${this.draft.pads.length} pad${this.draft.pads.length === 1 ? '' : 's'} · layer ${this.activeLayer} · grid ${gridLabel(this.gridStep)}${this.alt ? ' (Alt)' : ''}`;
   }
 
-  renderList() {
-    const el = this.listEl;
-    if (!el) return;
-    const q = this.query.trim().toLowerCase();
-    const row = (lib, id, fp, builtin) => h('button', {
-      class: 'lib-row lib-part-row' + (!builtin && this.libId === lib.id && this.fpId === id ? ' on' : ''), type: 'button', role: 'treeitem', dataset: { footprint: id },
-      title: builtin ? `${fp.name}: open a copy to edit and save in your Library` : `Edit ${fp.name}`,
-      onClick: () => this.openFootprint(builtin ? null : lib, builtin ? null : id, fp),
-    }, h('span', { class: 'lib-part-name' }, fp.name), h('span', { class: 'lib-ver' }, `${fp.pads.length}`));
-    const group = (lib, entries, builtin) => {
-      const shown = entries.filter(([, fp]) => !q || fp.name.toLowerCase().includes(q));
-      if (q && !shown.length) return null;
-      return h('div', { class: 'lib-group', dataset: { library: builtin ? 'builtin' : lib.id } },
-        h('div', { class: 'lib-row lib-head', role: 'treeitem' }, icon(builtin ? 'library' : 'folder', 15), h('span', { class: 'lib-name' }, builtin ? 'Built-in (read-only)' : lib.name), h('span', { class: 'lib-count' }, String(entries.length)),
-          builtin ? null : button({ icon: 'settings', title: `${lib.name}: rename`, cls: 'btn-ghost btn-xs', onClick: (e) => popupMenu([{ label: 'New footprint here', icon: 'plus', onClick: () => { this.libId = lib.id; this.createFootprint(); } }, { label: 'Rename…', icon: 'pencil', onClick: () => this.renameLib(lib) }], e.currentTarget) })),
-        ...(builtin && !q ? shown.slice(0, 40) : shown).map(([id, fp]) => row(lib, id, fp, builtin)),
-        builtin && !q && shown.length > 40 ? h('div', { class: 'side-note lib-empty' }, `${shown.length - 40} more: search to find them.`) : '',
-        !builtin && !entries.length ? h('div', { class: 'side-note lib-empty' }, 'No footprints yet: New footprint or Generator… above the canvas.') : '');
-    };
-    el.replaceChildren(
-      ...this.libraries.map((l) => group(l, Object.entries(l.footprints || {}).sort((a, b) => a[1].name.localeCompare(b[1].name)), false)).filter(Boolean),
-      group({ id: 'builtin' }, (this._builtin ||= allFootprints()).map((fp) => [fp.name, fp]), true));
-  }
 
   renderFootprint() {
     const el = this.fpEl;
@@ -159,17 +145,13 @@ export class FootprintEditor {
     const name = h('input', { class: 'input', type: 'text', value: d.name, 'aria-label': 'Footprint name', spellcheck: false });
     name.addEventListener('change', () => this.edit('Rename footprint', (p) => { p.name = name.value.trim(); }));
     name.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') name.blur(); });
-    const lib = h('select', { class: 'select', 'aria-label': 'Library', title: 'The Library it saves to' },
-      ...this.libraries.map((l) => h('option', { value: l.id, selected: l.id === this.libId }, l.name)),
-      h('option', { value: '', selected: !this.libId }, this.libraries.length ? '(choose on Save)' : 'My parts (made on Save)'));
-    lib.addEventListener('change', () => { if (lib.value !== this.libId) { this.libId = lib.value || null; this.fpId = null; this.refresh(); } });
     const { errors, warnings } = footprintProblems(d);
     el.replaceChildren(...[
       h('div', { class: 'param param-wide' }, h('label', {}, 'Name'), name),
-      h('div', { class: 'param param-wide' }, h('label', {}, 'Library'), lib),
       errors.length ? h('div', { class: 'lib-problems', role: 'alert' }, ...errors.map((m) => h('div', {}, m))) : null,
       warnings.length ? h('div', { class: 'lib-warnings' }, ...warnings.map((m) => h('div', {}, m))) : null,
-      h('p', { class: 'side-note' }, 'Saved footprints can be added to a Part as Preferred footprints in the Symbol editor (PART → Preferred footprints → Add), with a Pin map.')].filter(Boolean));
+      h('p', { class: 'side-note' }, (() => { const users = this.lib ? footprintUsers(this.lib, this.fpId) : []; return users.length ? `Used by ${users.length} part${users.length === 1 ? '' : 's'}: ${users.map((u) => u.name).join(', ')}. A change here changes ${users.length === 1 ? 'it' : 'them all'}.` : 'No part uses it yet: add it to a Part on its Part page (Footprints → Add footprint).'; })()),
+      this.readOnly ? h('p', { class: 'side-note' }, 'Built-in footprints are read-only: add one to a Part of yours to get a copy in your Library.') : null].filter(Boolean));
   }
 
   renderProps() {
@@ -246,11 +228,10 @@ export class FootprintEditor {
     if (this.btn) {
       this.btn.undo.disabled = !this.history.canUndo;
       this.btn.redo.disabled = !this.history.canRedo;
-      this.btn.save.disabled = !d;
     }
     if (this.toolBtn) for (const [id, b] of Object.entries(this.toolBtn)) { b.classList.toggle('active', this.tool === id); b.disabled = (!d || this.model3d.on) && id !== 'select'; }
     if (this.viewSeg) for (const b of this.viewSeg.querySelectorAll('button')) b.classList.toggle('active', (b.dataset.id === '3d') === this.model3d.on);
-    this.renderList(); this.renderFootprint(); this.renderProps();
+    this.renderFootprint(); this.renderProps();
     this.model3d.render(this.modelEl);
     this.model3d.update();
     this._updateStrip();
@@ -289,26 +270,15 @@ export class FootprintEditor {
     this.refresh();
   }
 
-  edit(label, fn) { if (!this.draft) return null; return this.history.transact(label, fn); }
+  edit(label, fn) { if (!this.draft) return null; if (this.readOnly) { toast('Built-in footprints are read-only.', 'info', 2200); return null; } return this.history.transact(label, fn); }
   undo() { this.history.undo(); }
   redo() { this.history.redo(); }
 
-  async _confirmDiscard() {
-    if (!this.dirty) return true;
-    return confirmDialog(`Discard changes to ${this.draft.name}?`, 'The footprint has changes that are not saved to its Library.', 'Discard', true);
-  }
 
-  /** Open a Footprint: one of a Library's (lib, id), or a copy of any other (lib null). */
-  async openFootprint(lib, id, fp) {
-    if (lib && lib.id === this.libId && id === this.fpId && this.draft) return;
-    if (!(await this._confirmDiscard())) return;
-    this.load(structuredClone(fp), lib?.id || this.libId || this.libraries[0]?.id || null, lib ? id : null, !lib);
-  }
 
-  load(fp, libId, fpId, isCopy = false) {
+  load(fp, lib, fpId) {
     this.draft = { name: fp.name, pads: fp.pads, graphics: fp.graphics || [], ...(fp.model ? { model: fp.model } : {}) };
-    this.libId = libId; this.fpId = fpId;
-    this.saved = isCopy ? null : JSON.stringify(this.draft);
+    this.lib = lib; this.fpId = fpId;
     this.history.clear();
     this.selection.clear(); this.tool = 'select';
     this.model3d.reset();
@@ -316,38 +286,8 @@ export class FootprintEditor {
     if (this.ws) { const b = this._bounds(); const pad = Math.max(b.x1 - b.x0, b.y1 - b.y0) * 0.3 + mm(1); this.ws.view.home = { x0: b.x0 - pad, y0: b.y0 - pad, x1: b.x1 + pad, y1: b.y1 + pad }; this.ws.view.fitHome(); }
   }
 
-  async createFootprint() {
-    if (!(await this._confirmDiscard())) return;
-    this.load(newFootprint(), this.libId || this.libraries[0]?.id || null, null, true);
-    this.setTool('pad');
-  }
 
-  async save() {
-    if (!this.draft) return false;
-    let lib = this.library;
-    if (!lib) {
-      lib = this.libraries[0] || newLibrary('My parts', this.libraries.map((l) => l.id));
-      this.libId = lib.id;
-    }
-    try {
-      const id = saveFootprint(lib, this.draft, this.fpId);
-      this.fpId = id;
-      await this.app.saveLibrary(lib);
-      this.saved = JSON.stringify(this.draft);
-      toast(`Saved ${this.draft.name} to ${lib.name}. Add it to a Part in the Symbol editor (Preferred footprints).`, 'info', 3500);
-      this.refresh();
-      return true;
-    } catch (e) {
-      toast(e instanceof LibraryError ? e.message : String(e), 'error', 5000);
-      return false;
-    }
-  }
 
-  async renameLib(lib) {
-    const n = await promptDialog('Rename library', 'Name', lib.name);
-    if (n == null) return;
-    try { renameLibrary(lib, n); await this.app.saveLibrary(lib); this.refresh(); } catch (e) { toast(e.message, 'error'); }
-  }
 
   /** The Generator… dialog: a package type, its parameters, and a live preview; Create opens it. */
   generator() {
@@ -388,9 +328,8 @@ export class FootprintEditor {
     const createBtn = button({ label: 'Create', cls: 'btn-primary', title: 'Open it in the editor (then Save it to a Library)', onClick: async () => {
       const fp = show();
       if (!fp) return;
-      if (!(await this._confirmDiscard())) return;
       m.close();
-      this.load(fp, this.libId || this.libraries[0]?.id || null, null, true);
+      this.host?.addFootprint(fp); // into the open Library, and opened
     } });
     m.body.append(
       h('div', { class: 'gen-grid' },
@@ -713,7 +652,7 @@ export class FootprintEditor {
 
   // ---------------------------------------------------------------- keys
 
-  onModKey(e) { if (e.key.toLowerCase() === 's') { this.save(); return true; } return false; }
+  onModKey(e) { void e; return false; } // Ctrl+S: every edit is already in the Library
 
   onKey(e) {
     const k = e.key.toLowerCase();

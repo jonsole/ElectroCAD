@@ -19,7 +19,7 @@ const click = (at) => {
   ws.view.canvas.dispatchEvent(new PointerEvent('pointerdown', o));
   ws.view.canvas.dispatchEvent(new PointerEvent('pointerup', { ...o, buttons: 0 }));
 };
-const netOf = (ref, p) => N.buildNetlist(app.project).nets.find((n) => n.pins.some((x) => x.ref === ref && x.pin === p));
+const netOf = (ref, p) => N.buildNetlist(app.project).nets.find((n) => n.pins.some((x) => x.ref === ref && x.pad === p));
 ws.view.view.fit({ x0: 30 * G, y0: 30 * G, x1: 80 * G, y1: 60 * G }, ws.view.w, ws.view.h, 20);
 
 const a = put(40, 40);

@@ -33,6 +33,7 @@ export const uid = (prefix = 'o') =>
 export function newProject(name = 'Untitled') {
   return {
     format: FORMAT, version: VERSION, id: uid('p'), name,
+    libraries: ['builtin'], // the Libraries it uses (#111): the part picker shows their Parts
     parts: {}, symbols: {}, components: {}, footprints: {},
     schematic: { sheets: [newSheet('Sheet 1')], showSheetRefs: true }, // new Projects show sheet references on Global labels (#76)
     board: newBoard(),

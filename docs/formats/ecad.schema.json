@@ -33,6 +33,14 @@
     "name": {
       "type": "string"
     },
+    "libraries": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "The Libraries this Project uses (#111, Eagle's USE), by id: the Schematic's part picker shows their Parts. Absent: none. New Projects use builtin."
+    },
     "parts": {
       "type": "object",
       "description": "Every Part used, keyed by its Library origin (\"library/partId@version\"), so Parts from different Libraries never clash. Frozen copies (ADR-0004). A Part refers to its Symbols and Footprints by key in symbols and footprints.",

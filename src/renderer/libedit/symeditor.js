@@ -1,19 +1,15 @@
-// The Library tab (#13): the user's own Libraries and the Symbol editor. Layout per docs/UI.md:
-// LIBRARIES (Libraries and Parts, with search), PART (name, prefix, Value, category, Units,
-// Preferred footprints), PROPERTIES (the selected Pin or graphic); the canvas edits one Unit
-// at a time (a bottom chip per Unit). It has its own undo history, separate from the Project's.
+// The Symbol editor (#13, #111): edits one Symbol of the open Library, a drawing with named Pins
+// that every Part using it shares (ADR-0017). Pins have names, not numbers: the numbers come from
+// each Part's Footprint variants. Edits go straight into the Library (the Library tab saves it);
+// the editor keeps its own undo history. A Built-in Symbol is shown read-only.
 //
-// The editor lives on the app and survives Project switches (the workspaces are rebuilt around
-// each Project); attach() hooks it to the new canvas.
-import { h, icon, button, popupMenu, toast, confirmDialog, promptDialog, modal } from '../ui/dom.js';
-import { section } from '../workspaces/workspace.js';
+// The editor lives on the app and survives Project switches; attach() hooks it to the new canvas.
+import { h, button, popupMenu, toast } from '../ui/dom.js';
 import { History } from '../core/history.js';
 import { SCH_GRID as G, mm } from '../core/units.js';
 import { shapePoints, distToSegment2 } from '../core/geom.js';
-import { newLibrary, newPart, addUnit, removeUnit, addPin, partProblems, savePart, renameLibrary, unitName, PIN_TYPES, PART_CATEGORIES, LibraryError } from '../core/library.js';
-import { STARTER_LIBRARY, BUILTIN_LIBRARY } from '../library/starter.js';
+import { PIN_TYPES, symbolUsers, pinDirToward } from '../core/library.js';
 import { drawUnit } from '../schematic/render.js';
-import { partUnit, toInline, librarySource } from '../core/parts.js';
 import { shapeHandles, hitHandle, dragHandle, snapPoint } from '../core/handles.js';
 import { drawHandles, drawSnapMark } from '../view/handles.js';
 import { SCHEMATIC_GRIDS, DEFAULT_SCHEMATIC_GRID, gridLabel, setGridStep, snapToGrid } from '../core/grid.js';
@@ -57,30 +53,50 @@ function loadLibGrid() {
   return { ...DEFAULT_SCHEMATIC_GRID };
 }
 
-export class LibraryEditor {
+export class SymbolEditor {
   constructor(app) {
     this.app = app;
-    this.ownHistory = true; // Ctrl+Z here undoes Part edits, not the Project
-    this.draft = null;      // the Part being edited (a copy; saved explicitly)
-    this.libId = null;      // the Library it is saved to
-    this.saved = null;      // JSON of the last saved/opened draft, for the unsaved marker
-    this.unit = 0;
-    this.selection = new Set(); // 'pin:<i>' / 'g:<i>' in the current Unit
+    this.ownHistory = true; // Ctrl+Z here undoes Symbol edits, not the Project
+    this.draft = null;      // the Symbol being edited (a copy, written back into the Library on each edit)
+    this.lib = null;        // the open Library, and the Symbol's id in it
+    this.symId = null;
+    this.readOnly = false;  // Built-in
+    this.onChange = null;   // (lib, symId) after each edit: the Library tab saves the Library
+    this.selection = new Set(); // 'pin:<i>' / 'g:<i>'
     this.tool = 'select';
     this.drawing = null;    // points clicked so far for line/rect/circle/arc
     this.query = '';
     this.grid = loadLibGrid(); // the Symbol editor's grids are a per-browser preference
-    this.history = new History(() => this.draft, (d) => { this.draft = d; }, () => this.refresh());
+    this.history = new History(() => this.draft, (d) => { this.draft = d; }, () => { this._commit(); this.refresh(); });
   }
 
-  get libraries() { return this.app.libraries; }
-  get library() { return this.libraries.find((l) => l.id === this.libId) || null; }
-  get unitObj() { return this.draft?.units[this.unit] || null; }
+  /** Open Symbol `symId` of Library `lib` (read-only when `readOnly`). */
+  open(lib, symId, readOnly = false) {
+    if (this.lib === lib && this.symId === symId && this.draft) return;
+    this.lib = lib; this.symId = symId; this.readOnly = readOnly;
+    this.draft = structuredClone(lib.symbols[symId]);
+    this.history.clear();
+    this.selection.clear(); this.tool = 'select'; this.drawing = null;
+    this.refresh();
+    this.ws?.view.fitHome?.();
+  }
+
+  /** Nothing open (the Symbol was deleted, or another Library opened). */
+  close() { this.lib = null; this.symId = null; this.draft = null; this.history.clear(); this.selection.clear(); this.refresh(); }
+
+  /** Write the draft back into its Library. */
+  _commit() {
+    if (!this.draft || this.readOnly || !this.lib?.symbols?.[this.symId]) return;
+    this.lib.symbols[this.symId] = structuredClone(this.draft);
+    this.onChange?.(this.lib, this.symId);
+  }
+
+  get unitObj() { return this.draft; }
   /** The grid in use: the Alt grid while Alt is held. Pins snap to it, graphics to half of it. */
   get gridStep() { return this.alt ? this.grid.alt : this.grid.main; }
 
-  /** The Library tab shows the Symbol editor (not the Footprint editor, #19). */
-  get active() { return this.app.libMode !== 'footprint'; }
+  /** The Library tab shows the Symbol editor. */
+  get active() { return this.app.libMode === 'symbol'; }
 
   setAlt(on) {
     if (!this.active || !!on === !!this.alt) return;
@@ -112,7 +128,7 @@ export class LibraryEditor {
     const at = this.snapAt(w, { not: [0, 0] });
     this.snapMark = null;
     if (at[0] || at[1]) {
-      this.edit('Move origin', (p) => { for (let i = 0; i < p.units.length; i++) moveItems(p.units[i], new Set([...p.units[i].pins.map((_, k) => `pin:${k}`), ...p.units[i].graphics.map((_, k) => `g:${k}`)]), [-at[0], -at[1]]); });
+      this.edit('Move origin', (p) => moveItems(p, new Set([...p.pins.map((_, k) => `pin:${k}`), ...p.graphics.map((_, k) => `g:${k}`)]), [-at[0], -at[1]]));
       // keep the drawing where it was on screen: the origin mark moves instead
       const v = this.ws.view.view;
       v.pan(-at[0] * v.scale, -at[1] * v.scale);
@@ -120,34 +136,55 @@ export class LibraryEditor {
     this.setTool('select');
   }
 
-  get dirty() { return !!this.draft && JSON.stringify(this.draft) !== this.saved; }
+  get dirty() { return false; } // every edit is in the Library at once
 
   // ---------------------------------------------------------------- panels
 
   buildSide() {
-    this.libSearch = h('input', { class: 'input', type: 'search', placeholder: 'Search libraries', 'aria-label': 'Search libraries' });
-    this.libSearch.addEventListener('input', () => { this.query = this.libSearch.value; this.renderLibraries(); });
-    this.libSearch.addEventListener('keydown', (e) => e.stopPropagation());
-    this.libList = h('div', { class: 'lib-list', role: 'tree', 'aria-label': 'Libraries' });
-    this.partEl = h('div', { class: 'lib-part' });
+    this.symEl = h('div', { class: 'lib-part' });
     this.propsEl = h('div', { class: 'lib-props' });
     // floating, dockable cards (toolbar buttons open them), like the Board's
     this.cards = new CardSet('library-symbol');
-    this.cards.add({ id: 'libs', title: 'Libraries', icon: 'library', cls: 'lib-side', tip: 'Libraries: your Libraries and the built-in Parts', body: [
-      h('div', { class: 'side-search lib-search' }, icon('search', 16), this.libSearch),
-      this.libList,
-      h('div', { class: 'lib-actions' }, button({ icon: 'plus', label: 'New library', cls: 'btn-outline', onClick: () => this.createLibrary() }))] });
-    this.cards.add({ id: 'part', title: 'Part', icon: 'parts', cls: 'lib-side', tip: 'Part: name, prefix, Value, Units and Preferred footprints', body: [this.partEl] });
+    this.cards.add({ id: 'symbol', title: 'Symbol', icon: 'schematic', cls: 'lib-side', tip: 'Symbol: its name, pin text, and the Parts that use it', body: [this.symEl] });
     this.cards.add({ id: 'props', title: 'Properties', icon: 'sliders', cls: 'lib-side', tip: 'Properties: the selected Pin or graphic', body: [this.propsEl], open: false, toolbar: false, onClose: () => { this._propsFor = null; } }).toggle(false); // opened by double-click or right-click → Properties…
     return this.cards;
+  }
+
+  /** The Symbol card: name, pin text sizes, and which Parts use it. */
+  renderSymbol() {
+    const el = this.symEl;
+    if (!el) return;
+    const d = this.draft;
+    if (!d) { el.replaceChildren(h('p', { class: 'side-note' }, 'Open a Symbol from the Library on the left.')); return; }
+    const name = h('input', { class: 'input', type: 'text', value: d.name || '', 'aria-label': 'Symbol name', spellcheck: false, disabled: this.readOnly });
+    name.addEventListener('change', () => { if (name.value.trim()) this.edit('Rename symbol', (p) => { p.name = name.value.trim(); }); });
+    name.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') name.blur(); });
+    // pin text (#79): sizes and the gap before a name, in mm; empty is the default
+    const mmIn = (key, label, placeholder, title) => {
+      const inp = h('input', { class: 'input', type: 'number', step: '0.05', min: '0.2', value: d[key] ? String(+(d[key] / 1e6).toFixed(3)) : '', placeholder, 'aria-label': label, title, disabled: this.readOnly });
+      inp.addEventListener('keydown', (e) => e.stopPropagation());
+      inp.addEventListener('change', () => this.edit(`Pin ${label.toLowerCase()}`, (p) => { const v = Number(inp.value); if (inp.value === '' || !(v > 0)) delete p[key]; else p[key] = Math.round(v * 1e6); }));
+      return h('label', { class: 'param' }, h('label', {}, label), inp);
+    };
+    const users = this.lib ? symbolUsers(this.lib, this.symId) : [];
+    const dup = d.pins.map((p) => p.name).filter((n, i, a) => a.indexOf(n) !== i);
+    el.replaceChildren(...[
+      h('div', { class: 'param param-wide' }, h('label', {}, 'Name'), name),
+      h('div', { class: 'param param-wide' }, h('label', {}, 'Pin text (mm)'),
+        h('div', { class: 'param-pair pin-text' },
+          mmIn('pinNameSize', 'Name size', '1.0', 'Pin name height; empty for the default'),
+          mmIn('pinNumberSize', 'Number size', '1.0', 'Pad number height; empty for the default'),
+          mmIn('pinNameOffset', 'Name gap', '0.6', 'Gap between the inner end of a pin and its name'))),
+      dup.length ? h('div', { class: 'lib-problems', role: 'status' }, `Pin names must be different: ${[...new Set(dup)].join(', ')} ${dup.length === 1 ? 'is' : 'are'} used twice (call a second GND "GND@2").`) : null,
+      h('p', { class: 'side-note' }, users.length ? `Used by ${users.length} part${users.length === 1 ? '' : 's'}: ${users.map((u) => u.name).join(', ')}. A change here changes ${users.length === 1 ? 'it' : 'them all'}.` : 'No part uses it yet.'),
+      this.readOnly ? h('p', { class: 'side-note' }, 'Built-in symbols are read-only: copy a Part that uses it into one of your Libraries to change it.') : null,
+    ].filter(Boolean));
   }
 
   toolbar() {
     this.btn = {
       undo: button({ icon: 'undo', title: 'Undo (Ctrl+Z)', onClick: () => this.undo() }),
       redo: button({ icon: 'redo', title: 'Redo (Ctrl+Shift+Z)', onClick: () => this.redo() }),
-      newPart: button({ label: 'New part', icon: 'plus', title: 'A new Part in this Library', onClick: () => this.createPart() }),
-      save: button({ label: 'Save', icon: 'check', cls: 'btn-primary', title: 'Save the Part to its Library (Ctrl+S)', onClick: () => this.save() }),
     };
     // delete and turn live on the context strip over the canvas
     this.strip = new ContextStrip('Selection actions', 'library');
@@ -157,7 +194,7 @@ export class LibraryEditor {
       onGrid: (which, nm) => this.setGrid(which, nm),
       onPick: () => { if (this.draft) this.setTool('origin'); },
     });
-    return [this.btn.undo, this.btn.redo, h('span', { class: 'sep' }), this.gridCard.button, h('span', { class: 'sep' }), this.btn.newPart, this.btn.save];
+    return [this.btn.undo, this.btn.redo, h('span', { class: 'sep' }), this.gridCard.button];
   }
 
   tools() {
@@ -166,170 +203,14 @@ export class LibraryEditor {
     return [this.toolBtn.select, this.toolBtn.pin, null, this.toolBtn.line, this.toolBtn.rect, this.toolBtn.circle, this.toolBtn.arc, this.toolBtn.text, null, this.toolBtn.origin];
   }
 
-  /** Bottom chips: one per Unit, and + to add one. */
-  chips() {
-    if (!this.draft) return [];
-    return [...this.draft.units.map((u, i) => {
-      const c = h('button', { class: 'chip text-chip' + (i === this.unit ? ' on' : ''), type: 'button', title: `Unit ${u.name} (${u.pins.length} pin${u.pins.length === 1 ? '' : 's'})`, dataset: { unit: String(i) }, onClick: () => this.setUnit(i) }, u.name);
-      return c;
-    }), h('button', { class: 'chip text-chip chip-add', type: 'button', title: 'Add a Unit (a copy of this one\'s body)', 'aria-label': 'Add unit', onClick: () => this.addUnit() }, '+')];
-  }
+  chips() { return []; }
 
   status() {
-    if (!this.draft) return 'No Part open';
-    const pins = this.draft.units.reduce((n, u) => n + u.pins.length, 0);
-    return `${this.draft.name}${this.dirty ? ' (unsaved)' : ''} · ${this.library?.name || 'no library'} · ${pins} pin${pins === 1 ? '' : 's'} · ${this.draft.units.length > 1 ? `unit ${unitName(this.unit)} of ${this.draft.units.length} · ` : ''}grid ${gridLabel(this.gridStep)}${this.alt ? ' (Alt)' : ''}`;
+    if (!this.draft) return 'No symbol open';
+    const n = this.draft.pins.length;
+    return `Symbol ${this.draft.name}${this.readOnly ? ' (read-only)' : ''} · ${this.lib?.name || ''} · ${n} pin${n === 1 ? '' : 's'} · grid ${gridLabel(this.gridStep)}${this.alt ? ' (Alt)' : ''}`;
   }
 
-  renderLibraries() {
-    const el = this.libList;
-    if (!el) return;
-    const q = this.query.trim().toLowerCase();
-    const match = (p) => !q || `${p.name} ${p.keywords || ''} ${p.defaultValue || ''}`.toLowerCase().includes(q);
-    const partRow = (lib, p, builtin) => h('button', {
-      class: 'lib-row lib-part-row' + (!builtin && this.libId === lib.id && this.draft?.id === p.id ? ' on' : ''), type: 'button', role: 'treeitem', dataset: { part: p.id },
-      title: builtin ? `${p.name}: open a copy to edit and save in your Library` : `Edit ${p.name} (v${p.origin?.version || 1})`,
-      onClick: () => this.openPart(lib, p, builtin),
-    }, h('span', { class: 'lib-part-name' }, p.name), p.units.length > 1 ? h('span', { class: 'lib-badge' }, `×${p.units.length}`) : null, builtin ? null : h('span', { class: 'lib-ver' }, `v${p.origin?.version || 1}`));
-    const group = (lib, parts, builtin) => {
-      const shown = parts.filter(match);
-      if (q && !shown.length) return null;
-      const head = h('div', { class: 'lib-row lib-head', role: 'treeitem' },
-        icon(builtin ? 'library' : 'folder', 15), h('span', { class: 'lib-name' }, builtin ? 'Built-in (read-only)' : lib.name), h('span', { class: 'lib-count' }, String(parts.length)),
-        builtin ? null : button({ icon: 'settings', title: `${lib.name}: rename, delete, new part`, cls: 'btn-ghost btn-xs', onClick: (e) => this.libraryMenu(lib, e.currentTarget) }));
-      return h('div', { class: 'lib-group', dataset: { library: builtin ? 'builtin' : lib.id } }, head,
-        ...shown.map((p) => partRow(lib, p, builtin)),
-        !builtin && !parts.length ? h('div', { class: 'side-note lib-empty' }, 'No parts yet. Use New part above the canvas.') : '');
-    };
-    el.replaceChildren(
-      ...this.libraries.map((l) => group(l, Object.values(l.parts).sort((a, b) => a.name.localeCompare(b.name)), false)).filter(Boolean),
-      !this.libraries.length ? h('p', { class: 'side-note' }, 'No Libraries of your own yet. New library makes one; New part makes "My parts" for you.') : '',
-      group({ id: 'builtin' }, STARTER_LIBRARY, true));
-  }
-
-  libraryMenu(lib, anchor) {
-    popupMenu([
-      { label: 'New part here', icon: 'plus', onClick: () => { this.libId = lib.id; this.createPart(); } },
-      { label: 'Rename…', icon: 'pencil', onClick: () => this.renameLib(lib) },
-      'sep',
-      { label: 'Delete library…', icon: 'trash', onClick: () => this.deleteLib(lib) },
-    ], anchor);
-  }
-
-  renderPart() {
-    const el = this.partEl;
-    if (!el) return;
-    const d = this.draft;
-    if (!d) { el.replaceChildren(h('p', { class: 'side-note' }, 'Select a Part in a Library, or New part, to edit its prefix, default Value, Units and Preferred footprints.')); return; }
-    const text = (label, key, opts = {}) => {
-      const input = h('input', { class: 'input', type: 'text', value: d[key] ?? '', 'aria-label': label, spellcheck: false, placeholder: opts.placeholder || '' });
-      input.addEventListener('change', () => this.edit(`${label}`, (p) => { p[key] = input.value.trim(); }));
-      input.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') input.blur(); });
-      return h('div', { class: opts.half ? 'param' : 'param param-wide' }, h('label', {}, label), input);
-    };
-    const cat = h('select', { class: 'select', 'aria-label': 'Category' }, ...PART_CATEGORIES.map((c) => h('option', { value: c }, c)));
-    cat.value = d.category || 'Other';
-    cat.addEventListener('change', () => this.edit('Category', (p) => { p.category = cat.value; }));
-    const fps = Object.entries(d.footprints || {});
-    const problems = partProblems(d);
-    el.replaceChildren(
-      text('Name', 'name'),
-      h('div', { class: 'param-pair' }, text('Prefix', 'prefix', { half: true, placeholder: 'U' }), text('Value', 'defaultValue', { half: true })),
-      h('div', { class: 'param param-wide' }, h('label', {}, 'Category'), cat),
-      text('Manufacturer', 'manufacturer', { placeholder: 'Generic' }),
-      text('Keywords', 'keywords', { placeholder: 'for the picker search' }),
-      h('div', { class: 'param param-wide' }, h('label', {}, 'Units'),
-        h('div', { class: 'lib-units' }, ...d.units.map((u, i) => h('button', { class: 'fp-chip' + (i === this.unit ? ' on' : ''), type: 'button', onClick: () => this.setUnit(i), title: `${u.pins.length} pins` }, u.name)),
-          button({ icon: 'plus', title: 'Add a Unit', cls: 'btn-ghost btn-xs', onClick: () => this.addUnit() }),
-          d.units.length > 1 ? button({ icon: 'trash', title: `Delete Unit ${unitName(this.unit)}`, cls: 'btn-ghost btn-xs', onClick: () => this.removeUnit() }) : null)),
-      // pin text for this Unit (#79): sizes and the gap before a name, in mm; empty is the default
-      (() => {
-        const u = d.units[this.unit] || {};
-        const mmIn = (key, label, placeholder, title) => {
-          const inp = h('input', { class: 'input', type: 'number', step: '0.05', min: '0.2', value: u[key] ? String(+(u[key] / 1e6).toFixed(3)) : '', placeholder, 'aria-label': label, title });
-          inp.addEventListener('keydown', (e) => e.stopPropagation());
-          inp.addEventListener('change', () => this.edit(`Pin ${label.toLowerCase()}`, (p) => { const x = p.units[this.unit]; const v = Number(inp.value); if (inp.value === '' || !(v > 0)) delete x[key]; else x[key] = Math.round(v * 1e6); }));
-          return h('label', { class: 'param' }, h('label', {}, label), inp);
-        };
-        return h('div', { class: 'param param-wide' }, h('label', {}, `Pin text (Unit ${unitName(this.unit)}, mm)`),
-          h('div', { class: 'param-pair pin-text' },
-            mmIn('pinNameSize', 'Name size', '1.0', 'Pin name height; empty for the default'),
-            mmIn('pinNumberSize', 'Number size', '1.0', 'Pin number height; empty for the default'),
-            mmIn('pinNameOffset', 'Name gap', '0.6', 'Gap between the inner end of a pin and its name')));
-      })(),
-      h('div', { class: 'param param-wide' }, h('label', {}, 'Preferred footprints'),
-        h('div', { class: 'lib-fps' }, ...fps.map(([fpId, fp]) => h('span', { class: 'fp-chip lib-fp', title: fp.name }, fp.name.split('_')[0] === fp.name ? fp.name : fp.name.replace(/_\d+(\.\d+)?x.*$/, ''),
-          h('button', { class: 'lib-fp-x', type: 'button', title: `Pin map: which pad each Pin goes to on ${fp.name}`, 'aria-label': `Pin map for ${fp.name}`, onClick: () => this.pinMapDialog(fpId) }, '⇄'),
-          h('button', { class: 'lib-fp-x', type: 'button', title: `Remove ${fp.name}`, onClick: () => this.edit('Remove footprint', (p) => { delete p.footprints[fpId]; delete p.pinMap?.[fpId]; }) }, '×'))),
-        button({ icon: 'plus', label: 'Add', cls: 'btn-outline btn-xs', title: 'Add a Preferred footprint (Pin n goes to Pad n)', onClick: (e) => this.addFootprintMenu(e.currentTarget) }))),
-      problems.length
-        ? h('div', { class: 'lib-problems', role: 'status' }, h('b', {}, 'Before it can be saved:'), h('ul', {}, ...problems.map((x) => h('li', {}, x))))
-        : h('div', { class: 'lib-ok' }, this.dirty ? 'Ready to save.' : `Saved${this.draft.origin?.version ? ` (v${this.draft.origin.version})` : ''}.`));
-  }
-
-  /** Search every generated Footprint and add one as Preferred. */
-  addFootprintMenu(anchor) {
-    document.querySelectorAll('.fp-search-pop').forEach((x) => x.remove());
-    // the user's own Library footprints first (tagged with their Library), then every built-in one
-    const mine = this.libraries.flatMap((l) => Object.values(l.footprints || {}).map((f) => ({ ...f, _lib: l.name })));
-    const all = [...mine, ...(this.app.workspace('schematic')?.editor?.allFootprints?.() || [])];
-    const input = h('input', { class: 'input', type: 'search', placeholder: 'Search footprints, e.g. SOIC-8', 'aria-label': 'Search footprints', spellcheck: false });
-    const list = h('div', { class: 'fp-search-list' });
-    const pop = h('div', { class: 'fp-search-pop menu' }, input, list);
-    const close = () => { pop.remove(); document.removeEventListener('pointerdown', outside, true); };
-    const outside = (e) => { if (!pop.contains(e.target)) close(); };
-    const render = () => {
-      const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
-      list.replaceChildren(...all.filter((f) => words.every((w) => f.name.toLowerCase().includes(w))).slice(0, 80).map((f) => {
-        const b = h('button', { class: 'menu-item', type: 'button' }, h('span', { class: 'menu-label' }, f.name), f._lib ? h('span', { class: 'menu-hint' }, f._lib) : null);
-        b.addEventListener('click', () => {
-          const fpId = f.name.replace(/[^A-Za-z0-9]+/g, '_').slice(0, 40);
-          const { _lib, ...fp } = f; void _lib;
-          this.edit(`Add ${f.name}`, (p) => { p.footprints ||= {}; p.footprints[fpId] = structuredClone(fp); });
-          close();
-        });
-        return b;
-      }));
-    };
-    input.addEventListener('input', render);
-    input.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape') close(); if (e.key === 'Enter') list.querySelector('.menu-item')?.click(); });
-    document.body.append(pop);
-    const r = anchor.getBoundingClientRect();
-    Object.assign(pop.style, { left: `${Math.max(8, Math.min(r.left - 200, window.innerWidth - 340))}px`, top: `${Math.max(8, r.top - 330)}px` });
-    render(); input.focus();
-    setTimeout(() => document.addEventListener('pointerdown', outside, true));
-  }
-
-  /**
-   * The Pin map of a Preferred footprint: for each Pin, the pad it goes to (default: the pad with
-   * its number). Pads no Pin uses are listed, so a missing one shows.
-   */
-  pinMapDialog(fpId) {
-    const d = this.draft, fp = d?.footprints?.[fpId];
-    if (!fp) return;
-    const m = modal({ title: `Pin map: ${fp.name}`, width: 460 });
-    const pins = d.units.flatMap((u, ui) => u.pins.map((p) => ({ ...p, unit: ui })));
-    const pads = [...new Set(fp.pads.map((p) => p.number))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-    const map = { ...(d.pinMap?.[fpId] || {}) };
-    const rows = pins.map((p) => {
-      const sel = h('select', { class: 'select', 'aria-label': `Pad for pin ${p.number}` }, h('option', { value: '' }, '(none)'), ...pads.map((n) => h('option', { value: n }, `Pad ${n}`)));
-      sel.value = map[p.number] ?? (pads.includes(p.number) ? p.number : '');
-      sel.addEventListener('change', () => { if (sel.value === p.number) delete map[p.number]; else map[p.number] = sel.value; note(); });
-      return h('label', { class: 'le-row' }, h('span', {}, `Pin ${p.number}${p.name && p.name !== '~' ? ` (${p.name})` : ''}${d.units.length > 1 ? ` · ${unitName(p.unit)}` : ''}`), sel, h('em', {}, ''));
-    });
-    const unusedEl = h('p', { class: 'side-note' });
-    const note = () => {
-      const used = new Set(pins.map((p) => map[p.number] ?? p.number));
-      const unused = pads.filter((n) => !used.has(n));
-      unusedEl.textContent = unused.length ? `Pads no pin goes to: ${unused.join(', ')} (they get no net).` : 'Every pad has a pin.';
-    };
-    note();
-    m.body.append(h('div', { class: 'pinmap-rows' }, ...rows), unusedEl,
-      h('div', { class: 'modal-actions' }, button({ label: 'Cancel', cls: 'btn-outline', onClick: () => m.close() }),
-        button({ label: 'Apply', cls: 'btn-primary', onClick: () => { this.edit(`Pin map ${fp.name}`, (p) => { p.pinMap ||= {}; const clean = Object.fromEntries(Object.entries(map).filter(([k, v]) => v && v !== k)); if (Object.keys(clean).length) p.pinMap[fpId] = clean; else delete p.pinMap[fpId]; }); m.close(); } })));
-  }
-
-  /** PROPERTIES: the selected Pin(s) or graphic. */
   renderProps() {
     const el = this.propsEl;
     if (!el) return;
@@ -356,29 +237,33 @@ export class LibraryEditor {
     };
     if (pins.length === 1 && !gs.length) {
       const i = pins[0], p = u.pins[i];
-      rows.push(h('div', { class: 'insp-note' }, `Pin ${p.number} of unit ${u.name}`),
-        field('Number', p.number, (v) => this.edit('Pin number', (d) => { d.units[this.unit].pins[i].number = v.trim(); })),
-        field('Name', p.name === '~' ? '' : p.name, (v) => this.edit('Pin name', (d) => { d.units[this.unit].pins[i].name = v.trim() || '~'; }), { placeholder: 'none' }),
-        select('Points', p.dir, Object.entries(DIR_NAMES), (v) => this.edit('Pin direction', (d) => { d.units[this.unit].pins[i].dir = v; })),
-        field('Length', +(p.length / G).toFixed(2), (v) => { const n = Number(v); if (n > 0) this.edit('Pin length', (d) => { d.units[this.unit].pins[i].length = Math.round(n * G); }); }, { 'aria-label': 'Length (grid steps)', title: 'In grid steps (50 mil)' }),
-        select('Type', p.type, PIN_TYPES.map((t) => [t, t.replace('_', ' ')]), (v) => this.edit('Pin type', (d) => { d.units[this.unit].pins[i].type = v; })),
-        select('Mark', p.shape || 'line', PIN_SHAPES, (v) => this.edit('Pin mark', (d) => setPinShape(d.units[this.unit].pins[i], v))),
-        select('Shows', pinShows(p), PIN_SHOWS, (v) => this.edit('Pin shows', (d) => setPinShows(d.units[this.unit].pins[i], v))),
-        h('div', { class: 'insp-note' }, 'Name: ~{…} draws a bar over the text inside, e.g. ~{RESET}.'));
+      rows.push(h('div', { class: 'insp-note' }, `Pin ${p.name}`),
+        field('Name', p.name, (v) => {
+          const n = v.trim();
+          if (!n || n === p.name) return;
+          if (u.pins.some((x, k) => k !== i && x.name === n)) { toast(`There is already a pin ${n}: call a second one ${n}@2.`, 'warn'); this.renderProps(); return; }
+          this.edit('Pin name', (d) => { d.pins[i].name = n; });
+        }),
+        select('Points', p.dir, Object.entries(DIR_NAMES), (v) => this.edit('Pin direction', (d) => { d.pins[i].dir = v; })),
+        field('Length', +(p.length / G).toFixed(2), (v) => { const n = Number(v); if (n > 0) this.edit('Pin length', (d) => { d.pins[i].length = Math.round(n * G); }); }, { 'aria-label': 'Length (grid steps)', title: 'In grid steps (50 mil)' }),
+        select('Type', p.type, PIN_TYPES.map((t) => [t, t.replace('_', ' ')]), (v) => this.edit('Pin type', (d) => { d.pins[i].type = v; })),
+        select('Mark', p.shape || 'line', PIN_SHAPES, (v) => this.edit('Pin mark', (d) => setPinShape(d.pins[i], v))),
+        select('Shows', pinShows(p), PIN_SHOWS, (v) => this.edit('Pin shows', (d) => setPinShows(d.pins[i], v))),
+        h('div', { class: 'insp-note' }, 'The name is how a Part connects this pin to a pad; each pin needs its own. ~{…} draws a bar over the text inside, e.g. ~{RESET}; GND@2 shows as GND. Pad numbers come from the Part.'));
     } else if (pins.length > 1 && !gs.length) {
       rows.push(h('div', { class: 'insp-note' }, `${pins.length} pins`),
-        select('Type', '', [['', 'Set type…'], ...PIN_TYPES.map((t) => [t, t.replace('_', ' ')])], (v) => v && this.edit('Pin type', (d) => { for (const i of pins) d.units[this.unit].pins[i].type = v; })),
-        select('Mark', '', [['', 'Set mark…'], ...PIN_SHAPES], (v) => v && this.edit('Pin mark', (d) => { for (const i of pins) setPinShape(d.units[this.unit].pins[i], v); })),
-        select('Shows', '', [['', 'Set…'], ...PIN_SHOWS], (v) => v && this.edit('Pin shows', (d) => { for (const i of pins) setPinShows(d.units[this.unit].pins[i], v); })));
+        select('Type', '', [['', 'Set type…'], ...PIN_TYPES.map((t) => [t, t.replace('_', ' ')])], (v) => v && this.edit('Pin type', (d) => { for (const i of pins) d.pins[i].type = v; })),
+        select('Mark', '', [['', 'Set mark…'], ...PIN_SHAPES], (v) => v && this.edit('Pin mark', (d) => { for (const i of pins) setPinShape(d.pins[i], v); })),
+        select('Shows', '', [['', 'Set…'], ...PIN_SHOWS], (v) => v && this.edit('Pin shows', (d) => { for (const i of pins) setPinShows(d.pins[i], v); })));
     } else if (gs.length === 1 && !pins.length) {
       const i = gs[0], g = u.graphics[i];
       rows.push(h('div', { class: 'insp-note' }, { rect: 'Rectangle', line: 'Line', poly: 'Polygon', circle: 'Circle', arc: 'Arc', text: 'Text' }[g.type] || g.type));
       if (g.type === 'text') {
-        rows.push(field('Text', g.text, (v) => v.trim() && this.edit('Text', (d) => { d.units[this.unit].graphics[i].text = v; })),
-          field('Size', +(g.size / mm(1)).toFixed(2), (v) => { const n = Number(v); if (n > 0) this.edit('Text size', (d) => { d.units[this.unit].graphics[i].size = mm(n); }); }, { 'aria-label': 'Size (mm)' }));
+        rows.push(field('Text', g.text, (v) => v.trim() && this.edit('Text', (d) => { d.graphics[i].text = v; })),
+          field('Size', +(g.size / mm(1)).toFixed(2), (v) => { const n = Number(v); if (n > 0) this.edit('Text size', (d) => { d.graphics[i].size = mm(n); }); }, { 'aria-label': 'Size (mm)' }));
       } else {
-        if (g.type !== 'line' && g.type !== 'arc') rows.push(select('Fill', g.fill || 'none', [['none', 'None'], ['background', 'Body colour'], ['outline', 'Line colour']], (v) => this.edit('Fill', (d) => { d.units[this.unit].graphics[i].fill = v; })));
-        rows.push(field('Width', g.width || 1, (v) => { const n = Number(v); if (n > 0) this.edit('Line width', (d) => { d.units[this.unit].graphics[i].width = n; }); }, { 'aria-label': 'Line width (× standard)' }));
+        if (g.type !== 'line' && g.type !== 'arc') rows.push(select('Fill', g.fill || 'none', [['none', 'None'], ['background', 'Body colour'], ['outline', 'Line colour']], (v) => this.edit('Fill', (d) => { d.graphics[i].fill = v; })));
+        rows.push(field('Width', g.width || 1, (v) => { const n = Number(v); if (n > 0) this.edit('Line width', (d) => { d.graphics[i].width = n; }); }, { 'aria-label': 'Line width (× standard)' }));
       }
     } else rows.push(h('div', { class: 'insp-note' }, `${sel.length} items`));
     rows.push(h('div', { class: 'insp-btns' }, button({ icon: 'trash', label: 'Delete', cls: 'btn-outline', onClick: () => this.deleteSelection() })));
@@ -388,7 +273,6 @@ export class LibraryEditor {
   // ---------------------------------------------------------------- refresh
 
   refresh() {
-    if (this.draft && this.unit >= this.draft.units.length) this.unit = this.draft.units.length - 1;
     const u = this.unitObj;
     for (const s of [...this.selection]) {
       const [k, i] = s.split(':');
@@ -400,11 +284,9 @@ export class LibraryEditor {
     if (this.btn) {
       this.btn.undo.disabled = !this.history.canUndo;
       this.btn.redo.disabled = !this.history.canRedo;
-      this.btn.save.disabled = !this.draft;
     }
-    if (this.toolBtn) for (const [id, b] of Object.entries(this.toolBtn)) { b.classList.toggle('active', this.tool === id); b.disabled = !this.draft && id !== 'select'; }
-    this.renderLibraries();
-    this.renderPart();
+    if (this.toolBtn) for (const [id, b] of Object.entries(this.toolBtn)) { b.classList.toggle('active', this.tool === id); b.disabled = (!this.draft || this.readOnly) && id !== 'select'; }
+    this.renderSymbol();
     this.renderProps();
     this.gridCard?.render();
     this._updateStrip();
@@ -417,16 +299,17 @@ export class LibraryEditor {
 
   _hint() {
     if (!this.ws) return;
-    let t = 'Pick a Part in a Library on the right, or New part. Built-in parts open as a copy you can save in your own Library.';
+    let t = 'Open a Symbol from the Library on the left.';
     if (this.draft) {
-      if (this.tool === 'pin') t = 'Pin: click a grid point to add a Pin (it points into the body; next free number). R turns the selected Pin. Esc back to Select.';
+      if (this.tool === 'pin') t = 'Pin: click a grid point to add a Pin (it points into the body; it is named 1, 2…: rename it in Properties). R turns the selected Pin. Esc back to Select.';
       else if (this.tool === 'line') t = this.drawing ? 'Line: click to add a point · double-click or Enter to finish · Esc cancel' : 'Line: click the first point';
       else if (this.tool === 'rect') t = this.drawing ? 'Rectangle: click the opposite corner' : 'Rectangle: click a corner';
       else if (this.tool === 'circle') t = this.drawing ? 'Circle: click a point on the edge' : 'Circle: click the centre';
       else if (this.tool === 'arc') t = !this.drawing ? 'Arc: click the start' : this.drawing.length === 1 ? 'Arc: click a point the arc passes through' : 'Arc: click the end';
       else if (this.tool === 'text') t = 'Text: click where the text goes, then type and press Enter';
-      else if (this.tool === 'origin') t = 'Origin: click the point the Symbol should be placed from; the whole Part moves so that point is its anchor (it snaps onto Pin tips and handles) · Esc back to Select';
-      else t = `Editing ${this.draft.name}${this.draft.units.length > 1 ? `, unit ${unitName(this.unit)}` : ''}: click to select, drag to move (Pins snap to 50 mil, graphics to 25 mil) · Del delete · R turn Pins · Ctrl+S save`;
+      else if (this.tool === 'origin') t = 'Origin: click the point the Symbol should be placed from; the drawing moves so that point is its anchor (it snaps onto Pin tips and handles) · Esc back to Select';
+      else if (this.readOnly) t = `${this.draft.name} is a Built-in symbol (read-only)`;
+      else t = `Editing symbol ${this.draft.name}: click to select, drag to move (Pins snap to 50 mil, graphics to 25 mil) · Del delete · R turn Pins · changes are saved in the Library as you go`;
     }
     this.ws.hint.textContent = t;
   }
@@ -486,8 +369,8 @@ export class LibraryEditor {
         if (!d.moved && Math.hypot(e.clientX - d.startPx[0], e.clientY - d.startPx[1]) < 3) return;
         d.moved = true;
         this.draft = structuredClone(d.snapshot);
-        const gs = this.draft.units[this.unit].graphics;
-        const from = shapeHandles(d.snapshot.units[this.unit].graphics[d.index]).find((x) => x.key === d.key)?.at;
+        const gs = this.draft.graphics;
+        const from = shapeHandles(d.snapshot.graphics[d.index]).find((x) => x.key === d.key)?.at;
         gs[d.index] = dragHandle(gs[d.index], d.key, this.snapAt(w, { step: this.gridStep / 2, skip: d.index, not: from }));
         ws.view.invalidate();
         return;
@@ -504,7 +387,7 @@ export class LibraryEditor {
         const step = onlyGraphics ? this.gridStep / 2 : this.gridStep;
         const delta = [snap(w[0] - d.start[0], step), snap(w[1] - d.start[1], step)];
         this.draft = structuredClone(d.snapshot);
-        moveItems(this.draft.units[this.unit], this.selection, delta);
+        moveItems(this.draft, this.selection, delta);
         d.delta = delta;
         ws.view.invalidate();
       } else if (this.tool !== 'select') ws.view.invalidate();
@@ -513,9 +396,9 @@ export class LibraryEditor {
       if (!this.active) return;
       if (this.handleDrag) {
         const d = this.handleDrag; this.handleDrag = null;
-        const g = this.draft.units[this.unit].graphics[d.index];
+        const g = this.draft.graphics[d.index];
         this.draft = d.snapshot;
-        if (d.moved && JSON.stringify(g) !== JSON.stringify(d.snapshot.units[this.unit].graphics[d.index])) this.edit('Resize', (p) => { p.units[this.unit].graphics[d.index] = g; });
+        if (d.moved && JSON.stringify(g) !== JSON.stringify(d.snapshot.graphics[d.index])) this.edit('Resize', (p) => { p.graphics[d.index] = g; });
         else this.refresh();
         return;
       }
@@ -523,7 +406,7 @@ export class LibraryEditor {
       const d = this.drag; this.drag = null;
       const delta = d.delta;
       this.draft = d.snapshot;
-      if (d.moved && delta && (delta[0] || delta[1])) this.edit('Move', (p) => moveItems(p.units[this.unit], this.selection, delta));
+      if (d.moved && delta && (delta[0] || delta[1])) this.edit('Move', (p) => moveItems(p, this.selection, delta));
       else this.refresh();
     });
     this.refresh();
@@ -578,7 +461,7 @@ export class LibraryEditor {
     if (t === 'pin') {
       const at = this.snapAt(w);
       const idx = this.unitObj.pins.length;
-      this.edit('Add pin', (p) => addPin(p, this.unit, at));
+      this.edit('Add pin', (p) => { p.pins.push({ name: nextPinName(p), at, dir: pinDirToward(at), length: 2 * G, type: 'passive' }); });
       this.selection = new Set([`pin:${idx}`]);
       this.refresh();
       return;
@@ -606,7 +489,7 @@ export class LibraryEditor {
 
   addGraphic(label, g) {
     const idx = this.unitObj.graphics.length;
-    this.edit(label, (p) => { p.units[this.unit].graphics.push(g); });
+    this.edit(label, (p) => { p.graphics.push(g); });
     this.selection = new Set([`g:${idx}`]);
     this.refresh();
   }
@@ -633,8 +516,8 @@ export class LibraryEditor {
     const toScreen = (p) => view.toScreen(p);
     // the origin (where the Symbol is placed from) is drawn by the canvas, as in every workspace
     if (!this.draft) return;
-    const part = this.draft, u = this.unitObj;
-    drawUnit(ctx, toScreen, view.scale, partUnit(part, this.unit), { at: [0, 0], rot: 0, mirror: false }, null, C, {});
+    const u = this.unitObj;
+    drawUnit(ctx, toScreen, view.scale, symView(u), { at: [0, 0], rot: 0, mirror: false }, null, C, {});
     // the selection, highlighted in the style chosen in Settings (the same in every editor)
     if (this.selection.size) {
       const boxes = [];
@@ -648,8 +531,7 @@ export class LibraryEditor {
         const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]);
         boxes.push(screenBox(view, { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) }));
       }
-      const sub = { ...part, units: part.units.map((x, i) => (i === this.unit ? { ...x, pins: only.pins, graphics: only.graphics } : x)) };
-      highlight(ctx, C, this.app.highlightStyle(), (c, Cx) => drawUnit(c, toScreen, view.scale, partUnit(sub, this.unit), { at: [0, 0], rot: 0, mirror: false }, null, Cx, {}), boxes);
+      highlight(ctx, C, this.app.highlightStyle(), (c, Cx) => drawUnit(c, toScreen, view.scale, symView({ ...u, pins: only.pins, graphics: only.graphics }), { at: [0, 0], rot: 0, mirror: false }, null, Cx, {}), boxes);
     }
     const hg = this._handleGraphic();
     if (hg) drawHandles(ctx, view, C, shapeHandles(hg.g), this.handleDrag?.key);
@@ -667,8 +549,7 @@ export class LibraryEditor {
     // the Pin tool's ghost
     if (this.tool === 'pin' && this.cursor) {
       const at = this.snapped || snapPt(this.cursor, G);
-      const ghost = { ...part, units: part.units.map((x, i) => (i === this.unit ? { ...x, graphics: [], pins: [{ number: '?', name: '~', at, dir: pinDirLocal(at), length: 2 * G, type: 'passive' }] } : x)) };
-      drawUnit(ctx, toScreen, view.scale, partUnit(ghost, this.unit), { at: [0, 0], rot: 0, mirror: false }, null, C, { alpha: 0.5 });
+      drawUnit(ctx, toScreen, view.scale, symView({ ...u, graphics: [], pins: [{ name: nextPinName(u), at, dir: pinDirLocal(at), length: 2 * G, type: 'passive' }] }), { at: [0, 0], rot: 0, mirror: false }, null, C, { alpha: 0.5 });
     }
   }
 
@@ -676,6 +557,7 @@ export class LibraryEditor {
 
   edit(label, fn) {
     if (!this.draft) return null;
+    if (this.readOnly) { toast('Built-in symbols are read-only.', 'info', 2200); return null; }
     return this.history.transact(label, fn);
   }
   undo() { this.history.undo(); }
@@ -688,26 +570,6 @@ export class LibraryEditor {
     if (t !== 'select') this.selection.clear();
     if (this.ws) this.ws.view.canvas.style.cursor = t === 'select' ? '' : 'crosshair';
     this.refresh();
-  }
-
-  setUnit(i) {
-    if (!this.draft || !this.draft.units[i]) return;
-    this.unit = i; this.selection.clear(); this.drawing = null;
-    this.refresh();
-  }
-
-  addUnit() {
-    if (!this.draft) return;
-    const from = this.unit;
-    const i = this.edit('Add unit', (p) => addUnit(p, from));
-    this.setUnit(i);
-  }
-
-  removeUnit() {
-    if (!this.draft || this.draft.units.length < 2) return;
-    const i = this.unit;
-    this.edit(`Delete unit ${unitName(i)}`, (p) => removeUnit(p, i));
-    this.setUnit(Math.max(0, i - 1));
   }
 
   _selSig() { return [...this.selection].sort().join(); }
@@ -757,7 +619,7 @@ export class LibraryEditor {
     if (!this.selection.size) return;
     const sel = [...this.selection];
     this.edit('Delete', (p) => {
-      const u = p.units[this.unit];
+      const u = p;
       const pins = new Set(sel.filter((s) => s.startsWith('pin:')).map((s) => +s.slice(4)));
       const gs = new Set(sel.filter((s) => s.startsWith('g:')).map((s) => +s.slice(2)));
       u.pins = u.pins.filter((_, i) => !pins.has(i));
@@ -770,99 +632,11 @@ export class LibraryEditor {
   rotatePins() {
     const pins = [...this.selection].filter((s) => s.startsWith('pin:')).map((s) => +s.slice(4));
     if (!pins.length) return;
-    this.edit('Turn pins', (p) => { for (const i of pins) { const pin = p.units[this.unit].pins[i]; pin.dir = ROTATE_DIR[pin.dir] || 'R'; } });
-  }
-
-  /** Open a Part: a user Library's Part to edit, or a built-in one as a copy to save in a Library. */
-  async openPart(lib, part, builtin = false) {
-    if (!(await this._confirmDiscard())) return;
-    // the editor works on a Part in the inline shape (each Unit with its own drawing and numbered
-    // Pins); saving puts it back into the Library as Symbols and Footprint variants (#111)
-    let draft = toInline(librarySource(builtin ? BUILTIN_LIBRARY : lib), part);
-    if (builtin) {
-      const target = this.libraries[0] || await this._ensureLibrary();
-      if (!target) return;
-      draft = { ...draft, id: newPart(target, part.name).id, origin: { library: target.id, partId: '', version: 0 } };
-      draft.origin.partId = draft.id;
-      this.libId = target.id;
-      this.saved = null;
-      toast(`Opened a copy of ${part.name}; Save puts it in ${target.name}.`, 'info', 3500);
-    } else { this.libId = lib.id; this.saved = JSON.stringify(draft); }
-    this.draft = draft;
-    this.unit = 0; this.selection.clear(); this.drawing = null; this.history.clear();
-    if (builtin) this.saved = null;
-    this.refresh();
-    this.ws?.view.fitHome?.();
-  }
-
-  async createPart() {
-    if (!(await this._confirmDiscard())) return;
-    const lib = this.library || this.libraries[0] || await this._ensureLibrary();
-    if (!lib) return;
-    this.libId = lib.id;
-    this.draft = newPart(lib, 'New part');
-    this.saved = null;
-    this.unit = 0; this.selection.clear(); this.history.clear();
-    this.setTool('pin');
-  }
-
-  async _ensureLibrary() {
-    const lib = newLibrary('My parts', this.libraries.map((l) => l.id));
-    await this.app.saveLibrary(lib);
-    this.libId = lib.id;
-    return lib;
-  }
-
-  async createLibrary() {
-    const name = await promptDialog('New library', 'Name', 'My parts');
-    if (!name || !name.trim()) return;
-    const lib = newLibrary(name, this.libraries.map((l) => l.id));
-    await this.app.saveLibrary(lib);
-    this.libId = lib.id;
-    this.refresh();
-  }
-
-  async renameLib(lib) {
-    const name = await promptDialog('Rename library', 'Name', lib.name);
-    if (!name) return;
-    try { renameLibrary(lib, name); } catch (e) { toast(e.message, 'warn'); return; }
-    await this.app.saveLibrary(lib);
-    this.refresh();
-  }
-
-  async deleteLib(lib) {
-    const n = Object.keys(lib.parts).length;
-    const ok = await confirmDialog(`Delete ${lib.name}?`, `${n ? `Its ${n} part${n === 1 ? '' : 's'} will be gone from the picker. ` : ''}Projects that already use them keep their own copies.`, 'Delete', true);
-    if (!ok) return;
-    await this.app.deleteLibrary(lib.id);
-    if (this.libId === lib.id) { this.draft = null; this.libId = null; this.history.clear(); }
-    this.refresh();
-  }
-
-  /** Save the draft to its Library (refused, with the reasons, while it has problems). */
-  async save() {
-    if (!this.draft) return false;
-    const lib = this.library || await this._ensureLibrary();
-    let stored;
-    try { stored = savePart(lib, this.draft); } catch (e) {
-      if (e instanceof LibraryError) { toast(e.message.split('\n')[0] + ' See the Part section.', 'warn', 4000); this.renderPart(); return false; }
-      throw e;
-    }
-    await this.app.saveLibrary(lib);
-    this.draft = toInline(librarySource(lib), stored);
-    this.saved = JSON.stringify(this.draft);
-    toast(`Saved ${stored.name} (v${stored.origin.version}) to ${lib.name}. It's in the Schematic's part picker.`, 'info', 3500);
-    this.refresh();
-    return true;
-  }
-
-  async _confirmDiscard() {
-    if (!this.dirty) return true;
-    return confirmDialog(`Discard changes to ${this.draft.name}?`, 'The Part has changes that are not saved to its Library.', 'Discard', true);
+    this.edit('Turn pins', (p) => { for (const i of pins) { const pin = p.pins[i]; pin.dir = ROTATE_DIR[pin.dir] || 'R'; } });
   }
 
   onModKey(e) {
-    if (e.key.toLowerCase() === 's') { this.save(); return true; }
+    void e; // Ctrl+S: nothing to do, every edit is already in the Library
     return false;
   }
 
@@ -881,12 +655,23 @@ export class LibraryEditor {
     if (arrows[e.key] && this.selection.size) {
       const step = [...this.selection].some((s) => s.startsWith('pin:')) ? this.grid.main : this.grid.main / 2;
       const [dx, dy] = arrows[e.key];
-      this.edit('Move', (p) => moveItems(p.units[this.unit], this.selection, [dx * step, dy * step]));
+      this.edit('Move', (p) => moveItems(p, this.selection, [dx * step, dy * step]));
       return true;
     }
     for (const [id, t] of Object.entries(LIB_TOOLS)) if (k === t.key && this.draft) { this.setTool(id); return true; }
     return false;
   }
+}
+
+/** A Symbol as drawUnit draws it: Pins keyed by name, with no Pad numbers (those come from Parts). */
+const symView = (sym) => ({ ...sym, pins: sym.pins.map((p) => ({ ...p, key: p.name, number: '' })) });
+
+/** The next Pin name: the lowest whole number not used as a name. */
+export function nextPinName(sym) {
+  const used = new Set(sym.pins.map((p) => p.name));
+  let n = 1;
+  while (used.has(String(n))) n++;
+  return String(n);
 }
 
 /** Which way a Pin at `at` points into the body (as core/library pinDirToward). */

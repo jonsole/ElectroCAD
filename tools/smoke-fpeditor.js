@@ -1,7 +1,7 @@
-// Footprint editor journey (#19): switch the Library tab to Footprint; draw a footprint by hand
-// (two pads, one turned through-hole; a courtyard); the problems update; save it; the Generator
-// makes a 2x3 pin header with a live preview; save that too; in the Symbol editor a new Part gets
-// the hand-made footprint as Preferred, with a Pin map swapping its pads; it survives a restart.
+// Footprint editor journey (#19, #111): in a new Library, a new Footprint drawn by hand (two pads,
+// one turned through-hole; a courtyard); the problems update; it's in the Library as you go; the
+// Generator makes a 2x3 pin header with a live preview, as another Footprint; a new Part gets the
+// hand-made one as a footprint variant, its two pins connected by name; it survives a restart.
 const app = window.electrocad;
 const fails = [];
 const check = (name, cond, info) => { if (!cond) fails.push(name + (info !== undefined ? ' -> ' + JSON.stringify(info) : '')); };
@@ -9,8 +9,14 @@ const MM = 1e6;
 app.setWorkspace('library');
 await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); // the canvas is sized
 const ws = app.workspace('library');
-document.querySelector('[data-ws="library"] .segmented button[data-id="footprint"]').click();
-const fe = app.fpEditor;
+const tick = () => new Promise((r) => setTimeout(r, 30));
+const answer = async (text) => { await tick(); const m = [...document.querySelectorAll('.modal')].at(-1); const i = m.querySelector('input'); i.value = text; [...m.querySelectorAll('button')].find((b) => b.textContent === 'OK').click(); await tick(); };
+const menu = async (label) => { await tick(); const it = [...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent.includes(label)); it?.click(); await tick(); return !!it; };
+const lt = app.libraryTab;
+const made = lt.createLibrary(); await answer('My parts'); await made;
+const fpId = lt.newFootprint();
+lt.openItem('footprint', fpId);
+const fe = lt.fpe;
 check('mode', app.libMode === 'footprint' && ws.editor === fe);
 const key = (k, more = {}) => document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, ...more }));
 const click = (x, y) => {
@@ -19,7 +25,7 @@ const click = (x, y) => {
   ws.view.canvas.dispatchEvent(new PointerEvent('pointermove', { ...o, buttons: 0 }));
   ws.view.canvas.dispatchEvent(new PointerEvent('pointerdown', o)); ws.view.canvas.dispatchEvent(new PointerEvent('pointerup', { ...o, buttons: 0 }));
 };
-await fe.createFootprint();
+fe.setTool('pad');
 ws.view.view.fit({ x0: -5 * MM, y0: -4 * MM, x1: 5 * MM, y1: 4 * MM }, ws.view.w, ws.view.h, 10);
 check('pad-tool', fe.tool === 'pad');
 click(-1.5, 0); click(1.5, 0);
@@ -35,9 +41,8 @@ fe.activeLayer = 'F.CrtYd'; key('b'); click(-3, -1.5); click(3, 1.5);
 check('courtyard', fe.draft.graphics.some((g) => g.layer === 'F.CrtYd' && g.type === 'rect') && !/no courtyard/.test(fe.fpEl.textContent), [fe.tool, fe.activeLayer, fe.draft.graphics, fe.drawing]);
 const name = fe.fpEl.querySelector('input[aria-label="Footprint name"]');
 name.value = 'Smoke_2pad'; name.dispatchEvent(new Event('change'));
-check('saved', await fe.save());
-const lib = app.libraries.find((l) => Object.values(l.footprints).some((f) => f.name === 'Smoke_2pad'));
-check('in-library', !!lib);
+const lib = app.libraries[0];
+check('in-library', lib.footprints[fpId]?.name === 'Smoke_2pad' && lib.footprints[fpId].pads.length === 2, 'edits are in the Library as you go');
 // the Generator: a 2x3 header
 const m = fe.generator();
 const pk = document.querySelector('.gen-modal select[aria-label="Package"]'); pk.value = 'header'; pk.dispatchEvent(new Event('change'));
@@ -46,14 +51,17 @@ const n = document.querySelector('.gen-modal input[aria-label="Pins per row"]');
 check('preview', /PinHeader_2x03/.test(document.querySelector('.gen-modal .gen-name').textContent) && !!document.querySelector('.gen-modal canvas'));
 [...document.querySelectorAll('.gen-modal button')].find((b) => b.textContent === 'Create').click();
 await new Promise((r) => setTimeout(r, 50));
-check('generated', fe.draft?.pads.length === 6 && fe.draft.pads.every((p) => p.drill > 0), fe.draft?.pads.length);
+check('generated', fe.draft?.pads.length === 6 && fe.draft.pads.every((p) => p.drill > 0) && fe.fpId !== fpId, fe.draft?.pads.length);
 void m;
-check('saved-2', await fe.save());
-// Symbol editor: a Part with two Pins gets Smoke_2pad as Preferred, with pins swapped
-document.querySelector('[data-ws="library"] .segmented button[data-id="symbol"]').click();
-const se = app.libEditor;
+check('generated-in-library', Object.values(lib.footprints).some((f) => /PinHeader_2x03/.test(f.name)));
+// a Part: a Unit with a new two-pin Symbol, and Smoke_2pad as its footprint (pins connect by name)
+const np = lt.newPart(); await answer('Two pin'); await np;
+const page = lt.page;
+[...page.el.querySelectorAll('button')].find((x) => x.textContent === 'Add unit').click();
+await menu('New symbol');
+page.el.querySelector('.pp-card[data-unit="A"] .pp-link').click();
+const se = lt.sym;
 check('symbol-mode', app.libMode === 'symbol' && ws.editor === se);
-await se.createPart();
 ws.view.view.fit({ x0: -20 * 1270000, y0: -15 * 1270000, x1: 20 * 1270000, y1: 15 * 1270000 }, ws.view.w, ws.view.h, 10);
 const G = 1270000;
 const clickG = (x, y) => {
@@ -62,16 +70,12 @@ const clickG = (x, y) => {
   ws.view.canvas.dispatchEvent(new PointerEvent('pointermove', { ...o, buttons: 0 }));
   ws.view.canvas.dispatchEvent(new PointerEvent('pointerdown', o)); ws.view.canvas.dispatchEvent(new PointerEvent('pointerup', { ...o, buttons: 0 }));
 };
-clickG(-6, 0); clickG(6, 0);
-se.addFootprintMenu(document.body);
-const item = [...document.querySelectorAll('.fp-search-pop .menu-item')].find((b) => /Smoke_2pad/.test(b.textContent));
-check('menu-has-user-fp', !!item && /My parts|Smoke/.test(item.textContent));
-item?.click();
-const fpId = Object.keys(se.draft.footprints)[0];
-se.pinMapDialog(fpId);
-const sel1 = document.querySelector('.modal select[aria-label="Pad for pin 1"]'); sel1.value = '2'; sel1.dispatchEvent(new Event('change'));
-const sel2 = document.querySelector('.modal select[aria-label="Pad for pin 2"]'); sel2.value = '1'; sel2.dispatchEvent(new Event('change'));
-[...document.querySelectorAll('.modal button')].find((b) => b.textContent === 'Apply').click();
-check('pinmap', JSON.stringify(se.draft.pinMap[fpId]) === '{"1":"2","2":"1"}', se.draft.pinMap);
+se.setTool('pin'); clickG(-6, 0); clickG(6, 0);
+check('pins', se.draft.pins.map((p) => p.name).join() === '1,2');
+lt.openItem('part', 'two-pin');
+[...page.el.querySelectorAll('button')].find((x) => x.textContent === 'Add footprint').click();
+check('menu-has-user-fp', await menu('Smoke_2pad'));
+check('connected', /2 \/ 2 pins connected/.test(page.el.querySelector('.pp-card[data-variant]')?.textContent || ''), page.el.querySelector('.pp-card[data-variant]')?.textContent);
+await lt.flush();
 localStorage.setItem('smoke.fp', lib.id);
 return { fails };

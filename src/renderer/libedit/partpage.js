@@ -1,0 +1,243 @@
+// The Part page (#111): a Part of the open Library on one page, as Eagle's device editor shows a
+// device set. Its fields; its Units, each showing a Symbol of the Library; its Footprint variants,
+// each with its Connect status; and what is still wrong. Edits go straight into the Library (the
+// Library tab saves it) and have their own undo history. A Built-in Part is shown read-only, with
+// a button to copy it into one of your Libraries.
+import { h, button, popupMenu, toast } from '../ui/dom.js';
+import { History } from '../core/history.js';
+import { PART_CATEGORIES, unitName, addLibraryFootprint } from '../core/library.js';
+import { librarySource, unitView, connectStatus, partMakeupProblems, autoConnect, pinText, variantName } from '../core/parts.js';
+import { unitThumbnail, drawFootprintPreview } from '../schematic/render.js';
+
+export class PartPage {
+  constructor(app, host) {
+    this.app = app;
+    this.host = host;            // the Library tab: opens Symbols and Footprints, saves the Library
+    this.ownHistory = true;
+    this.lib = null; this.partId = null; this.readOnly = false;
+    this.draft = null;
+    this.history = new History(() => this.draft, (d) => { this.draft = d; }, () => { this._commit(); this.refresh(); });
+    this.el = h('div', { class: 'part-page', hidden: true, role: 'region', 'aria-label': 'Part' });
+  }
+
+  get active() { return this.app.libMode === 'part'; }
+  get src() { return librarySource(this.lib); }
+
+  open(lib, partId, readOnly = false) {
+    if (this.lib === lib && this.partId === partId && this.draft) { this.refresh(); return; }
+    this.lib = lib; this.partId = partId; this.readOnly = readOnly;
+    this.draft = structuredClone(lib.parts[partId]);
+    this.history.clear();
+    this.refresh();
+  }
+
+  close() { this.lib = null; this.partId = null; this.draft = null; this.history.clear(); this.refresh(); }
+
+  _commit() {
+    if (!this.draft || this.readOnly || !this.lib?.parts?.[this.partId]) return;
+    // the Library tab keeps the version (it goes up once a session): don't write the draft's over it
+    this.lib.parts[this.partId] = { ...structuredClone(this.draft), origin: this.lib.parts[this.partId].origin };
+    this.host.changed(this.lib, { part: this.partId });
+  }
+
+  edit(label, fn) {
+    if (!this.draft) return null;
+    if (this.readOnly) { toast('Built-in parts are read-only: Copy to my library first.', 'info', 2500); return null; }
+    return this.history.transact(label, fn);
+  }
+  undo() { this.history.undo(); }
+  redo() { this.history.redo(); }
+
+  // the Library tab's editor interface (the page covers the canvas)
+  toolbar() {
+    this.btn = {
+      undo: button({ icon: 'undo', title: 'Undo (Ctrl+Z)', onClick: () => this.undo() }),
+      redo: button({ icon: 'redo', title: 'Redo (Ctrl+Shift+Z)', onClick: () => this.redo() }),
+    };
+    return [this.btn.undo, this.btn.redo];
+  }
+  tools() { return []; }
+  chips() { return []; }
+  draw() {}
+  status() { return this.draft ? `Part ${this.draft.name}${this.readOnly ? ' (read-only)' : ''} · ${this.lib?.name || ''} · ${this.draft.units.length} unit${this.draft.units.length === 1 ? '' : 's'} · ${this.draft.footprints.length} footprint${this.draft.footprints.length === 1 ? '' : 's'}` : 'No part open'; }
+  onKey(e) { void e; return false; }
+
+  refresh() {
+    if (this.btn) { this.btn.undo.disabled = !this.history.canUndo; this.btn.redo.disabled = !this.history.canRedo; }
+    this.el.hidden = !this.active;
+    if (!this.active) return;
+    this.render();
+    this.host.ws?.renderBar?.();
+  }
+
+  // ---------------------------------------------------------------- the page
+
+  render() {
+    const d = this.draft;
+    if (!d) { this.el.replaceChildren(h('div', { class: 'pp-empty' }, 'Open a Part from the Library on the left, or make a New part.')); return; }
+    const C = this.app.canvasColors('schematic');
+    const ro = this.readOnly;
+    const text = (label, key, opts = {}) => {
+      const input = h('input', { class: 'input', type: 'text', value: d[key] ?? '', 'aria-label': label, spellcheck: false, placeholder: opts.placeholder || '', disabled: ro });
+      input.addEventListener('change', () => this.edit(label, (p) => { const v = input.value.trim(); if (v || !opts.required) p[key] = v; }));
+      input.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') input.blur(); });
+      return h('label', { class: `pp-field ${opts.cls || ''}` }, h('span', {}, label), input);
+    };
+    const cat = h('select', { class: 'select', 'aria-label': 'Category', disabled: ro }, ...PART_CATEGORIES.map((c) => h('option', { value: c }, c)));
+    cat.value = d.category || 'Other';
+    cat.addEventListener('change', () => this.edit('Category', (p) => { p.category = cat.value; }));
+    const problems = partMakeupProblems(this.src, d);
+    if (!d.units.length) problems.unshift('Add a unit: the symbol it shows on the Schematic.');
+    if (!d.footprints.length) problems.push('Add a footprint, so it can go on the Board.');
+    this.el.replaceChildren(
+      h('div', { class: 'pp-head' },
+        h('h2', {}, d.name, ro ? h('span', { class: 'pp-ro' }, 'Built-in, read-only') : null),
+        ro ? button({ label: 'Copy to my library…', icon: 'copy', cls: 'btn-primary', onClick: (e) => this.host.copyPartMenu(this.lib, d, e.currentTarget) }) : null),
+      h('section', { class: 'pp-fields' },
+        text('Name', 'name', { required: true, cls: 'wide' }), text('Prefix', 'prefix', { placeholder: 'U', required: true }), text('Value', 'defaultValue'),
+        h('label', { class: 'pp-field' }, h('span', {}, 'Category'), cat), text('Manufacturer', 'manufacturer', { placeholder: 'Generic' }),
+        text('Description', 'description', { cls: 'wide', placeholder: 'What it is' }), text('Keywords', 'keywords', { cls: 'wide', placeholder: 'for the picker search' })),
+      h('section', { class: 'pp-section' },
+        h('div', { class: 'pp-title' }, h('h3', {}, 'Units'), h('span', { class: 'pp-sub' }, 'Each is placed on the Schematic on its own (U1A, U1B…) and shows a Symbol'),
+          ro ? null : button({ label: 'Add unit', icon: 'plus', cls: 'btn-outline btn-xs', onClick: (e) => this.addUnitMenu(e.currentTarget) })),
+        h('div', { class: 'pp-cards' }, ...d.units.map((u, i) => this.unitCard(u, i, C)), d.units.length ? null : h('div', { class: 'pp-none' }, 'No units yet.'))),
+      h('section', { class: 'pp-section' },
+        h('div', { class: 'pp-title' }, h('h3', {}, 'Footprints'), h('span', { class: 'pp-sub' }, 'Each variant joins the pins to its pads; a Component chooses one'),
+          ro ? null : button({ label: 'Add footprint', icon: 'plus', cls: 'btn-outline btn-xs', onClick: (e) => this.addFootprintMenu(e.currentTarget) })),
+        h('div', { class: 'pp-cards' }, ...d.footprints.map((v, i) => this.variantCard(v, i)), d.footprints.length ? null : h('div', { class: 'pp-none' }, 'No footprints yet.'))),
+      problems.length
+        ? h('section', { class: 'pp-problems lib-problems', role: 'status' }, h('b', {}, 'To finish this part:'), h('ul', {}, ...problems.map((x) => h('li', {}, x))))
+        : h('section', { class: 'pp-ok lib-ok' }, 'Ready to place: every pin has a pad in every footprint.'),
+    );
+  }
+
+  unitCard(u, i, C) {
+    const d = this.draft, ro = this.readOnly;
+    const sym = this.src.symbol(u.symbol);
+    const view = unitView(this.src, d, i, d.footprints[0] || null);
+    const img = h('img', { alt: '', src: view ? unitThumbnail(view, C, 220, { labels: true, height: 150 }) : '', class: 'pp-thumb', style: { background: C.paper || C.background } });
+    const name = h('input', { class: 'input pp-unit-name', type: 'text', value: u.name, 'aria-label': 'Unit name', disabled: ro, title: 'The Unit\'s name: U1A, U1B… use it' });
+    name.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') name.blur(); });
+    name.addEventListener('change', () => this.renameUnit(i, name.value.trim()));
+    return h('div', { class: 'pp-card', dataset: { unit: u.name } },
+      img,
+      h('div', { class: 'pp-card-row' }, name,
+        h('button', { class: 'pp-link', type: 'button', title: 'Open the Symbol (shared by every Part that uses it)', onClick: () => this.host.openItem('symbol', u.symbol, { from: this.partId }) }, sym ? sym.name : `${u.symbol} (missing)`)),
+      h('div', { class: 'pp-card-meta' }, `${sym?.pins.length ?? 0} pin${sym?.pins.length === 1 ? '' : 's'}`),
+      ro ? null : h('div', { class: 'pp-card-actions' },
+        button({ icon: 'arrowLeft', title: 'Move left', cls: 'btn-ghost btn-xs', onClick: () => this.moveUnit(i, -1) }),
+        button({ icon: 'arrowRight', title: 'Move right', cls: 'btn-ghost btn-xs', onClick: () => this.moveUnit(i, 1) }),
+        button({ icon: 'swapVert', title: 'Show another Symbol', cls: 'btn-ghost btn-xs', onClick: (e) => this.symbolMenu(e.currentTarget, (id) => this.edit('Unit symbol', (p) => { p.units[i].symbol = id; })) }),
+        button({ icon: 'trash', title: `Remove unit ${u.name}`, cls: 'btn-ghost btn-xs', onClick: () => this.removeUnit(i) })));
+  }
+
+  variantCard(v, i) {
+    const ro = this.readOnly;
+    const fp = this.src.footprint(v.footprint);
+    const c = h('canvas', { width: 220, height: 150, class: 'pp-thumb' });
+    if (fp) drawFootprintPreview(c, fp, this.app.canvasColors('board'));
+    const st = connectStatus(this.src, this.draft, v);
+    const ok = st.footprint && !st.pins.length && !st.missing.length;
+    const name = h('input', { class: 'input pp-unit-name', type: 'text', value: v.name, 'aria-label': 'Variant name', disabled: ro, title: 'Shown in the part picker (0805, SOIC-8…)' });
+    name.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') name.blur(); });
+    name.addEventListener('change', () => { if (name.value.trim()) this.edit('Rename footprint variant', (p) => { p.footprints[i].name = name.value.trim(); }); });
+    const status = !st.footprint ? 'Its footprint is missing'
+      : `${st.connected} / ${st.total} pins connected${st.pads.length ? ` · ${st.pads.length} pad${st.pads.length === 1 ? '' : 's'} unused` : ''}${st.missing.length ? ` · ${st.missing.length} to pads it hasn't got` : ''}`;
+    return h('div', { class: 'pp-card', dataset: { variant: v.id } },
+      c,
+      h('div', { class: 'pp-card-row' }, name,
+        h('button', { class: 'pp-link', type: 'button', title: 'Open the Footprint (shared by every Part that uses it)', onClick: () => this.host.openItem('footprint', v.footprint, { from: this.partId }) }, fp ? fp.name : `${v.footprint} (missing)`)),
+      h('div', { class: 'pp-card-meta ' + (ok ? 'pp-good' : 'pp-bad'), title: st.pins.length ? `Not connected: ${st.pins.map((p) => (this.draft.units.length > 1 ? `${p.unit}.` : '') + pinText(p.pin)).join(', ')}` : '' }, status),
+      ro ? null : h('div', { class: 'pp-card-actions' },
+        button({ label: 'Connect', icon: 'wire', cls: 'btn-outline btn-xs', title: 'Which pad each pin goes to', onClick: (e) => this.connectMenu(i, e.currentTarget) }),
+        i ? button({ icon: 'star', title: 'Make it the default (first) footprint', cls: 'btn-ghost btn-xs', onClick: () => this.edit('Default footprint', (p) => { const [x] = p.footprints.splice(i, 1); p.footprints.unshift(x); }) }) : null,
+        button({ icon: 'trash', title: `Remove ${v.name}`, cls: 'btn-ghost btn-xs', onClick: () => this.edit('Remove footprint', (p) => { p.footprints.splice(i, 1); }) })));
+  }
+
+  // ---------------------------------------------------------------- Units
+
+  symbolMenu(anchor, pick) {
+    const syms = Object.entries(this.lib.symbols || {}).sort((a, b) => a[1].name.localeCompare(b[1].name));
+    popupMenu([
+      { label: 'New symbol', icon: 'plus', onClick: () => { const id = this.host.newSymbol(this.draft.name); if (id) pick(id); } },
+      ...(syms.length ? ['sep'] : []),
+      ...syms.map(([id, s]) => ({ label: `${s.name} (${s.pins.length} pins)`, onClick: () => pick(id) })),
+    ], anchor);
+  }
+
+  addUnitMenu(anchor) {
+    this.symbolMenu(anchor, (id) => {
+      this.edit('Add unit', (p) => {
+        const names = new Set(p.units.map((u) => u.name));
+        let k = p.units.length, name = unitName(k);
+        while (names.has(name)) name = unitName(++k);
+        p.units.push({ name, symbol: id });
+        // every variant connects the new Unit's pins by name where it can
+        for (const v of p.footprints) autoConnect(this.src, p, v, 'name', { replace: false });
+      });
+    });
+  }
+
+  renameUnit(i, name) {
+    const d = this.draft;
+    if (!name || name === d.units[i].name) return;
+    if (d.units.some((u, k) => k !== i && u.name === name)) { toast(`There is already a unit ${name}.`, 'warn'); this.render(); return; }
+    const old = d.units[i].name;
+    this.edit('Rename unit', (p) => {
+      p.units[i].name = name;
+      for (const v of p.footprints) for (const c of v.connect) if (c.unit === old) c.unit = name;
+    });
+  }
+
+  moveUnit(i, by) {
+    const j = i + by;
+    if (j < 0 || j >= this.draft.units.length) return;
+    this.edit('Move unit', (p) => { const [u] = p.units.splice(i, 1); p.units.splice(j, 0, u); });
+  }
+
+  removeUnit(i) {
+    const name = this.draft.units[i].name;
+    this.edit(`Remove unit ${name}`, (p) => {
+      p.units.splice(i, 1);
+      for (const v of p.footprints) v.connect = v.connect.filter((c) => c.unit !== name);
+    });
+  }
+
+  // ---------------------------------------------------------------- Footprints
+
+  addFootprintMenu(anchor) {
+    const fps = Object.entries(this.lib.footprints || {}).sort((a, b) => a[1].name.localeCompare(b[1].name));
+    popupMenu([
+      { label: 'From the built-in footprints…', icon: 'search', onClick: () => this.host.pickFootprint(anchor, (fp) => this.addVariant(addLibraryFootprint(this.lib, fp))) },
+      { label: 'New footprint', icon: 'plus', onClick: () => { const id = this.host.newFootprint(); if (id) this.addVariant(id); } },
+      ...(fps.length ? ['sep'] : []),
+      ...fps.map(([id, f]) => ({ label: `${f.name} (${f.pads.length} pads)`, onClick: () => this.addVariant(id) })),
+    ], anchor);
+  }
+
+  /** A new variant on Footprint `fpId` of the Library, connected like the first variant, else by name. */
+  addVariant(fpId) {
+    const fp = this.lib.footprints[fpId];
+    this.edit(`Add ${fp.name}`, (p) => {
+      const ids = new Set(p.footprints.map((v) => v.id));
+      let id = variantName(fpId, fp);
+      for (let k = 2; ids.has(id); k++) id = `${variantName(fpId, fp)}-${k}`;
+      const v = { id, name: id, footprint: fpId, connect: [] };
+      if (p.footprints[0]) autoConnect(this.src, p, v, 'like', { from: p.footprints[0] });
+      autoConnect(this.src, p, v, 'name', { replace: false });
+      p.footprints.push(v);
+    });
+  }
+
+  /** Until the Connect view (M3): connect automatically, or clear. */
+  connectMenu(i, anchor) {
+    popupMenu([
+      { label: 'Open the Connect view', icon: 'wire', onClick: () => this.host.openConnect?.(this.partId, this.draft.footprints[i].id) },
+      'sep',
+      { label: 'Auto: pins to pads of the same name', onClick: () => this.edit('Auto connect', (p) => { autoConnect(this.src, p, p.footprints[i], 'name'); }) },
+      { label: 'Auto: pins in order to pads in order', onClick: () => this.edit('Auto connect', (p) => { autoConnect(this.src, p, p.footprints[i], 'order'); }) },
+      i ? { label: `Auto: as ${this.draft.footprints[0].name}`, onClick: () => this.edit('Auto connect', (p) => { autoConnect(this.src, p, p.footprints[i], 'like', { from: p.footprints[0] }); }) } : null,
+      { label: 'Clear', icon: 'trash', onClick: () => this.edit('Clear connections', (p) => { p.footprints[i].connect = []; }) },
+    ], anchor);
+  }
+}

@@ -265,10 +265,15 @@ export function fromInline(part, { symbolId = null } = {}) {
   return { part: { ...structuredClone(rest), units, footprints: variants }, symbols, footprints, pinKeys };
 }
 
-/** A variant's name from its Footprint: "0805" for R_0805, else the Footprint's name. */
+/** A variant's name from its Footprint: "0805" for R_0805, "SOIC-8" for SOIC-8_3.9x4.9mm_P1.27mm, "2x05 header". */
 export function variantName(id, fp) {
   const m = /_(0402|0603|0805|1206|THT)$/.exec(id || '');
-  return m ? m[1] : fp?.name || id;
+  if (m) return m[1];
+  const name = fp?.name || id || '';
+  const hdr = /^PinHeader_(\d)x(\d+)/.exec(name);
+  if (hdr) return `${hdr[1]}x${hdr[2]} header`;
+  // a package name without its sizes: SOIC-8_3.9x4.9mm_P1.27mm -> SOIC-8
+  return name.split('_')[0] || name;
 }
 
 /**

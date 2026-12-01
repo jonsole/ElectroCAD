@@ -15,6 +15,8 @@ check('menu', !!eagle && items.some((b) => /KiCad/.test(b.textContent) && b.getA
 await native.smokeDialog(['test/fixtures/eagle/regulator.sch', 'test/fixtures/eagle/regulator.brd']);
 eagle?.click();
 for (let i = 0; i < 50 && app.project.id === before; i++) await new Promise((r) => setTimeout(r, 100));
+// the summary comes once the new Project is saved and shown
+for (let i = 0; i < 100 && !document.querySelector('.import-report'); i++) await new Promise((r) => setTimeout(r, 100));
 await raf();
 const p = app.project, b = p.board;
 check('new-project', p.id !== before && p.name === 'regulator', p.name);
