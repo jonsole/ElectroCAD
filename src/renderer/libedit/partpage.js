@@ -4,6 +4,7 @@
 // Library tab saves it) and have their own undo history. A Built-in Part is shown read-only, with
 // a button to copy it into one of your Libraries.
 import { h, button, popupMenu, toast } from '../ui/dom.js';
+import { ContextStrip, stripLabel, stripSep, stripButton } from '../ui/contextStrip.js';
 import { History } from '../core/history.js';
 import { PART_CATEGORIES, unitName, addLibraryFootprint } from '../core/library.js';
 import { librarySource, unitView, connectStatus, partMakeupProblems, autoConnect, pinText, variantName } from '../core/parts.js';
@@ -18,6 +19,8 @@ export class PartPage {
     this.draft = null;
     this.history = new History(() => this.draft, (d) => { this.draft = d; }, () => { this._commit(); this.refresh(); });
     this.el = h('div', { class: 'part-page', hidden: true, role: 'region', 'aria-label': 'Part' });
+    this.strip = new ContextStrip('Unit or footprint actions', 'library-part');
+    this.sel = null; // the selected card: { list: 'units' | 'footprints', i }
   }
 
   get active() { return this.app.libMode === 'part'; }
@@ -25,7 +28,7 @@ export class PartPage {
 
   open(lib, partId, readOnly = false) {
     if (this.lib === lib && this.partId === partId && this.draft) { this.refresh(); return; }
-    this.lib = lib; this.partId = partId; this.readOnly = readOnly;
+    this.lib = lib; this.partId = partId; this.readOnly = readOnly; this.sel = null;
     this.draft = structuredClone(lib.parts[partId]);
     this.history.clear();
     this.refresh();
@@ -60,12 +63,20 @@ export class PartPage {
   chips() { return []; }
   draw() {}
   status() { return this.draft ? `Part ${this.draft.name}${this.readOnly ? ' (read-only)' : ''} · ${this.lib?.name || ''} · ${this.draft.units.length} unit${this.draft.units.length === 1 ? '' : 's'} · ${this.draft.footprints.length} footprint${this.draft.footprints.length === 1 ? '' : 's'}` : 'No part open'; }
-  onKey(e) { void e; return false; }
+  onKey(e) {
+    if (!this.selected) return false;
+    if (e.key === 'Escape') { this.select(null); return true; }
+    if (e.key === 'Delete' || e.key === 'Backspace') { this.deleteSelected(); return true; }
+    if (e.key === 'Enter') { this.editSelected(); return true; }
+    return false;
+  }
+
+  onModKey(e) { if (e.key.toLowerCase() === 'd' && this.selected) { this.duplicateSelected(); return true; } return false; }
 
   refresh() {
     if (this.btn) { this.btn.undo.disabled = !this.history.canUndo; this.btn.redo.disabled = !this.history.canRedo; }
     this.el.hidden = !this.active;
-    if (!this.active) return;
+    if (!this.active) { this.strip?.hide(); return; }
     this.render();
     this.host.ws?.renderBar?.();
   }
@@ -73,6 +84,7 @@ export class PartPage {
   // ---------------------------------------------------------------- the page
 
   render() {
+    this.updateStrip();
     const d = this.draft;
     if (!d) { this.renderOverview(); return; }
     const C = this.app.canvasColors('schematic');
@@ -146,11 +158,7 @@ export class PartPage {
       h('div', { class: 'pp-card-row' }, name,
         h('button', { class: 'pp-link', type: 'button', title: 'Open the Symbol (shared by every Part that uses it)', onClick: () => this.host.openItem('symbol', u.symbol, { from: this.partId }) }, sym ? sym.name : `${u.symbol} (missing)`)),
       h('div', { class: 'pp-card-meta' }, `${sym?.pins.length ?? 0} pin${sym?.pins.length === 1 ? '' : 's'}`),
-      ro ? null : h('div', { class: 'pp-card-actions' },
-        button({ label: 'Edit', icon: 'pencil', cls: 'btn-outline btn-xs', title: 'Edit its Symbol (shared by every Part that uses it)', onClick: () => this.host.openItem('symbol', u.symbol, { from: this.partId }) }),
-        button({ label: 'Duplicate', icon: 'duplicate', cls: 'btn-outline btn-xs', title: 'Another Unit showing the same Symbol (as an op-amp\'s second half)', onClick: () => this.duplicateUnit(i) }),
-        button({ icon: 'swapVert', title: 'Show another Symbol', cls: 'btn-ghost btn-xs', onClick: (e) => this.symbolMenu(e.currentTarget, (id) => this.edit('Unit symbol', (p) => { p.units[i].symbol = id; })) }),
-        button({ icon: 'trash', title: `Remove unit ${u.name}`, cls: 'btn-ghost btn-xs', onClick: () => this.removeUnit(i) }))), 'units', i);
+    ), 'units', i);
   }
 
   variantCard(v, i) {
@@ -170,11 +178,7 @@ export class PartPage {
       h('div', { class: 'pp-card-row' }, name,
         h('button', { class: 'pp-link', type: 'button', title: 'Open the Footprint (shared by every Part that uses it)', onClick: () => this.host.openItem('footprint', v.footprint, { from: this.partId }) }, fp ? fp.name : `${v.footprint} (missing)`)),
       h('div', { class: 'pp-card-meta ' + (ok ? 'pp-good' : 'pp-bad'), title: st.pins.length ? `Not connected: ${st.pins.map((p) => (this.draft.units.length > 1 ? `${p.unit}.` : '') + pinText(p.pin)).join(', ')}` : '' }, status),
-      ro ? null : h('div', { class: 'pp-card-actions' },
-        button({ label: 'Edit', icon: 'pencil', cls: 'btn-outline btn-xs', title: 'Edit its Footprint (shared by every Part that uses it)', onClick: () => this.host.openItem('footprint', v.footprint, { from: this.partId }) }),
-        button({ label: 'Duplicate', icon: 'duplicate', cls: 'btn-outline btn-xs', title: 'A copy of this Footprint as another variant, its pins on the same pads (to change it without changing this one)', onClick: () => this.duplicateVariant(i) }),
-        button({ label: 'Connect', icon: 'wire', cls: 'btn-outline btn-xs', title: 'Which pad each pin goes to', onClick: (e) => this.connectMenu(i, e.currentTarget) }),
-        button({ icon: 'trash', title: `Remove ${v.name}`, cls: 'btn-ghost btn-xs', onClick: () => this.edit('Remove footprint', (p) => { p.footprints.splice(i, 1); }) }))), 'footprints', i);
+    ), 'footprints', i);
   }
 
   /**
@@ -182,6 +186,11 @@ export class PartPage {
    * is the default for a new Component.
    */
   dragCard(card, list, i) {
+    // click selects it (the context toolbar has its actions); double-click edits it
+    const sel = this.sel?.list === list && this.sel.i === i;
+    card.classList.toggle('sel', sel);
+    card.addEventListener('click', (e) => { if (e.target.closest('input, button')) return; this.select(list, i); });
+    card.addEventListener('dblclick', (e) => { if (e.target.closest('input, button')) return; this.select(list, i); this.editSelected(); });
     if (this.readOnly) return card;
     card.draggable = true;
     card.classList.add('pp-drag');
@@ -215,6 +224,55 @@ export class PartPage {
       if (to !== from) this.move(list, from, to);
     });
     return card;
+  }
+
+  // ---------------------------------------------------------------- the selected card and its toolbar
+
+  select(list, i) { this.sel = list ? { list, i } : null; this.render(); }
+
+  /** The selected Unit or variant: { list, i, item }, or null. */
+  get selected() {
+    const s = this.sel, item = s && this.draft?.[s.list]?.[s.i];
+    return item ? { ...s, item } : null;
+  }
+
+  editSelected() {
+    const s = this.selected;
+    if (!s) return;
+    if (s.list === 'units') this.host.openItem('symbol', s.item.symbol, { from: this.partId });
+    else this.host.openItem('footprint', s.item.footprint, { from: this.partId });
+  }
+
+  duplicateSelected() {
+    const s = this.selected;
+    if (!s || this.readOnly) return;
+    if (s.list === 'units') this.duplicateUnit(s.i); else this.duplicateVariant(s.i);
+    this.select(s.list, s.i + 1);
+  }
+
+  deleteSelected() {
+    const s = this.selected;
+    if (!s || this.readOnly) return;
+    this.sel = null;
+    if (s.list === 'units') this.removeUnit(s.i); else this.edit('Remove footprint', (p) => { p.footprints.splice(s.i, 1); });
+  }
+
+  /** The context toolbar: what can be done with the selected Unit or footprint. */
+  updateStrip() {
+    const st = this.strip;
+    if (!st) return;
+    const s = this.active && this.selected;
+    if (!s) { st.hide(); return; }
+    const unit = s.list === 'units', ro = this.readOnly;
+    const name = unit ? `Unit ${s.item.name}` : `Footprint ${s.item.name}`;
+    st.show(`pp|${s.list}|${s.i}|${name}|${ro}`, () => [stripLabel(name, unit ? 'schematic' : 'pad'), stripSep(),
+      stripButton({ icon: 'pencil', label: 'Edit', title: unit ? 'Edit its Symbol (Enter, or double-click the card)' : 'Edit its Footprint (Enter, or double-click the card)', onClick: () => this.editSelected() }),
+      ro ? null : stripButton({ icon: 'duplicate', label: 'Duplicate', title: unit ? 'Another Unit showing the same Symbol (Ctrl+D)' : 'A copy of the Footprint as another variant, its pins on the same pads (Ctrl+D)', onClick: () => this.duplicateSelected() }),
+      ro ? null : unit
+        ? stripButton({ icon: 'swapVert', label: 'Symbol…', title: 'Show another Symbol', onClick: (e) => this.symbolMenu(e.currentTarget, (id) => this.edit('Unit symbol', (p) => { p.units[s.i].symbol = id; })) })
+        : stripButton({ icon: 'wire', label: 'Connect…', title: 'Which pad each pin goes to', onClick: (e) => this.connectMenu(s.i, e.currentTarget) }),
+      ro ? null : stripSep(),
+      ro ? null : stripButton({ icon: 'trash', title: 'Delete (Del)', danger: true, onClick: () => this.deleteSelected() })]);
   }
 
   /** Move a Unit or footprint variant from `from` to `to` in its list. */

@@ -138,6 +138,7 @@ function library(app) {
   fpe.attach(ws);
   ws.view.canvas.after(page.el, conn.el); // the Part page and the Connect view cover the canvas
   page.host = lt;
+  page.strip.mount(ws.view.el); // the selected card's actions float over the Part page
   lt.ws = ws;
   ws.view.onContextMenu = (e) => cur().contextMenu?.(e); // right-click: the shown editor's menu
   ws.el.querySelector('.ws-main').prepend(browser);

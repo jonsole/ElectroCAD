@@ -914,7 +914,7 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .lib-use { display: inline-flex; align-items: center; }
 .lib-missing { color: var(--muted); font-style: italic; }
 .lib-kind { margin-top: 6px; }
-.part-page { position: absolute; inset: 0; overflow: auto; background: var(--bg); padding: 20px 28px 40px; z-index: 1; }
+.part-page { position: absolute; inset: 0; overflow: auto; background: var(--bg); padding: 64px 28px 40px; z-index: 1; } /* the top band is where the selected card's toolbar floats */
 .part-page[hidden] { display: none; }
 .pp-empty { color: var(--muted); margin-top: 40px; text-align: center; }
 .pp-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
@@ -1033,3 +1033,6 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .pp-card.dragging { opacity: 0.4; }
 .pp-card.drop-before { box-shadow: -3px 0 0 0 var(--accent); }
 .pp-card.drop-after { box-shadow: 3px 0 0 0 var(--accent); }
+.pp-card { cursor: pointer; }
+.pp-card.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.ws-root[data-ws="library"] .canvas-wrap > .context-strip { z-index: 4; }

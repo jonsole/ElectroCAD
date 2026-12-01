@@ -69,11 +69,13 @@ const dragCard = (from, to, after) => {
   to.dispatchEvent(new DragEvent('dragover', at)); to.dispatchEvent(new DragEvent('drop', at));
   from.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: dt }));
 };
-[...page.el.querySelectorAll('.pp-card[data-unit="B"] button')].find((b) => b.textContent === 'Duplicate').click();
+// a card's actions are on the context toolbar once it's selected (click the card)
+const act = (card, what) => { card.click(); const b = [...page.strip.el.querySelectorAll('button')].find((x) => x.textContent.startsWith(what) || x.title.startsWith(what)); b?.click(); return !!b; };
+check('strip-shows', act(page.el.querySelector('.pp-card[data-unit="B"]'), 'Duplicate') && !page.strip.el.hidden);
 check('duplicate-unit', page.draft.units.map((u) => u.name).join() === 'A,B,C' && page.draft.units[2].symbol === symId, page.draft.units);
 dragCard(page.el.querySelector('.pp-card[data-unit="C"]'), page.el.querySelector('.pp-card[data-unit="A"]'), false);
 check('drag-unit', page.draft.units.map((u) => u.name).join() === 'C,A,B', page.draft.units.map((u) => u.name));
-[...page.el.querySelectorAll('.pp-card[data-unit="C"] button')].find((b) => b.title.startsWith('Remove')).click();
+act(page.el.querySelector('.pp-card[data-unit="C"]'), 'Delete');
 check('removed-c', page.draft.units.map((u) => u.name).join() === 'A,B');
 // a footprint: SOIC-8 from the built-in ones; then connect the pins in order
 [...page.el.querySelectorAll('button')].find((b) => b.textContent === 'Add footprint').click();
@@ -81,20 +83,20 @@ await menu('From the built-in footprints');
 const pop = document.querySelector('.fp-search-pop'); const q = pop.querySelector('input'); q.value = 'SOIC-8_'; q.dispatchEvent(new Event('input'));
 pop.querySelector('.menu-item').click(); await tick();
 check('variant', page.draft.footprints.length === 1 && page.draft.footprints[0].name === 'SOIC-8' && Object.values(lib.footprints).some((f) => /^SOIC-8/.test(f.name)), page.draft.footprints);
-[...page.el.querySelector('.pp-card[data-variant]').querySelectorAll('button')].find((b) => b.textContent === 'Connect').click();
+act(page.el.querySelector('.pp-card[data-variant]'), 'Connect');
 check('auto-order', await menu('pins in order'));
 check('connected', /6 \/ 6 pins connected/.test(page.el.querySelector('.pp-card[data-variant]').textContent), page.el.querySelector('.pp-card[data-variant]')?.textContent);
 // the Connect view: clear, then click pin, pad… (each connection selects the next unconnected pin)
 // Duplicate the footprint: a copy as a second variant; drag it first (the default), then back
-[...page.el.querySelector('.pp-card[data-variant]').querySelectorAll('button')].find((b) => b.textContent === 'Duplicate').click();
+act(page.el.querySelector('.pp-card[data-variant]'), 'Duplicate');
 check('duplicate-fp', page.draft.footprints.length === 2 && page.draft.footprints[1].connect.length === 6 && /copy/.test(lib.footprints[page.draft.footprints[1].footprint].name), page.draft.footprints.map((v) => v.name));
 const vcards = () => [...page.el.querySelectorAll('.pp-card[data-variant]')];
 dragCard(vcards()[1], vcards()[0], false);
 check('drag-fp', /copy/.test(page.draft.footprints[0].name));
 dragCard(vcards()[0], vcards()[1], true);
 check('drag-fp-back', !/copy/.test(page.draft.footprints[0].name));
-[...vcards()[1].querySelectorAll('button')].find((b) => b.title.startsWith('Remove')).click();
-[...page.el.querySelector('.pp-card[data-variant]').querySelectorAll('button')].find((b) => b.textContent === 'Connect').click();
+act(vcards()[1], 'Delete');
+act(page.el.querySelector('.pp-card[data-variant]'), 'Connect');
 check('connect-open', await menu('Connect pins to pads'));
 const cv = lt.connect;
 check('connect-mode', app.libMode === 'connect' && !cv.el.hidden && !!document.querySelector('.lib-browser .lb-connect.on'));
