@@ -49,5 +49,21 @@ await lt.flush?.();
 check('undone', !tall(lib.footprints[fe.fpId].model) && v.bounds().max[2] < 2.9, lib.footprints[fe.fpId].model);
 fe.redo(); fe.redo();
 check('redone', tall(lib.footprints[fe.fpId].model) && fe.draft.name === 'SOIC8_AI_model');
+
+// #148: the AI moves a pad and sets the body of the open footprint: the editor shows both at once,
+// and Undo there takes them back
+const x0 = fe.draft.pads[0].at[0], fab0 = JSON.stringify(fe.draft.graphics.filter((g) => g.layer === 'F.Fab'));
+const ep = scope.tools.find((t) => t.name === 'edit_pads'), so = scope.tools.find((t) => t.name === 'set_footprint_outline');
+const er = await ep.run(scope.ctx, { footprint: 'SOIC8_AI_model', library: lib.name, change: [{ pad: '1', move: [-0.5, 0] }] });
+await tick(100);
+check('pad moved in the editor', fe.draft.pads[0].at[0] === x0 - 500000 && fe.draft.pads[1].at[0] !== x0 - 500000, [x0, fe.draft.pads[0].at[0], er.problems]);
+await so.run(scope.ctx, { footprint: 'SOIC8_AI_model', library: lib.name, body: { size: [4.2, 5.2] } });
+await tick(100);
+const fab = fe.draft.graphics.find((g) => g.layer === 'F.Fab');
+check('body in the editor', fab && fab.a[0] === -2100000 && fab.b[1] === 2600000, fab);
+check('footprint undo steps', fe.history.undoStack.slice(-2).every((s) => s.label === 'AI: change the footprint'), fe.history.undoStack.slice(-2).map((s) => s.label));
+fe.undo(); fe.undo();
+await lt.flush?.();
+check('footprint undone', fe.draft.pads[0].at[0] === x0 && JSON.stringify(fe.draft.graphics.filter((g) => g.layer === 'F.Fab')) === fab0 && lib.footprints[fe.fpId].pads[0].at[0] === x0);
 await app.toggleAi();
 return { fails };
