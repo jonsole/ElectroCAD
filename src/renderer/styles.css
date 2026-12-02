@@ -1061,3 +1061,9 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .fp-picker .fpp-gap { flex: 1; }
 .fp-picker .modal-actions { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
 @media (max-width: 720px) { .fp-picker .fpp-main { flex-direction: column; height: auto; } .fp-picker .fpp-tree { height: 50vh; } .fp-picker .fpp-side { width: auto; } }
+.fp-picker .fpp-seg { display: inline-flex; align-self: flex-start; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.fp-picker .fpp-seg-btn { border: 0; background: none; color: var(--muted); font: inherit; font-size: 12px; padding: 3px 14px; cursor: pointer; }
+.fp-picker .fpp-seg-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); }
+.fp-picker .fpp-view { position: relative; width: 300px; height: 220px; }
+.fp-picker .fpp-3d { position: absolute; inset: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.fp-picker .fpp-3d[hidden], .fp-picker .fpp-canvas[hidden] { display: none; }

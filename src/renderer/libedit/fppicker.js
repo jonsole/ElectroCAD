@@ -6,6 +6,12 @@ import { h, icon, button, modal } from '../ui/dom.js';
 import { BUILTIN_LIBRARY } from '../library/starter.js';
 import { FOOTPRINT_GROUPS, footprintGroup } from '../library/footprints.js';
 import { drawFootprintPreview } from '../schematic/render.js';
+import { createViewer3d } from '../view/viewer3d.js';
+import { modelMesh, placeholderMesh, footprintBoardMesh, isMetal } from '../library/models.js';
+
+const VIEW_KEY = 'electrocad.fpPicker.view';
+const savedView = () => { try { return localStorage.getItem(VIEW_KEY) === '3d' ? '3d' : '2d'; } catch { return '2d'; } };
+const saveView = (v) => { try { localStorage.setItem(VIEW_KEY, v); } catch { /* private window: not remembered */ } };
 
 /** A footprint's pad count: its distinct numbered pads. */
 export const padCount = (fp) => new Set((fp?.pads || []).map((p) => p.number).filter((n) => n !== '' && n != null)).size;
@@ -25,12 +31,38 @@ export function fitsPins(fp, pins) {
 export function openFootprintPicker(lt, { lib, pins = null, onPick, onNew = null, title = 'Add a footprint' }) {
   const app = lt.app;
   const libs = [lib, ...app.libraries.filter((l) => l !== lib && l !== BUILTIN_LIBRARY), ...(lib === BUILTIN_LIBRARY ? [] : [BUILTIN_LIBRARY])].filter(Boolean);
-  const m = modal({ title, width: 860, cls: 'fp-picker' });
+  let viewer = null, making = null, mode = savedView();
+  const m = modal({ title, width: 860, cls: 'fp-picker', onClose: () => { viewer?.dispose(); viewer = null; } });
   const search = h('input', { class: 'input', type: 'search', placeholder: 'Search footprints, e.g. SOIC-8, 0805 or 2x05', 'aria-label': 'Search footprints', spellcheck: false });
   const filter = h('input', { type: 'checkbox', checked: pins != null, 'aria-label': 'Same pin count' });
   const filterLabel = pins != null ? h('label', { class: 'fpp-filter' }, filter, ` Same pin count (${pins})`) : null;
   const tree = h('div', { class: 'lb-tree fpp-tree', role: 'tree', 'aria-label': 'Footprints', tabindex: '0' });
   const canvas = h('canvas', { width: 300, height: 220, class: 'fpp-canvas' });
+  const host3d = h('div', { class: 'fpp-3d', hidden: true, 'aria-label': 'Footprint in 3D' });
+  const segBtn = (id, label) => h('button', { type: 'button', class: 'fpp-seg-btn', dataset: { view: id }, 'aria-pressed': String(mode === id), onClick: () => setMode(id) }, label);
+  const seg = h('div', { class: 'fpp-seg', role: 'group', 'aria-label': 'Preview' }, segBtn('2d', '2D'), segBtn('3d', '3D'));
+  /** Show the selected footprint in 3D: the board, pads, silk and its model (a grey box without one). */
+  const show3d = async () => {
+    if (mode !== '3d') return;
+    if (!viewer) {
+      making ||= createViewer3d(host3d, { background: app.canvasColors('board').background || '#14161b' });
+      try { viewer = await making; } catch (e) {
+        making = null;
+        host3d.replaceChildren(h('div', { class: 'fpp-none' }, `The 3D view needs WebGL, which this window doesn't have (${e?.message || e}).`));
+        return;
+      }
+    }
+    if (!sel) { viewer.setParts([]); return; }
+    const fp = sel.fp, parts = fp.model ? modelMesh(fp, fp.model) : [placeholderMesh(fp)];
+    viewer.setParts([...footprintBoardMesh(fp), ...parts.map((p) => ({ key: null, positions: p.positions, normals: p.normals, color: p.color, clear: p.clear, metal: isMetal(p.material) }))]);
+    viewer.view('iso');
+  };
+  const setMode = (id) => {
+    mode = id; saveView(id);
+    for (const b of seg.children) b.setAttribute('aria-pressed', String(b.dataset.view === id));
+    canvas.hidden = id === '3d'; host3d.hidden = id !== '3d';
+    show3d();
+  };
   const info = h('div', { class: 'fpp-info' });
   const add = button({ label: 'Add', cls: 'btn-primary', onClick: () => pick() });
   const open = new Set([`lib:${lib?.id}`]);
@@ -44,6 +76,7 @@ export function openFootprintPicker(lt, { lib, pins = null, onPick, onNew = null
     if (!s) { info.replaceChildren(h('p', { class: 'side-note' }, 'Select a footprint to see it.')); canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height); return; }
     canvas.width = 300; canvas.height = 220; // the preview scales by the pixel ratio from these
     drawFootprintPreview(canvas, s.fp, app.canvasColors('board'));
+    show3d();
     info.replaceChildren(h('strong', {}, s.fp.name), h('div', { class: 'side-note' }, `${padCount(s.fp)} pads · ${s.lib.name}${s.lib === lib ? ' (this library)' : ''}`));
     tree.querySelector('.lb-item.on')?.scrollIntoView?.({ block: 'nearest' });
   };
@@ -121,12 +154,13 @@ export function openFootprintPicker(lt, { lib, pins = null, onPick, onNew = null
 
   m.body.append(
     h('div', { class: 'fpp-top' }, search, filterLabel),
-    h('div', { class: 'fpp-main' }, tree, h('div', { class: 'fpp-side' }, canvas, info)),
+    h('div', { class: 'fpp-main' }, tree, h('div', { class: 'fpp-side' }, seg, h('div', { class: 'fpp-view' }, canvas, host3d), info)),
     h('div', { class: 'modal-actions' },
       onNew ? button({ label: 'New footprint', icon: 'plus', cls: 'btn-outline', onClick: () => { m.close(); onNew(); } }) : null,
       h('span', { class: 'fpp-gap' }),
       button({ label: 'Cancel', cls: 'btn-outline', onClick: () => m.close() }), add));
   render();
+  setMode(mode);
   setTimeout(() => search.focus(), 30);
   return m;
 }

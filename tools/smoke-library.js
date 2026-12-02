@@ -98,6 +98,12 @@ check('picker-none', rows().length === 0 && /No footprint has 6 pads/.test(picke
 check('picker-all', rows().length === 1 && /^SOIC-8_/.test(rows()[0].title), rows().map((r) => r.title));
 rows()[0].click();
 check('picker-preview', /SOIC-8_/.test(picker.querySelector('.fpp-info').textContent) && /8 pads/.test(picker.querySelector('.fpp-info').textContent));
+// 2D / 3D preview (#119): 3D shows the selected footprint in the viewer; back to 2D
+picker.querySelector('.fpp-seg-btn[data-view="3d"]').click();
+for (let i = 0; i < 100 && !picker.querySelector('.fpp-3d canvas'); i++) await new Promise((r) => setTimeout(r, 50));
+check('picker-3d', !picker.querySelector('.fpp-3d').hidden && picker.querySelector('.fpp-canvas').hidden && !!picker.querySelector('.fpp-3d canvas'), picker.querySelector('.fpp-3d').textContent);
+picker.querySelector('.fpp-seg-btn[data-view="2d"]').click();
+check('picker-2d', picker.querySelector('.fpp-3d').hidden && !picker.querySelector('.fpp-canvas').hidden);
 rows()[0].dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); await tick();
 check('picker-closed', !document.querySelector('.fp-picker'));
 check('variant', page.draft.footprints.length === 1 && page.draft.footprints[0].name === 'SOIC-8' && Object.values(lib.footprints).some((f) => /^SOIC-8/.test(f.name)), page.draft.footprints);
