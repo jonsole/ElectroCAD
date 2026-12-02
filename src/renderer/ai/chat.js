@@ -79,6 +79,20 @@ export function scopeFor(app) {
   return { ctx, tools: AGENT_TOOLS, summary: () => projectSummary(ctx), history: historyFor(app) };
 }
 
+/**
+ * An assistant message without its thinking blocks. Anthropic signs each one for the conversation it
+ * was made in (the system prompt, the tools, the messages before it), so one from a saved chat is
+ * refused once anything there differs: a newer app with more tools, a picture left out of the saved
+ * copy. Earlier turns don't need them. A message with nothing else left sends its content instead.
+ */
+function withoutThinking(m) {
+  const raw = m.role === 'assistant' && m.raw?.anthropic;
+  if (!Array.isArray(raw) || !raw.some((b) => b.type === 'thinking' || b.type === 'redacted_thinking')) return m;
+  const rest = raw.filter((b) => b.type !== 'thinking' && b.type !== 'redacted_thinking');
+  const { raw: _r, ...plain } = m; void _r;
+  return rest.length ? { ...m, raw: { ...m.raw, anthropic: rest } } : plain;
+}
+
 export class ChatSession {
   /**
    * getScope(): { ctx, tools, summary(), history } (see scopeFor). getProvider(): resolves to a
@@ -108,7 +122,7 @@ export class ChatSession {
   /** Carry on a saved chat (history.js): its conversation, and its turns to show (they can't be undone). */
   load(chat) {
     this.reset();
-    this.messages = structuredClone(chat.messages || []);
+    this.messages = structuredClone(chat.messages || []).map(withoutThinking);
     this.turns = structuredClone(chat.turns || []).map((t) => (t.kind === 'reply' ? { ...t, cards: [], done: true, edits: 0, restored: true } : t));
   }
 
