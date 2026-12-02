@@ -31,6 +31,8 @@ export class LibraryTab {
     this.fpe.host = this;
     this.connect = new ConnectView(app, this);
     this.browser = new LibraryBrowser(this);
+    this.tabs = []; // the open Symbol / Footprint tabs: { key, kind, libId, id, from, saved }
+    this.tab = null; // the shown tab's key; null: the page tab
     this.sym.onChange = (lib, id, renames) => { if (renames?.length) this.pinsRenamed(lib, id, renames); this.changed(lib, { symbol: id }); };
     this.fpe.onChange = (lib, id) => this.changed(lib, { footprint: id });
     this.libId = null;       // the open Library
@@ -50,11 +52,8 @@ export class LibraryTab {
   /** Open a Library: its Contents card lists it; nothing in it is open yet. */
   openLibrary(id, { overview = false } = {}) {
     if (id === this.libId && !overview) { this.renderTree(); return; }
-    if (id !== this.libId) {
-      this.libId = id;
-      this.bumped.clear();
-      this.sym.close(); this.fpe.close();
-    }
+    this._stash(); this.tab = null; // the page tab shows it; Symbol and Footprint tabs stay open
+    if (id !== this.libId) { this.libId = id; this.bumped.clear(); }
     this.page.close(); // the Library's overview (its parts as tiles)
     this.from = null;
     this.app.libMode = 'part';
@@ -67,12 +66,98 @@ export class LibraryTab {
     if (!lib) return;
     const table = { part: lib.parts, symbol: lib.symbols, footprint: lib.footprints }[kind];
     if (!table?.[id]) { toast(`That ${kind} isn't in ${lib.name}.`, 'warn'); return; }
-    this.from = kind === 'part' ? null : from;
-    this.app.libMode = kind;
-    if (kind === 'part') this.page.open(lib, id, this.readOnly);
-    else if (kind === 'symbol') this.sym.open(lib, id, this.readOnly);
-    else this.fpe.open(lib, id, this.readOnly);
+    if (kind !== 'part') { this.openTab(kind, id, from); return; }
+    this._stash(); this.tab = null;
+    this.from = null;
+    this.app.libMode = 'part';
+    this.page.open(lib, id, this.readOnly);
     this.setMode();
+  }
+
+  // ---------------------------------------------------------------- editor tabs (#112)
+  //
+  // Symbols and Footprints open as tabs over the middle pane, beside the page tab (the Part page or
+  // the Library's overview); several stay open. One Symbol editor and one Footprint editor serve
+  // them all: switching tabs keeps each tab's undo history and view.
+
+  /** Open (or go to) the tab of Symbol / Footprint `id` of the open Library. */
+  openTab(kind, id, from = null) {
+    const lib = this.lib;
+    const key = `${kind}:${lib.id}:${id}`;
+    let t = this.tabs.find((x) => x.key === key);
+    if (!t) { t = { key, kind, libId: lib.id, id, from }; this.tabs.push(t); } else if (from) t.from = from;
+    this.showTab(t);
+  }
+
+  /** Show tab `t` in the middle pane. */
+  showTab(t) {
+    if (this.tab === t.key && this.app.libMode === t.kind) { this.setMode(); return; }
+    this._stash();
+    const lib = this.libraries.find((l) => l.id === t.libId);
+    const ed = t.kind === 'symbol' ? this.sym : this.fpe;
+    if (!lib?.[t.kind === 'symbol' ? 'symbols' : 'footprints']?.[t.id]) { this.closeTab(t.key); return; }
+    this.tab = t.key; this.libId = t.libId; this.from = t.from;
+    ed.close();
+    ed.open(lib, t.id, lib === BUILTIN_LIBRARY);
+    if (t.saved) { ed.history.undoStack.splice(0, Infinity, ...t.saved.undo); ed.history.redoStack.splice(0, Infinity, ...t.saved.redo); }
+    this.app.libMode = t.kind;
+    this.setMode();
+    if (t.saved?.view && this.ws) { Object.assign(this.ws.view.view, t.saved.view); this.ws.view.invalidate(); }
+    ed.refresh();
+  }
+
+  /** Keep the shown tab's undo history and view, to come back to. */
+  _stash() {
+    const t = this.tabs.find((x) => x.key === this.tab);
+    if (!t || this.app.libMode !== t.kind) return;
+    const ed = t.kind === 'symbol' ? this.sym : this.fpe, v = this.ws?.view.view;
+    t.saved = { undo: [...ed.history.undoStack], redo: [...ed.history.redoStack], view: v ? { scale: v.scale, ox: v.ox, oy: v.oy } : null };
+  }
+
+  /** Close a tab; when it was shown, the one before it (or the page tab) shows. */
+  closeTab(key) {
+    const i = this.tabs.findIndex((x) => x.key === key);
+    if (i < 0) return;
+    const shown = this.tab === key;
+    this.tabs.splice(i, 1);
+    if (!shown) { this.renderTabs(); return; }
+    this.tab = null;
+    const next = this.tabs[i - 1] || this.tabs[i];
+    if (next) this.showTab(next); else this.showPage();
+  }
+
+  /** The page tab: the open Part's page, else the Library's overview. */
+  showPage() {
+    this._stash(); this.tab = null;
+    this.app.libMode = 'part';
+    this.setMode();
+  }
+
+  /** The tab bar over the middle pane. */
+  tabBar() {
+    this.tabsEl = h('div', { class: 'lib-tabs', role: 'tablist', 'aria-label': 'Open editors' });
+    return this.tabsEl;
+  }
+
+  renderTabs() {
+    const el = this.tabsEl;
+    if (!el) return;
+    const lib = this.lib;
+    const pagePart = this.page.partId && this.page.lib?.parts?.[this.page.partId];
+    const onPage = !this.tab;
+    const pageTab = h('button', { class: 'lib-tab' + (onPage ? ' on' : ''), type: 'button', role: 'tab', 'aria-selected': String(onPage), title: pagePart ? `The page of ${pagePart.name}` : 'The Library\'s parts', onClick: () => this.showPage() },
+      icon(pagePart ? 'parts' : 'library', 14), h('span', { class: 'lib-tab-name' }, this.app.libMode === 'connect' && pagePart ? `${pagePart.name}: Connect` : pagePart ? pagePart.name : (lib?.name || 'Library')));
+    const tabs = this.tabs.map((t) => {
+      const l = this.libraries.find((x) => x.id === t.libId);
+      const item = l?.[t.kind === 'symbol' ? 'symbols' : 'footprints']?.[t.id];
+      const on = this.tab === t.key;
+      const b = h('div', { class: 'lib-tab' + (on ? ' on' : ''), role: 'tab', 'aria-selected': String(on), dataset: { tab: t.key }, title: `${t.kind === 'symbol' ? 'Symbol' : 'Footprint'} ${item?.name || t.id} (${l?.name || t.libId}) · middle-click closes`,
+        onClick: () => this.showTab(t), onAuxclick: (e) => { if (e.button === 1) this.closeTab(t.key); } },
+        icon(t.kind === 'symbol' ? 'schematic' : 'pad', 14), h('span', { class: 'lib-tab-name' }, item?.name || t.id),
+        h('button', { class: 'lib-tab-x', type: 'button', title: 'Close', 'aria-label': 'Close tab', onClick: (e) => { e.stopPropagation(); this.closeTab(t.key); } }, '×'));
+      return b;
+    });
+    el.replaceChildren(pageTab, ...tabs);
   }
 
   /** The Connect view for a Part's footprint variant (#111 M3). */
@@ -80,6 +165,7 @@ export class LibraryTab {
     const lib = this.lib;
     if (!lib?.parts[partId]) return;
     if (this.page.partId !== partId) this.page.open(lib, partId, this.readOnly);
+    this._stash(); this.tab = null;
     this.from = null;
     this.connect.open(variantId);
     this.app.libMode = 'connect';
@@ -241,6 +327,8 @@ export class LibraryTab {
       ({ part: this.page, symbol: this.sym, footprint: this.fpe })[kind].close();
       this.app.libMode = 'part';
     }
+    const gone = this.tabs.find((t) => t.kind === kind && t.libId === lib.id && t.id === id);
+    if (gone) { if (this.tab === gone.key) this.tab = null; this.tabs.splice(this.tabs.indexOf(gone), 1); }
     this.changed(lib, {});
     this.setMode();
   }
@@ -379,7 +467,7 @@ export class LibraryTab {
     this.browser.render();
   }
 
-  refresh() { this.renderTree(); }
+  refresh() { this.renderTree(); this.renderTabs(); }
 
   static kindName(k) { return KINDS[k] || k; }
 }

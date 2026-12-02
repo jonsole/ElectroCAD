@@ -56,7 +56,13 @@ ed.setTool('select'); ed.selection = new Set(['pin:2']); ed.openProperties();
 const pname = ed.propsEl.querySelector('input[aria-label="Name"]'); pname.value = 'OUT'; pname.dispatchEvent(new Event('change'));
 check('pin-named', lib.symbols[symId].pins[2].name === 'OUT');
 // back to the Part (breadcrumb); Unit B shows the same Symbol
+check('symbol-tab', !!document.querySelector(`.lib-tabs .lib-tab.on[data-tab="symbol:my-parts:${symId}"]`));
 document.querySelector('.lib-browser .lb-part[data-part="dual-buffer"]').click(); // back to the Part: one click in the tree
+check('tab-stays', !!document.querySelector(`.lib-tabs .lib-tab[data-tab="symbol:my-parts:${symId}"]`) && document.querySelector('.lib-tabs .lib-tab.on')?.textContent === 'Dual buffer', document.querySelector('.lib-tabs')?.textContent);
+document.querySelector(`.lib-tabs .lib-tab[data-tab="symbol:my-parts:${symId}"]`).click();
+check('tab-back', app.libMode === 'symbol' && ed.history.canUndo, 'its undo history is kept');
+document.querySelector(`.lib-tabs .lib-tab[data-tab="symbol:my-parts:${symId}"] .lib-tab-x`).click();
+check('tab-closed', app.libMode === 'part' && !document.querySelector('.lib-tabs .lib-tab[data-tab^="symbol"]'));
 await raf();
 [...page.el.querySelectorAll('button')].find((b) => b.textContent === 'Add unit').click();
 check('pick-symbol', await menu('Dual buffer (3 pins)'));

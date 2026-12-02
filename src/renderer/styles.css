@@ -1036,3 +1036,14 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .pp-card { cursor: pointer; }
 .pp-card.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .ws-root[data-ws="library"] .canvas-wrap > .context-strip { z-index: 4; }
+
+/* the Library tab's editor tabs (#112) */
+.lib-center { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.lib-center > .canvas-wrap { flex: 1; min-height: 0; }
+.lib-tabs { display: flex; align-items: stretch; gap: 2px; padding: 4px 6px 0; background: var(--panel); border-bottom: 1px solid var(--border); overflow-x: auto; flex: none; }
+.lib-tab { display: inline-flex; align-items: center; gap: 6px; max-width: 220px; padding: 5px 8px 5px 10px; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; background: none; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.lib-tab:hover { color: var(--text); background: var(--panel-2); }
+.lib-tab.on { color: var(--text); background: var(--bg); border-color: var(--border); margin-bottom: -1px; }
+.lib-tab-name { overflow: hidden; text-overflow: ellipsis; }
+.lib-tab-x { border: 0; background: none; color: var(--muted); font-size: 15px; line-height: 1; padding: 0 2px; border-radius: 4px; cursor: pointer; }
+.lib-tab-x:hover { color: var(--text); background: var(--panel-3); }

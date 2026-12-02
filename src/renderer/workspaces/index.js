@@ -118,7 +118,6 @@ function library(app) {
       sym._updateStrip?.(); fpe._updateStrip?.(); // only the shown editor's context strip shows
       fpe.model3d?.sync();
       page.refresh(); conn.refresh();
-      if (m === 'symbol') ws.view.fitHome();
     }
   };
   ws = new Workspace({
@@ -142,7 +141,11 @@ function library(app) {
   lt.ws = ws;
   ws.view.onContextMenu = (e) => cur().contextMenu?.(e); // right-click: the shown editor's menu
   ws.el.querySelector('.ws-main').prepend(browser);
-  ws.view.el.after(propsPane);
+  // the editor tabs over the middle pane (the page tab, then each open Symbol and Footprint)
+  const center = h('div', { class: 'lib-center' });
+  ws.view.el.replaceWith(center);
+  center.append(lt.tabBar(), ws.view.el);
+  center.after(propsPane);
   addResizer(browser, { side: 'left', key: 'library-browser', min: 220, max: 520 });
   // the Library to show: one this Project uses (its own, e.g. an import's, before Built-in), else
   // the one open before, else the first of the user's
