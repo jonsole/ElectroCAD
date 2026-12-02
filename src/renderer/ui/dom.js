@@ -230,7 +230,7 @@ export function toast(message, kind = 'info', ms = 2600) {
 }
 
 /** Modal dialog. Returns { el, body, close }. */
-export function modal({ title, width = 520, onClose, cls = '' }) {
+export function modal({ title, width = 520, onClose, cls = '', sizeKey = null }) {
   const body = h('div', { class: 'modal-body' });
   const opener = document.activeElement;
   const focusable = () => [...el.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter((n) => !n.disabled && n.offsetParent !== null);
@@ -280,6 +280,39 @@ export function modal({ title, width = 520, onClose, cls = '' }) {
     };
     const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); el.classList.remove('dragging'); };
     el.classList.add('dragging');
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  });
+  // resize by the grip in its bottom-right corner (#121); `sizeKey` remembers the size in this browser
+  const grip = h('div', { class: 'modal-grip', title: 'Drag to resize', 'aria-hidden': 'true' });
+  el.append(grip);
+  const KEY = sizeKey ? `electrocad.dialog.${sizeKey}` : null;
+  const setSize = (w, hgt) => { el.style.width = `${Math.round(w)}px`; el.style.height = `${Math.round(hgt)}px`; el.classList.add('sized'); };
+  if (KEY) { try { const v = JSON.parse(localStorage.getItem(KEY) || 'null'); if (v?.w > 0 && v?.h > 0) setSize(Math.min(v.w, window.innerWidth - 16), Math.min(v.h, window.innerHeight - 16)); } catch { /* not remembered */ } }
+  grip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault(); e.stopPropagation();
+    const r = el.getBoundingClientRect(), start = [e.clientX, e.clientY];
+    const move = (ev) => {
+      // grow from the top-left corner (a centred dialog would otherwise grow both ways)
+      const w = Math.max(320, Math.min(window.innerWidth - r.left - 4, r.width + ev.clientX - start[0]));
+      const hgt = Math.max(180, Math.min(window.innerHeight - r.top - 4, r.height + ev.clientY - start[1]));
+      if (!el.classList.contains('sized')) {
+        // pin the top-left corner where it is: the backdrop centres the dialog, so move it by half the growth
+        el.dataset.anchor = '1';
+      }
+      setSize(w, hgt);
+      const now = el.getBoundingClientRect();
+      off = [off[0] + (r.left - now.left), off[1] + (r.top - now.top)];
+      el.style.transform = `translate(${Math.round(off[0])}px, ${Math.round(off[1])}px)`;
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
+      el.classList.remove('resizing');
+      if (KEY) { const now = el.getBoundingClientRect(); try { localStorage.setItem(KEY, JSON.stringify({ w: Math.round(now.width), h: Math.round(now.height) })); } catch { /* not remembered */ } }
+      window.dispatchEvent(new Event('resize'));
+    };
+    el.classList.add('resizing');
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
   });

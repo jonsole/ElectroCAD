@@ -4,6 +4,7 @@
 // many, and a preview of the selected item (a footprint in 2D or 3D, a symbol's drawing). A click
 // selects; double-click, Enter or Add picks it.
 import { h, icon, button, modal } from '../ui/dom.js';
+import { addResizer } from '../ui/resizer.js';
 import { BUILTIN_LIBRARY, CATEGORIES } from '../library/starter.js';
 import { FOOTPRINT_GROUPS, footprintGroup } from '../library/footprints.js';
 import { symbolUsers } from '../core/library.js';
@@ -35,7 +36,8 @@ function openPicker(lt, cfg) {
   const app = lt.app, lib = cfg.lib;
   const libs = [lib, ...app.libraries.filter((l) => l !== lib && l !== BUILTIN_LIBRARY), ...(lib === BUILTIN_LIBRARY ? [] : [BUILTIN_LIBRARY])].filter(Boolean);
   let preview = null;
-  const m = modal({ title: cfg.title, width: 860, cls: `fp-picker picker-${cfg.kind}`, onClose: () => preview?.close?.() });
+  const m = modal({ title: cfg.title, width: 860, cls: `fp-picker picker-${cfg.kind}`, sizeKey: `picker-${cfg.kind}`, onClose: () => { preview?.close?.(); ro?.disconnect(); } });
+  let ro = null;
   const search = h('input', { class: 'input', type: 'search', placeholder: cfg.placeholder, 'aria-label': cfg.searchLabel || 'Search', spellcheck: false });
   const filter = h('input', { type: 'checkbox', checked: !!cfg.filter, 'aria-label': cfg.filter?.label || '' });
   const filterLabel = cfg.filter ? h('label', { class: 'fpp-filter' }, filter, ` ${cfg.filter.label}`) : null;
@@ -132,6 +134,9 @@ function openPicker(lt, cfg) {
 
   preview = cfg.preview(side);
   side.append(info);
+  // the preview redraws at its size when the split or the dialog changes it
+  ro = new ResizeObserver(() => preview?.resize?.(sel));
+  ro.observe(side);
   m.body.append(
     h('div', { class: 'fpp-top' }, search, filterLabel),
     h('div', { class: 'fpp-main' }, tree, side),
@@ -139,6 +144,8 @@ function openPicker(lt, cfg) {
       cfg.onNew ? button({ label: cfg.newLabel, icon: 'plus', cls: 'btn-outline', onClick: () => { m.close(); cfg.onNew(); } }) : null,
       h('span', { class: 'fpp-gap' }),
       button({ label: 'Cancel', cls: 'btn-outline', onClick: () => m.close() }), add));
+  // the split between the tree and the preview drags (#121), remembered per picker
+  addResizer(side, { side: 'right', key: `picker-${cfg.kind}`, min: 220, max: 720 });
   render();
   setTimeout(() => search.focus(), 30);
   return m;
@@ -150,6 +157,13 @@ function footprintPreview(app) {
     let viewer = null, making = null, mode = savedView(), sel = null;
     const canvas = h('canvas', { width: 300, height: 220, class: 'fpp-canvas' });
     const host3d = h('div', { class: 'fpp-3d', hidden: true, 'aria-label': 'Footprint in 3D' });
+    const box = h('div', { class: 'fpp-view' }, canvas, host3d);
+    const draw = () => {
+      // the drawing at the box's size (it scales by the pixel ratio from these)
+      const w = Math.max(120, Math.round(box.clientWidth || 300)), hh = Math.max(90, Math.round(box.clientHeight || 220));
+      canvas.width = w; canvas.height = hh;
+      if (sel) drawFootprintPreview(canvas, sel.item, app.canvasColors('board'));
+    };
     const segBtn = (id, label) => h('button', { type: 'button', class: 'fpp-seg-btn', dataset: { view: id }, 'aria-pressed': String(mode === id), onClick: () => setMode(id) }, label);
     const seg = h('div', { class: 'fpp-seg', role: 'group', 'aria-label': 'Preview' }, segBtn('2d', '2D'), segBtn('3d', '3D'));
     const show3d = async () => {
@@ -173,16 +187,12 @@ function footprintPreview(app) {
       canvas.hidden = id === '3d'; host3d.hidden = id !== '3d';
       show3d();
     };
-    side.append(seg, h('div', { class: 'fpp-view' }, canvas, host3d));
+    side.append(seg, box);
     setMode(mode);
+    let lastSize = '';
     return {
-      show(s) {
-        sel = s;
-        canvas.width = 300; canvas.height = 220; // the preview scales by the pixel ratio from these
-        if (s) drawFootprintPreview(canvas, s.item, app.canvasColors('board'));
-        else canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
-        show3d();
-      },
+      show(s) { sel = s; draw(); show3d(); },
+      resize() { const k = `${box.clientWidth}x${box.clientHeight}`; if (k !== lastSize) { lastSize = k; draw(); } },
       close() { viewer?.dispose(); viewer = null; },
     };
   };
@@ -211,16 +221,20 @@ function symbolPreview(app) {
     // an empty box until a symbol is selected (an <img> with no picture would show as a broken link)
     const img = h('img', { class: 'fpp-canvas fpp-sym', alt: '', hidden: true });
     const empty = h('div', { class: 'fpp-canvas fpp-empty' });
-    side.append(h('div', { class: 'fpp-view' }, img, empty));
+    const box = h('div', { class: 'fpp-view' }, img, empty);
+    side.append(box);
+    let cur = null, lastSize = '';
     return {
+      resize() { const k = `${box.clientWidth}x${box.clientHeight}`; if (k !== lastSize) { lastSize = k; this.show(cur); } },
       show(s) {
+        cur = s;
         const C = app.canvasColors('schematic');
         img.style.background = empty.style.background = C.paper || C.background || '';
         img.hidden = !s; empty.hidden = !!s;
         if (!s) { img.removeAttribute('src'); return; }
         img.alt = `${s.item.name}, drawn`;
         const sym = s.item, view = { ...sym, pins: sym.pins.map((p) => ({ ...p, key: p.name, number: '' })) };
-        img.src = unitThumbnail(view, C, 300, { labels: true, height: 220 });
+        img.src = unitThumbnail(view, C, Math.max(120, box.clientWidth || 300), { labels: true, height: Math.max(90, box.clientHeight || 220) });
       },
     };
   };

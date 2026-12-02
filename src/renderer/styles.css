@@ -1048,29 +1048,35 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .lib-tab-x { border: 0; background: none; color: var(--muted); font-size: 15px; line-height: 1; padding: 0 2px; border-radius: 4px; cursor: pointer; }
 .lib-tab-x:hover { color: var(--text); background: var(--panel-3); }
 
-/* the footprint picker (#118): a search, the pin filter, a tree like the library browser, a preview */
+/* the pickers (#118, #120, #121): a search, a filter, the tree | a splitter | the preview; the dialog resizes */
+.fp-picker { height: min(80vh, 720px); }
+.fp-picker .modal-body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .fp-picker .fpp-top { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; }
 .fp-picker .fpp-top .input { flex: 1; }
 .fp-picker .fpp-filter { display: flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 13px; cursor: pointer; }
-.fp-picker .fpp-main { display: flex; gap: 12px; height: min(58vh, 520px); }
-.fp-picker .fpp-tree { flex: 1; min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
-.fp-picker .fpp-side { width: 300px; flex: none; display: flex; flex-direction: column; gap: 8px; }
-.fp-picker .fpp-canvas { width: 300px; height: 220px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); }
+.fp-picker .fpp-main { display: flex; flex: 1; min-height: 160px; }
+.fp-picker .fpp-tree { flex: 1; min-width: 160px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+.fp-picker .splitter { margin: 0 2px; }
+.fp-picker .fpp-side { width: 300px; flex: none; display: flex; flex-direction: column; gap: 8px; min-width: 0; padding-left: 6px; }
+.fp-picker .fpp-view { position: relative; width: 100%; aspect-ratio: 300 / 220; max-height: 70%; flex: none; }
+.fp-picker .fpp-canvas { position: absolute; inset: 0; width: 100%; height: 100%; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); box-sizing: border-box; }
 .fp-picker .fpp-info { font-size: 13px; overflow-wrap: anywhere; }
 .fp-picker .fpp-none { padding: 16px; color: var(--muted); font-size: 13px; }
 .fp-picker .fpp-gap { flex: 1; }
 .fp-picker .modal-actions { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
-@media (max-width: 720px) { .fp-picker .fpp-main { flex-direction: column; height: auto; } .fp-picker .fpp-tree { height: 50vh; } .fp-picker .fpp-side { width: auto; } }
-.fp-picker .fpp-seg { display: inline-flex; align-self: flex-start; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
-.fp-picker .fpp-seg-btn { border: 0; background: none; color: var(--muted); font: inherit; font-size: 12px; padding: 3px 14px; cursor: pointer; }
-.fp-picker .fpp-seg-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); }
-.fp-picker .fpp-view { position: relative; width: 300px; height: 220px; }
-.fp-picker .fpp-3d { position: absolute; inset: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
-.fp-picker .fpp-3d[hidden], .fp-picker .fpp-canvas[hidden] { display: none; }
-/* dialogs move by their title bar (#120) */
-.modal-head { cursor: move; user-select: none; touch-action: none; }
-.modal-head button { cursor: pointer; }
-.modal.dragging { box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45); }
+@media (max-width: 720px) { .fp-picker .fpp-main { flex-direction: column; } .fp-picker .fpp-tree { min-height: 40vh; } .fp-picker .fpp-side { width: auto !important; padding: 8px 0 0; } .fp-picker .splitter { display: none; } }
 .fp-picker .fpp-sym { object-fit: contain; }
 .fp-picker .fpp-empty[hidden], .fp-picker .fpp-sym[hidden] { display: none; }
 .fp-picker .fpp-empty { display: block; }
+/* every dialog resizes by its corner grip (#121) */
+.modal { position: relative; }
+.modal.sized .modal-body { flex: 1; min-height: 0; }
+.modal-grip { position: absolute; right: 0; bottom: 0; width: 16px; height: 16px; cursor: nwse-resize; touch-action: none; z-index: 2;
+  background: linear-gradient(135deg, transparent 0 55%, var(--border) 55% 62%, transparent 62% 72%, var(--border) 72% 79%, transparent 79%); border-bottom-right-radius: 12px; }
+.modal-grip:hover { background: linear-gradient(135deg, transparent 0 55%, var(--accent) 55% 62%, transparent 62% 72%, var(--accent) 72% 79%, transparent 79%); }
+.modal.resizing { user-select: none; }
+.fp-picker .fpp-seg { display: inline-flex; align-self: flex-start; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; flex: none; }
+.fp-picker .fpp-seg-btn { border: 0; background: none; color: var(--muted); font: inherit; font-size: 12px; padding: 3px 14px; cursor: pointer; }
+.fp-picker .fpp-seg-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); }
+.fp-picker .fpp-3d { position: absolute; inset: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.fp-picker .fpp-3d[hidden], .fp-picker .fpp-canvas[hidden] { display: none; }

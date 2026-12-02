@@ -90,7 +90,29 @@ check('removed-c', page.draft.units.map((u) => u.name).join() === 'A,B');
 // a footprint: SOIC-8 from the built-in ones; then connect the pins in order
 // Add footprint: the picker (#118) shows only footprints with as many pads as the Part has pins (6)
 [...page.el.querySelectorAll('button')].find((b) => b.textContent === 'Add footprint').click(); await tick();
-const picker = document.querySelector('.fp-picker');
+let picker = document.querySelector('.fp-picker');
+// resizable (#121): the grip makes the dialog (and its tree) taller; the split widens the preview; both are remembered
+{
+  const pe = (type, x, y) => new PointerEvent(type, { clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true, pointerId: 5 });
+  const tree0 = picker.querySelector('.fpp-tree').getBoundingClientRect().height, g = picker.querySelector('.modal-grip').getBoundingClientRect();
+  picker.querySelector('.modal-grip').dispatchEvent(pe('pointerdown', g.left + 8, g.top + 8));
+  window.dispatchEvent(pe('pointermove', g.left + 8, g.top - 92)); window.dispatchEvent(pe('pointerup', g.left + 8, g.top - 92));
+  await raf();
+  const tree1 = picker.querySelector('.fpp-tree').getBoundingClientRect().height;
+  check('dialog-resizes', Math.abs(tree0 - tree1 - 100) < 4, [tree0, tree1]);
+  const side0 = picker.querySelector('.fpp-side').getBoundingClientRect().width, sp = picker.querySelector('.splitter'), sr = sp.getBoundingClientRect();
+  sp.dispatchEvent(pe('pointerdown', sr.left + 3, sr.top + 50)); sp.dispatchEvent(pe('pointermove', sr.left - 77, sr.top + 50)); sp.dispatchEvent(pe('pointerup', sr.left - 77, sr.top + 50));
+  await raf(); await raf();
+  const side1 = picker.querySelector('.fpp-side').getBoundingClientRect().width;
+  check('split-drags', Math.abs(side1 - side0 - 80) < 3, [side0, side1]);
+  // reopen: the same size and split
+  const h1 = picker.getBoundingClientRect().height;
+  [...picker.querySelectorAll('button')].find((b) => b.textContent === 'Cancel').click(); await tick();
+  [...page.el.querySelectorAll('button')].find((b) => b.textContent === 'Add footprint').click(); await tick(); await raf();
+  picker = document.querySelector('.fp-picker');
+  check('layout-remembered', Math.abs(picker.getBoundingClientRect().height - h1) < 2 && Math.abs(picker.querySelector('.fpp-side').getBoundingClientRect().width - side1) < 2,
+    [picker.getBoundingClientRect().height, h1, picker.querySelector('.fpp-side').getBoundingClientRect().width, side1]);
+}
 const rows = () => [...picker.querySelectorAll('.lb-item[data-footprint]')];
 const filterBox = picker.querySelector('.fpp-filter input');
 check('picker', !!picker && filterBox?.checked && /Same pin count \(6\)/.test(picker.querySelector('.fpp-filter').textContent));

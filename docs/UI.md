@@ -12,7 +12,7 @@ Copy these rather than restyle them, and keep the attribution in `NOTICE`:
 - **Type:** 13px/1.4 system UI stack (Segoe UI, system-ui…), with `ui-monospace` for coordinates and numbers.
 - **Components:**
   - `.btn` variants (`-primary`, `-outline`, `-danger`, `-ghost`, `.active`), `.segmented`, `.mode-group` and `.sep`;
-  - `.input` and `.select`, `.menu`, `.modal` (every dialog moves by dragging its title bar, which stays in the window, #120), `.field`/`.row`, `.toast`, `.kbd` and `.mode-banner`;
+  - `.input` and `.select`, `.menu`, `.modal` (every dialog moves by dragging its title bar, which stays in the window, #120, and resizes by the grip in its bottom-right corner, #121; the pickers remember their size), `.field`/`.row`, `.toast`, `.kbd` and `.mode-banner`;
   - the scrollbars.
 - **DOM helper and icons:** the `h()` element builder, `button()`, `popupMenu()`, the dialogs, `toast()`, and the inline 24×24 stroke-icon table. ElectroCAD-specific icons are added to the same table in the same stroke style.
 - **Shell pieces:** the top bar, workspace tabs (`.workspace-bar`, `.ws-tab`), the toolbar, and the boot splash.
@@ -835,6 +835,7 @@ There are four workspace tabs: **Schematic · Board · Gerber · Library**. Each
     - **Footprints:** a card per variant with its pads drawn, its name (shown in the picker: 0805, SOIC-8), the Footprint's name (a link to it), and its Connect status ("6 / 6 pins connected", pads unused, pads it hasn't got). **Drag a card to reorder**: the first is the default for a new Component. **Add footprint** opens the footprint picker (#118), a dialog laid out like the browser:
       - a search box, and **Same pin count (N)**, on at first: only footprints with as many pads as the Part has pins (an exposed pad may make one more);
       - the tree: this Library, your other Libraries, then Built-in, each with its footprints, grouped by kind of package in expandable sections when there are many;
+      - the split between the tree and the preview drags (double-click resets it), remembered per picker; the preview redraws at its size (#121);
       - a preview of the selected footprint, with its pad count and Library, in **2D** or **3D** (#119): 3D shows it on a piece of board with its pads, silkscreen and model, to orbit. The choice is remembered; the 3D viewer loads only when it's chosen.
       - A click selects; a double-click, Enter or **Add** adds it (copied into this Library if it comes from another), connected like the first variant, else by name. **New footprint** makes an empty one. If nothing fits, **Show all** turns the filter off.
       - The browser's **Add → Footprint from the built-in ones…** opens the same dialog, with no filter.

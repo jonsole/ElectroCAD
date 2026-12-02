@@ -21,7 +21,7 @@ export function addResizer(panel, { side, key, min = 160, max = 640 }) {
     if (e.button !== 0) return;
     e.preventDefault();
     const startX = e.clientX, startW = panel.getBoundingClientRect().width;
-    handle.setPointerCapture(e.pointerId);
+    try { handle.setPointerCapture(e.pointerId); } catch { /* a pointer that can't be captured: the moves still come to the handle */ }
     handle.classList.add('dragging');
     document.body.classList.add('resizing');
     const move = (ev) => apply(clamp(startW + (side === 'left' ? ev.clientX - startX : startX - ev.clientX)));
