@@ -15,13 +15,15 @@ permissions:
   pages: write
   id-token: write
 
-concurrency:
-  group: pages
-  cancel-in-progress: true
-
 jobs:
   build:
     if: github.ref_name == github.event.repository.default_branch
+    # The concurrency group is on the job, not the workflow: a push to any other branch also starts
+    # this workflow (its job is skipped), and a workflow-level group let that run cancel a deploy in
+    # progress (the 74 Series merge, #126, never reached Pages). Only default-branch builds join it.
+    concurrency:
+      group: pages
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
