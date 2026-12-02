@@ -316,6 +316,24 @@ export class LibraryTab {
     this.setMode();
   }
 
+  /** A copy of a Part, Symbol or Footprint in the open Library, named "… copy", and opened (#125). */
+  duplicateItem(kind, id) {
+    const lib = this._writable();
+    if (!lib) return null;
+    const table = { part: lib.parts, symbol: lib.symbols, footprint: lib.footprints }[kind];
+    const item = table?.[id];
+    if (!item) return null;
+    const names = new Set(Object.values(table).map((x) => x.name));
+    let name = `${item.name} copy`;
+    for (let k = 2; names.has(name); k++) name = `${item.name} copy ${k}`;
+    let newId;
+    if (kind === 'part') newId = copyPartToLibrary(lib, lib, item, { name }).id;
+    else newId = (kind === 'symbol' ? addLibrarySymbol : addLibraryFootprint)(lib, { ...structuredClone(item), name });
+    this.changed(lib, kind === 'part' ? { part: newId } : { [kind]: newId });
+    this.openItem(kind, newId);
+    return newId;
+  }
+
   async renameItem(kind, id) {
     const lib = this._writable();
     if (!lib) return;

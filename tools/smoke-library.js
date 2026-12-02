@@ -213,6 +213,32 @@ check('copied', lt.libId === 'my-parts' && page.draft?.name === 'NE555' && Objec
   inp.value = 'T'; inp.dispatchEvent(new Event('change')); await tick();
   check('renamed', page.draft.units[0].name === 'T', page.draft.units.map((u) => u.name));
 }
+// the tree's right-click menus (#125)
+{
+  const br = lt.browser, rclick = (el) => { const r = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent('contextmenu', { clientX: r.left + 30, clientY: r.top + 8, bubbles: true, cancelable: true, button: 2 })); };
+  const items = () => [...document.querySelectorAll('.menu .menu-item')].map((b) => b.textContent);
+  br.open.add('lib:my-parts'); br.open.add('grp:my-parts:footprint'); br.render();
+  const fpRow = [...document.querySelectorAll('.lib-browser .lb-kids .lb-item[data-footprint]')].find((r) => !r.closest('.lb-partkids') && r.closest('.lb-libwrap')?.querySelector('.lb-lib[data-library="my-parts"]'));
+  const nFp = Object.keys(lib.footprints).length, fpName = lib.footprints[fpRow.dataset.footprint].name;
+  rclick(fpRow); await tick();
+  check('tree-menu', ['Open', 'Rename…', 'Duplicate', 'Delete…'].every((l) => items().some((x) => x.startsWith(l))), items());
+  check('tree-duplicate', await menu('Duplicate'));
+  check('tree-duplicated', Object.keys(lib.footprints).length === nFp + 1 && lib.footprints[lt.fpe.fpId]?.name === `${fpName} copy` && app.libMode === 'footprint', [Object.keys(lib.footprints).length, lib.footprints[lt.fpe.fpId]?.name]);
+  // a part's footprint row: the part opens with that card selected, and the card menu
+  lt.openItem('part', page.partId || 'ne555'); await tick();
+  br.open.add(`part:my-parts:${page.partId}`); br.render();
+  const varRow = document.querySelector(`.lib-browser .lb-partkids .lb-varwrap .lb-item[data-footprint]`);
+  rclick(varRow); await tick();
+  check('tree-card-menu', app.libMode === 'part' && page.sel?.list === 'footprints' && items().some((x) => x.startsWith('Replace footprint')), [app.libMode, page.sel, items()]);
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await tick();
+  // a Built-in part: Open and Copy to my library… only
+  br.open.add('lib:builtin'); br.open.add('grp:builtin:part'); br.render();
+  rclick(document.querySelector('.lib-browser .lb-part[data-part="ne555"]')); await tick();
+  check('builtin-menu', items().length === 2 && items()[0].startsWith('Open') && items()[1].startsWith('Copy to my library'), items());
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await tick();
+  br.open.delete('lib:builtin'); br.render();
+  lt.openLibrary('my-parts'); lt.openItem('part', 'ne555'); await tick();
+}
 // Add unit from a built-in symbol: copied into the Library; the dialog moves by its title bar
 const unitsBefore = page.draft.units.length, symsBefore = Object.keys(lib.symbols).length;
 [...page.el.querySelectorAll('button')].find((b) => b.textContent === 'Add unit').click(); await tick();

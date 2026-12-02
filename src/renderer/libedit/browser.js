@@ -170,13 +170,44 @@ export class LibraryBrowser {
     return mode === 'footprint' && lt.fpe.fpId === id;
   }
 
-  itemRow(lib, kind, id, x, { from = null, label = null, extra = null } = {}) {
+  itemRow(lib, kind, id, x, { from = null, label = null, extra = null, unitOrVariant = null } = {}) {
     const lt = this.lt, ro = lib === BUILTIN_LIBRARY;
     return h('div', { class: 'lb-row lb-item' + (this.isShown(lib, kind, id) && (!from || lt.from === from) ? ' on' : ''), role: 'treeitem', dataset: { [kind]: id }, title: `Open ${x.name}`,
       onClick: () => { lt.openLibrary(lib.id); lt.openItem(kind, id, { from }); },
-      onContextmenu: (e) => { e.preventDefault(); if (!ro) popupMenu([{ label: 'Rename…', icon: 'pencil', onClick: () => { lt.openLibrary(lib.id); lt.renameItem(kind, id); } }, { label: 'Delete…', icon: 'trash', onClick: () => { lt.openLibrary(lib.id); lt.deleteItem(kind, id); } }], { x: e.clientX, y: e.clientY }); } },
+      onContextmenu: (e) => { e.preventDefault(); const at = { x: e.clientX, y: e.clientY }; if (from && unitOrVariant) this.cardMenu(lib, from, unitOrVariant, at); else this.itemMenu(lib, kind, id, at); } },
       h('span', { class: 'lb-caret' }), icon(kind === 'symbol' ? 'schematic' : kind === 'footprint' ? 'pad' : 'parts', 14), h('span', { class: 'lb-name' }, label || x.name),
       extra ? h('span', { class: 'lb-count' }, extra) : kind === 'symbol' ? h('span', { class: 'lb-count' }, `${x.pins.length}`) : kind === 'footprint' ? h('span', { class: 'lb-count' }, `${x.pads.length}`) : null);
+  }
+
+  /**
+   * Right-click on a Part, Symbol or Footprint in the tree (#125): Open, Rename…, Duplicate, (a Part)
+   * Copy to my library…, Delete…. A Built-in item: Open (and Copy to my library…) only.
+   */
+  itemMenu(lib, kind, id, at) {
+    const lt = this.lt, ro = lib === BUILTIN_LIBRARY;
+    const go = (fn) => () => { lt.openLibrary(lib.id); fn(); };
+    const item = { part: lib.parts, symbol: lib.symbols, footprint: lib.footprints }[kind]?.[id];
+    if (!item) return;
+    popupMenu([
+      { label: 'Open', icon: 'external', onClick: go(() => lt.openItem(kind, id)) },
+      ...(ro ? [] : [
+        { label: 'Rename…', icon: 'ltext', onClick: go(() => lt.renameItem(kind, id)) },
+        { label: 'Duplicate', icon: 'duplicate', onClick: go(() => lt.duplicateItem(kind, id)) },
+      ]),
+      kind === 'part' ? { label: 'Copy to my library…', icon: 'library', onClick: (e) => lt.copyPartMenu(lib, item, at || e?.currentTarget) } : null,
+      ...(ro ? [] : ['sep', { label: 'Delete…', icon: 'trash', onClick: go(() => lt.deleteItem(kind, id)) }]),
+    ].filter(Boolean), at);
+  }
+
+  /** Right-click on a Part's unit or footprint row: the Part opens with that card selected, and its card menu (#124). */
+  cardMenu(lib, partId, { list, i }, at) {
+    const lt = this.lt;
+    lt.openLibrary(lib.id);
+    lt.openItem('part', partId);
+    const page = lt.page;
+    if (!page.draft?.[list]?.[i]) return;
+    page.select(list, i);
+    page.cardMenu(at);
   }
 
   /** A Part, and (expanded) its Symbols and footprint variants, one click each. */
@@ -186,7 +217,7 @@ export class LibraryBrowser {
     const isOpen = this.open.has(key);
     const head = h('div', { class: 'lb-row lb-item lb-part' + (this.isShown(lib, 'part', id) ? ' on' : ''), role: 'treeitem', 'aria-expanded': String(isOpen), dataset: { part: id }, title: `Open ${p.name}`,
       onClick: () => { this.open.add(key); lt.openLibrary(lib.id); lt.openItem('part', id); },
-      onContextmenu: (e) => { e.preventDefault(); if (lib !== BUILTIN_LIBRARY) popupMenu([{ label: 'Rename…', icon: 'pencil', onClick: () => { lt.openLibrary(lib.id); lt.renameItem('part', id); } }, { label: 'Delete…', icon: 'trash', onClick: () => { lt.openLibrary(lib.id); lt.deleteItem('part', id); } }], { x: e.clientX, y: e.clientY }); } },
+      onContextmenu: (e) => { e.preventDefault(); this.itemMenu(lib, 'part', id, { x: e.clientX, y: e.clientY }); } },
       h('button', { class: 'lb-caret', type: 'button', 'aria-label': isOpen ? 'Collapse' : 'Expand', dataset: { tkey: key }, onClick: (e) => { e.stopPropagation(); this.toggle(key); } }, isOpen ? '▾' : '▸'),
       icon('parts', 14), h('span', { class: 'lb-name' }, p.name), p.units.length > 1 ? h('span', { class: 'lb-count' }, `×${p.units.length}`) : null);
     if (!isOpen) return head;
@@ -194,14 +225,14 @@ export class LibraryBrowser {
     const syms = new Map();
     for (const u of p.units) { if (!syms.has(u.symbol)) syms.set(u.symbol, []); syms.get(u.symbol).push(u.name); }
     const rows = [
-      ...[...syms].map(([sid, units]) => { const s = lib.symbols[sid]; return s ? this.itemRow(lib, 'symbol', sid, s, { from: id, label: `${s.name}`, extra: p.units.length > 1 ? units.join(', ') : `${s.pins.length}` }) : null; }),
+      ...[...syms].map(([sid, units]) => { const s = lib.symbols[sid]; return s ? this.itemRow(lib, 'symbol', sid, s, { from: id, label: `${s.name}`, extra: p.units.length > 1 ? units.join(', ') : `${s.pins.length}`, unitOrVariant: { list: 'units', i: p.units.findIndex((u) => u.symbol === sid) } }) : null; }),
       ...(p.footprints || []).map((v) => {
         const f = lib.footprints[v.footprint];
         if (!f) return h('div', { class: 'lb-row lb-missing' }, `${v.name}: footprint missing`);
         const st = connectStatus(src, p, v);
         const ok = !st.pins.length && !st.missing.length;
         return h('div', { class: 'lb-varwrap' },
-          this.itemRow(lib, 'footprint', v.footprint, f, { from: id, label: `${v.name}`, extra: null }),
+          this.itemRow(lib, 'footprint', v.footprint, f, { from: id, label: `${v.name}`, extra: null, unitOrVariant: { list: 'footprints', i: p.footprints.indexOf(v) } }),
           h('button', { class: 'lb-connect' + (ok ? ' ok' : ' bad') + (this.app.libMode === 'connect' && lt.page.partId === id && lt.connect.variantId === v.id ? ' on' : ''), type: 'button', title: `Connect: which pad each pin goes to on ${v.name}`, onClick: () => { lt.openLibrary(lib.id); lt.openConnect(id, v.id); } }, `${st.connected}/${st.total}`));
       }),
       !p.units.length && !p.footprints?.length ? h('div', { class: 'lb-empty' }, 'Nothing yet: add Units and footprints on its page.') : null,
