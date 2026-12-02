@@ -50,6 +50,7 @@ A Project is one JSON file, the Native format ([ADR-0004](../adr/0004-native-for
 | `board` | Board | The PCB: the layer stack, the Outline and rules today. |
 | `fieldStyles` | `{ default, styles }` | `default` is a key in `styles`; `styles` holds every Field style the Project uses ([ADR-0012](../adr/0012-fields-are-placed-automatically-by-field-styles.md)). |
 | `titleBlock` | `{ title, company, author, revision, date, comment }` | The title block on every Sheet (#59); an empty title shows the Project name. Sheet name and number are filled in per Sheet. |
+| `notes` | string, optional | Project notes (#129): plain text, shown and edited in the AI chat's Notes and sent to the AI with every message. Left out when empty. |
 
 ## Part
 

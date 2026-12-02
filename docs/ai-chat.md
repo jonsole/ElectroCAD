@@ -11,6 +11,15 @@ commands you use (#129, [ADR-0010](adr/0010-in-app-ai-chat-bring-your-own-key.md
   it was before the reply (one more undo step).
 - Tick **Ask before edits** to approve each change (Apply / Skip / Apply all).
 - Each tool call shows as a chip in the reply: open it to see what the AI read or changed.
+- **Chats are saved on this computer** as you go (desktop: the app's data folder; browser: this
+  browser's storage). They don't go with the project file. **Chats** (the list button) shows the
+  open project's chats: open one to read it or carry on, rename or delete it. **New chat** starts
+  afresh and keeps the old one. A chat carried on sends its conversation again with the project as
+  it is now; its earlier replies can't be undone from the window. Pictures of the view aren't kept.
+  Opening another project starts a new chat for it.
+- **Project notes** (the note button) are kept in the project file and sent with every message, so
+  a new chat knows what was decided. Edit them there, or ask the AI ("note that we use an LDO for
+  3V3", "tidy the notes"): it writes them only when asked, as one undo step.
 - **Attach view** sends a picture of the canvas with your next message. **Stop** ends a reply.
 
 ## Setting up
@@ -59,16 +68,17 @@ Settings → AI:
 - **Copper:** read a footprint's pads (position, size, layers, net), add tracks from pad to pad
   through given points, vias, and zones (a GND pour over the board, a rectangle or a polygon), list
   them by id and delete them, or rip up a net. A track between pads of different nets, or a via on
-  another net's copper, is refused.
+  another net's copper, is refused. The autorouter can route the rest (#137).
+- **Notes:** read the project notes, and add to or rewrite them when you ask.
 - **Undo:** the AI can take back its own last edits (`undo_ai_edit`). It stops at an edit you made,
   and can't undo library changes.
-- Not yet: automatic routing, fab output, selecting and zooming to what it did, a rendered picture
+- Not yet: fab output, selecting and zooming to what it did, a rendered picture
   of the sheet for the AI (you can still **Attach view**), and the MCP server for outside AI apps
   (ADR-0009), all on the same tools.
 
 ## Privacy and safety
 
-- Each message sends a summary of the project (components, nets, libraries, the board, ERC counts)
+- Each message sends a summary of the project (its notes, components, nets, libraries, the board, ERC counts)
   and the results of the AI's tool calls to the provider. **Attach view** adds a picture. The
   window's footer says where it goes.
 - Desktop: keys are encrypted with the system keychain and stay in the main process, which makes the
@@ -80,11 +90,12 @@ Settings → AI:
 
 - `src/renderer/agent/`: the tool layer. `core.js` (what a tool is, running one, mm), `read.js`
   (read tools and the summary), `sheet.js` (layout and problems), `schematic.js`, `library.js`,
-  `board.js`, `copper.js` (pads, tracks, vias, zones), `undo.js`, `schema.js` (input checks).
-- `src/renderer/ai/`: `chat.js` (the loop and the system prompt), `providers.js` (Anthropic and
+  `board.js`, `copper.js` (pads, tracks, vias, zones), `notes.js`, `undo.js`, `schema.js` (input checks).
+- `src/renderer/ai/`: `chat.js` (the loop and the system prompt), `history.js` (saved chats), `providers.js` (Anthropic and
   OpenAI-compatible adapters), `config.js` (settings, keys, the desktop request bridge), `window.js`,
   `settings.js`, `webtool.js` (`fetch_page`).
-- `electron/ai.js`: keys and requests on the desktop.
+- `electron/ai.js`: keys and requests on the desktop; `electron/main.js` keeps saved chats in
+  `<userData>/chats/`.
 - Tests: `test/agent*.test.js`, `test/ai-chat.test.js`, `test/ai-providers.test.js`, and
   `tools/smoke-ai.js` against `tools/fakeai.js`.
 

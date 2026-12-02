@@ -120,6 +120,34 @@ ipcMain.handle('lib:save', (_e, id, text) => {
 });
 ipcMain.handle('lib:delete', (_e, id) => { const f = libraryPath(id); if (fs.existsSync(f)) fs.rmSync(f); return true; });
 
+// ---------------------------------------------------------------- AI chats (#129)
+// Each saved chat is <userData>/chats/<id>.json: { id, projectId, projectName, title, created,
+// modified, turns, messages }. Ids are checked, so the renderer can't reach other files. list
+// returns each chat's card (no messages), newest first.
+const chatsDir = () => path.join(app.getPath('userData'), 'chats');
+const SAFE_CHAT = /^[a-z0-9][a-z0-9-]{0,60}$/;
+const chatPath = (id) => {
+  if (typeof id !== 'string' || !SAFE_CHAT.test(id)) throw new Error('Bad chat id');
+  return path.join(chatsDir(), id + '.json');
+};
+ipcMain.handle('chat:list', () => {
+  try {
+    return fs.readdirSync(chatsDir()).filter((f) => f.endsWith('.json')).map((f) => {
+      try {
+        const c = JSON.parse(fs.readFileSync(path.join(chatsDir(), f), 'utf8'));
+        return { id: c.id, projectId: c.projectId, projectName: c.projectName, title: c.title, created: c.created, modified: c.modified, count: (c.turns || []).filter((t) => t.kind === 'user').length };
+      } catch { return null; }
+    }).filter(Boolean).sort((a, b) => (b.modified || 0) - (a.modified || 0));
+  } catch { return []; }
+});
+ipcMain.handle('chat:load', (_e, id) => JSON.parse(fs.readFileSync(chatPath(id), 'utf8')));
+ipcMain.handle('chat:save', (_e, chat) => {
+  if (!chat || typeof chat !== 'object') throw new Error('Nothing to save');
+  writeAtomic(chatPath(chat.id), JSON.stringify(chat));
+  return true;
+});
+ipcMain.handle('chat:delete', (_e, id) => { const f = chatPath(id); if (fs.existsSync(f)) fs.rmSync(f); return true; });
+
 ipcMain.handle('store:folder', () => { fs.mkdirSync(projectsDir(), { recursive: true }); shell.openPath(projectsDir()); });
 
 // ---------------------------------------------------------------- .ecad files on disk (import / export)
