@@ -180,3 +180,32 @@ test('through-hole leads are round wires with curved bends; strips keep their fa
   assert.equal(leadSection({ style: 'straight', section: 'flat' }), 'flat');
   assert.ok(toShapesModel(f, m).shapes.filter((s) => s.kind === 'lead').every((s) => s.section === 'round'));
 });
+
+test('a DIP\'s notch and pin 1 dot are at pin 1\'s end, whichever way the footprint lies', () => {
+  const turn = (f, k) => ({ ...f, pads: f.pads.map((p) => { let [x, y] = p.at; for (let i = 0; i < k; i++) [x, y] = [-y, x]; return { ...p, at: [x, y] }; }), graphics: [] });
+  for (const [name, k] of [['DIP-8_W7.62mm', 0], ['DIP-8_W7.62mm', 1], ['DIP-8_W7.62mm', 2], ['DIP-8_W7.62mm', 3], ['SDIP-64_W19.05mm_P1.778mm', 0], ['DIP-40_W15.24mm', 1]]) {
+    const f = turn(fp(name), k), m = generatedModel(f);
+    assert.equal(m.generator, 'dip', `${name} turned ${k}`);
+    const shapes = modelShapes(f, m), p1 = f.pads.find((p) => p.number === '1');
+    const n = Math.max(...f.pads.map((p) => +p.number)), pn = f.pads.find((p) => +p.number === n);
+    const body = shapes.find((s) => s.id === 'body');
+    assert.equal(body.kind, 'extrude', 'a notched outline');
+    const notch = body.outline.steps.find((s) => s.mid).mid;
+    // the notch is halfway between pin 1 and the last pin, and nearer them than the far end
+    const mid = [(p1.at[0] + pn.at[0]) / 2, (p1.at[1] + pn.at[1]) / 2];
+    const far = f.pads.find((p) => +p.number === n / 2);
+    const d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    assert.ok(d(notch, mid) < 2 * MM && d(notch, mid) < d(notch, far.at), `${name} turned ${k}: notch at ${notch}, pins 1/${n} at ${mid}`);
+    // the dot is in the corner nearest pin 1
+    const dot = shapes.find((s) => s.id === 'pin1');
+    const corners = f.pads.map((p) => p.at);
+    const nearest = corners.reduce((a, b) => (d(b, dot.at) < d(a, dot.at) ? b : a));
+    assert.deepEqual(nearest, p1.at, `${name} turned ${k}: dot by pin 1`);
+    assert.deepEqual(checkModel(f, m), [], `${name} turned ${k}`);
+  }
+  // both can be switched off
+  const f = fp('DIP-8_W7.62mm'), m = generatedModel(f);
+  const plain = modelShapes(f, { ...m, params: { ...m.params, notch: 'no', dot: 'no' } });
+  assert.equal(plain.find((s) => s.id === 'body').kind, 'box');
+  assert.ok(!plain.some((s) => s.id === 'pin1'));
+});

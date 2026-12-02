@@ -360,21 +360,57 @@ export const GENERATORS3D = {
   },
   dip: {
     id: 'dip', name: 'DIP',
-    fields: [nmField('length', 'Body length (x)'), nmField('width', 'Body width (y)'), nmField('height', 'Body height'), nmField('standoff', 'Standoff')],
+    fields: [nmField('length', 'Body length (x)'), nmField('width', 'Body width (y)'), nmField('height', 'Body height'), nmField('standoff', 'Standoff'),
+      choice('notch', 'Notch', [['yes', 'At pin 1\'s end'], ['no', 'None']]), choice('dot', 'Pin 1 dot', [['yes', 'Yes'], ['no', 'No']])],
     defaults(fp) {
       const r = padRows(fp);
       const across = r ? Math.max(MM, r.across - 1.27 * MM) : 6.35 * MM, along = r ? r.span + 1.65 * MM : 9.27 * MM;
       const [length, width] = !r || r.axis === 'y' ? [along, across] : [across, along];
-      return { length: r6(length), width: r6(width), height: r6(3.3 * MM), standoff: r6(0.5 * MM) };
+      return { length: r6(length), width: r6(width), height: r6(3.3 * MM), standoff: r6(0.5 * MM), notch: 'yes', dot: 'yes' };
     },
     shapes(fp, p) {
       const r = padRows(fp), pb = padsBox(fp);
       const cx = r6(r ? r.c[0] : (pb.x0 + pb.x1) / 2), cy = r6(r ? r.c[1] : (pb.y0 + pb.y1) / 2);
-      const out = [{ id: 'body', name: 'Body', kind: 'box', material: 'plastic-black', at: [cx, cy, p.standoff], size: [p.length, p.width, p.height] }];
-      const zl = p.standoff + p.height * 0.3;
+      const x0 = cx - p.length / 2, x1 = cx + p.length / 2, y0 = cy - p.width / 2, y1 = cy + p.width / 2;
+      // rows above and below (the package runs along x, its ends left and right), or left and right
       const ax = !r || r.axis === 'y';
-      out.push(...leadsDown(fp, zl, 0.5 * MM, 'tin', (pad) => (ax ? [pad.at[0], r6(pad.at[1] < cy ? cy - p.width / 2 : cy + p.width / 2), r6(zl)] : [r6(pad.at[0] < cx ? cx - p.length / 2 : cx + p.length / 2), pad.at[1], r6(zl)]), { section: 'flat', t: 0.25 * MM }));
-      out.push({ id: 'notch', name: 'Notch', kind: 'cylinder', material: 'plastic-grey', at: [r6(cx - p.length / 2 + 0.8 * MM), cy, r6(p.standoff + p.height)], r: r6(0.5 * MM), h: r6(0.02 * MM), axis: 'z' });
+      // pin 1's end: the short edge nearest pin 1 (pin 1 and the last pin sit at the same end)
+      const pads = padsOf(fp), p1 = pads.find((q) => q.number === '1');
+      const last = pads.reduce((m, q) => (Number(q.number) > Number(m?.number ?? -Infinity) ? q : m), null);
+      const end = !p1 ? null : ax ? (p1.at[0] < cx ? 'left' : 'right') : (p1.at[1] < cy ? 'top' : 'bottom');
+      // halfway between pin 1 and the last pin, across the package
+      const mid = p1 && last ? (ax ? (p1.at[1] + last.at[1]) / 2 : (p1.at[0] + last.at[0]) / 2) : (ax ? cy : cx);
+      const rn = Math.min(0.9 * MM, (ax ? p.width : p.length) * 0.15);
+      const pt = (x, y) => [r6(x), r6(y)];
+      let body;
+      if (p.notch !== 'no' && end) {
+        // the outline round the body, with a half-round bite out of pin 1's end
+        const corners = { top: [pt(x0, y0), pt(x1, y0)], right: [pt(x1, y0), pt(x1, y1)], bottom: [pt(x1, y1), pt(x0, y1)], left: [pt(x0, y1), pt(x0, y0)] };
+        const steps = [];
+        let start = null;
+        for (const side of ['top', 'right', 'bottom', 'left']) {
+          const [a, b] = corners[side];
+          if (!start) start = a;
+          if (side === end) {
+            const horiz = side === 'top' || side === 'bottom', dir = horiz ? Math.sign(b[0] - a[0]) : Math.sign(b[1] - a[1]);
+            const inward = { top: [0, 1], bottom: [0, -1], left: [1, 0], right: [-1, 0] }[side];
+            const at = (k) => (horiz ? pt(mid + k, a[1]) : pt(a[0], mid + k));
+            const deep = (horiz ? pt(mid, a[1] + inward[1] * rn) : pt(a[0] + inward[0] * rn, mid));
+            steps.push({ to: at(-dir * rn) }, { to: at(dir * rn), mid: deep });
+          }
+          steps.push({ to: b });
+        }
+        body = { id: 'body', name: 'Body', kind: 'extrude', material: 'plastic-black', at: [0, 0, p.standoff], h: p.height, outline: { start, steps } };
+      } else body = { id: 'body', name: 'Body', kind: 'box', material: 'plastic-black', at: [cx, cy, p.standoff], size: [p.length, p.width, p.height] };
+      const out = [body];
+      const zl = p.standoff + p.height * 0.3;
+      out.push(...leadsDown(fp, zl, 0.5 * MM, 'tin', (pad) => (ax ? [pad.at[0], r6(pad.at[1] < cy ? y0 : y1), r6(zl)] : [r6(pad.at[0] < cx ? x0 : x1), pad.at[1], r6(zl)]), { section: 'flat', t: 0.25 * MM }));
+      if (p.dot !== 'no' && p1) {
+        // a dot on the top in pin 1's corner
+        const inset = Math.min(1.2 * MM, Math.min(p.length, p.width) * 0.25);
+        const dx = p1.at[0] < cx ? x0 + inset : x1 - inset, dy = p1.at[1] < cy ? y0 + inset : y1 - inset;
+        out.push({ id: 'pin1', name: 'Pin 1 dot', kind: 'cylinder', material: 'plastic-grey', at: [r6(dx), r6(dy), r6(p.standoff + p.height)], r: r6(Math.min(0.5 * MM, inset * 0.45)), h: r6(0.02 * MM), axis: 'z' });
+      }
       return out;
     },
   },
