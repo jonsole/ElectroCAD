@@ -78,7 +78,26 @@ export class SymbolEditor {
     this.history.clear();
     this.selection.clear(); this.tool = 'select'; this.drawing = null;
     this.refresh();
-    this.ws?.view.fitHome?.();
+    this.fit();
+  }
+
+  /** The Symbol's extent (nm): its drawing, and each pin from its tip to where it meets the body. */
+  _bounds() {
+    const d = this.draft, pts = [];
+    const DIRS = { L: [-1, 0], R: [1, 0], U: [0, -1], D: [0, 1] };
+    for (const g of d?.graphics || []) pts.push(...shapePoints(g));
+    for (const p of d?.pins || []) { const v = DIRS[p.dir] || [0, 0]; pts.push(p.at, [p.at[0] + v[0] * (p.length || 0), p.at[1] + v[1] * (p.length || 0)]); }
+    if (!pts.length) pts.push([-G, -G], [G, G]); // an empty Symbol: round the origin
+    return { x0: Math.min(...pts.map((q) => q[0])), y0: Math.min(...pts.map((q) => q[1])), x1: Math.max(...pts.map((q) => q[0])), y1: Math.max(...pts.map((q) => q[1])) };
+  }
+
+  /** Frame the Symbol in the middle of the view, with room round it for its pin names and to work. */
+  fit() {
+    const v = this.ws?.view;
+    if (!v || !this.draft) return;
+    const b = this._bounds(), pad = Math.max(b.x1 - b.x0, b.y1 - b.y0) * 0.3 + 2 * G;
+    v.home = { x0: b.x0 - pad, y0: b.y0 - pad, x1: b.x1 + pad, y1: b.y1 + pad };
+    v.fitHome?.();
   }
 
   /** Nothing open (the Symbol was deleted, or another Library opened). */
@@ -597,7 +616,7 @@ export class SymbolEditor {
     if (!hit) this.selection.clear();
     this.refresh();
     const at = { x: e.clientX, y: e.clientY };
-    if (!hit) { popupMenu([{ label: 'Fit in view', icon: 'fit', shortcut: 'Home', onClick: () => v.fitHome() }], at); return; }
+    if (!hit) { popupMenu([{ label: 'Fit in view', icon: 'fit', shortcut: 'Home', onClick: () => this.fit() }], at); return; }
     const turn = [...this.selection].some((x) => x.startsWith('pin:'));
     popupMenu([{ label: 'Properties…', icon: 'sliders', shortcut: 'Double-click', onClick: () => this.openProperties() }, 'sep',
       turn ? { label: 'Turn', icon: 'rotate', shortcut: 'R', onClick: () => this.rotatePins() } : null,

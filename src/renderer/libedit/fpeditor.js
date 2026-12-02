@@ -283,7 +283,15 @@ export class FootprintEditor {
     this.selection.clear(); this.tool = 'select';
     this.model3d.reset();
     this.refresh();
-    if (this.ws) { const b = this._bounds(); const pad = Math.max(b.x1 - b.x0, b.y1 - b.y0) * 0.3 + mm(1); this.ws.view.home = { x0: b.x0 - pad, y0: b.y0 - pad, x1: b.x1 + pad, y1: b.y1 + pad }; this.ws.view.fitHome(); }
+    this.fit();
+  }
+
+  /** Frame the Footprint in the middle of the view. */
+  fit() {
+    if (!this.ws || !this.draft) return;
+    const b = this._bounds(), pad = Math.max(b.x1 - b.x0, b.y1 - b.y0) * 0.3 + mm(1);
+    this.ws.view.home = { x0: b.x0 - pad, y0: b.y0 - pad, x1: b.x1 + pad, y1: b.y1 + pad };
+    this.ws.view.fitHome();
   }
 
 
@@ -425,9 +433,10 @@ export class FootprintEditor {
   // ---------------------------------------------------------------- canvas
 
   _bounds() {
-    const d = this.draft, pts = [[-mm(1), -mm(1)], [mm(1), mm(1)]];
+    const d = this.draft, pts = [];
     for (const p of d?.pads || []) pts.push([p.at[0] - p.size[0] / 2, p.at[1] - p.size[1] / 2], [p.at[0] + p.size[0] / 2, p.at[1] + p.size[1] / 2]);
     for (const g of d?.graphics || []) for (const hd of shapeHandles(g)) pts.push(hd.at);
+    if (!pts.length) pts.push([-mm(1), -mm(1)], [mm(1), mm(1)]); // an empty Footprint: round the origin
     const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
     return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
   }

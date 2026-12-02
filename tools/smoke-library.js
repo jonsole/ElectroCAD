@@ -227,6 +227,29 @@ const y2 = row('grp:builtin:footprint:Pin headers').getBoundingClientRect().top;
 row('grp:builtin:footprint:Pin headers').click(); await tick();
 const y3 = row('grp:builtin:footprint:Pin headers').getBoundingClientRect().top;
 check('fold-keeps-place', Math.abs(y1 - y0) < 2 && Math.abs(y3 - y2) < 2, [y0, y1, y2, y3]);
+// a Symbol opens centred in the view, its whole drawing on screen (after a footprint was open, whose view it mustn't keep)
+lt.openLibrary('builtin');
+const BUILTIN = () => lt.libraries.find((l) => l.id === 'builtin');
+const fpAny = Object.keys(lt.lib.footprints).find((k) => /LQFP-144/.test(lt.lib.footprints[k].name));
+lt.openItem('footprint', fpAny); await raf(); await raf();
+// a Symbol drawn well away from the origin (as Eagle's often are): 40 mm right, 25 mm down
+lt.openLibrary('my-parts');
+const src = Object.values(BUILTIN().symbols).sort((a, b) => b.pins.length - a.pins.length)[0];
+const shift = (q) => [q[0] + 40e6, q[1] + 25e6];
+lib.symbols['far-away'] = { ...structuredClone(src), name: 'Far away', pins: src.pins.map((p) => ({ ...p, at: shift(p.at) })), graphics: [] };
+lt.openItem('symbol', 'far-away'); await raf(); await raf(); await raf();
+{
+  // its extent, worked out here: pins from tip to body
+  const sym = lib.symbols['far-away'], D = { L: [-1, 0], R: [1, 0], U: [0, -1], D: [0, 1] }, pts = [];
+  for (const p of sym.pins) { const d = D[p.dir] || [0, 0]; pts.push(p.at, [p.at[0] + d[0] * p.length, p.at[1] + d[1] * p.length]); }
+  for (const g of sym.graphics) for (const k of ['a', 'b', 'c', 'start', 'end']) if (Array.isArray(g[k])) pts.push(g[k]);
+  for (const g of sym.graphics) for (const q of g.pts || []) pts.push(q);
+  const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]), v = ws.view;
+  const tl = v.view.toScreen([Math.min(...xs), Math.min(...ys)]), br = v.view.toScreen([Math.max(...xs), Math.max(...ys)]);
+  const cx = (tl[0] + br[0]) / 2, cy = (tl[1] + br[1]) / 2;
+  check('symbol-centred', Math.abs(cx - v.w / 2) < 30 && Math.abs(cy - v.h / 2) < 30 && tl[0] > 0 && tl[1] > 0 && br[0] < v.w && br[1] < v.h, [cx, cy, v.w, v.h, tl, br]);
+}
+lt.closeTab('symbol:my-parts:far-away'); delete lib.symbols['far-away'];
 await lt.flush();
 localStorage.setItem('smoke.lib', JSON.stringify(Object.keys(app.libraries[0].parts).sort()));
 return { fails };

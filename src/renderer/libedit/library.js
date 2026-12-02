@@ -103,6 +103,11 @@ export class LibraryTab {
     this.app.libMode = t.kind;
     this.setMode();
     if (t.saved?.view && this.ws) { Object.assign(this.ws.view.view, t.saved.view); this.ws.view.invalidate(); }
+    else {
+      // a tab opened afresh: frame its item once the panes have their sizes for this mode
+      this.ws?.view.resize?.(); ed.fit?.();
+      requestAnimationFrame(() => { if (this.tab === t.key && !t.saved?.view) { this.ws?.view.resize?.(); ed.fit?.(); } });
+    }
     ed.refresh();
   }
 
