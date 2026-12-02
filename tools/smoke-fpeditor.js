@@ -32,6 +32,17 @@ click(-1.5, 0); click(1.5, 0);
 check('two-pads', fe.draft.pads.map((p) => `${p.number}@${p.at[0] / MM}`).join() === '1@-1.5,2@1.5', fe.draft.pads.map((p) => [p.number, p.at]));
 // make pad 2 through-hole from Properties
 key('Escape'); click(1.5, 0);
+// selecting a pad shows its Properties (#123); nothing selected hides them; closed by hand, they stay closed for that pad
+const propsOpen = () => !!fe.cards.card('props').isOpen;
+check('props-on-select', propsOpen() && !!fe.propsEl.querySelector('select[aria-label="Type"]'));
+click(0, 3.5);
+check('props-off-empty', fe.selection.size === 0 && !propsOpen());
+click(-1.5, 0);
+check('props-follow', propsOpen());
+fe.cards.card('props').el.querySelector('.card-close').click();
+check('props-closed-by-hand', !propsOpen());
+click(1.5, 0);
+check('props-reopen', propsOpen());
 const type = fe.propsEl.querySelector('select[aria-label="Type"]');
 type.value = 'tht'; type.dispatchEvent(new Event('change'));
 check('tht', fe.draft.pads[1].layers.includes('*.Cu') && fe.draft.pads[1].drill > 0);
@@ -72,6 +83,11 @@ const clickG = (x, y) => {
 };
 se.setTool('pin'); clickG(-6, 0); clickG(6, 0);
 check('pins', se.draft.pins.map((p) => p.name).join() === '1,2');
+// selecting a pin shows its Properties (#123)
+se.setTool('select'); key('Escape'); clickG(6, 0);
+check('pin-props', se.selection.size === 1 && !!se.cards.card('props').isOpen && se.propsEl.textContent.length > 0, [[...se.selection], se.cards.card('props').isOpen]);
+key('Escape');
+check('pin-props-off', se.selection.size === 0 && !se.cards.card('props').isOpen);
 lt.openItem('part', 'two-pin');
 [...page.el.querySelectorAll('button')].find((x) => x.textContent === 'Add footprint').click(); await tick();
 // the picker lists this Library's footprint first (it has 2 pads, as the Part has 2 pins)

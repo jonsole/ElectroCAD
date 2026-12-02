@@ -477,6 +477,7 @@ Every placed part on the Schematic, and every footprint on the Board, marks its 
 ## Properties
 
 Everywhere (the Schematic, the Board and both Library editors), an item's **Properties** card opens only when you ask for it:
+- **In the symbol and footprint editors** (#123) the card follows the selection: selecting a pin, pad or graphic shows it, selecting nothing hides it, and closing it by hand keeps it closed until you select something else.
 - **Opening it:** every selection's context strip ends with a **Properties** button, which is always there because double-click does something else in places. You can also double-click the item (a part, footprint, track, via, zone, outline shape, pin, pad or graphic), or right-click it and choose **Properties…**. The button shows lit while the card is open, and clicking it again closes it.
 - **A wire's Properties** (or a whole net's, after double-clicking a wire) show:
   - the net it carries and where the name comes from: its labels, or an automatic name from its first pin;

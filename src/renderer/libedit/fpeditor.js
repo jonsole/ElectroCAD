@@ -118,7 +118,7 @@ export class FootprintEditor {
     this.cards.add({ id: 'fp', title: 'Footprint', icon: 'pad', cls: 'lib-side', tip: 'Footprint: name, Library and problems', body: [this.fpEl] });
     this.modelEl = h('div', { class: 'lib-props model-card' });
     this.cards.add({ id: 'model', title: 'Model', icon: 'cube', cls: 'lib-side', tip: 'Model: the footprint\'s 3D model (Generated or Shapes), shown in the 3D view', body: [this.modelEl], open: false });
-    this.cards.add({ id: 'props', title: 'Properties', icon: 'sliders', cls: 'lib-side', tip: 'Properties: the selected pad or graphic, or the next pad', body: [this.propsEl], open: false, toolbar: false, onClose: () => { this._propsFor = null; } }).toggle(false); // opened by double-click or right-click → Properties…
+    this.cards.add({ id: 'props', title: 'Properties', icon: 'sliders', cls: 'lib-side', tip: 'Properties: the selected pad or graphic, or the next pad', body: [this.propsEl], open: false, toolbar: false, onClose: () => { this._propsFor = null; this._propsClosed = this._selSig(); } }).toggle(false); // opens with a selection (#123)
     return this.cards;
   }
 
@@ -223,8 +223,15 @@ export class FootprintEditor {
     const d = this.draft;
     for (const s of [...this.selection]) { const [k, i] = s.split(':'); if (!d || (k === 'pad' ? !d.pads[+i] : !d.graphics[+i])) this.selection.delete(s); }
     // the Properties card belongs to the selection it was opened for
+    // the Properties card follows the selection (#123): it opens when something is selected and closes
+    // when nothing is; closed by hand, it stays closed for that selection
     const pc = this.cards?.card('props');
-    if (pc?.isOpen && (!this._propsFor || this._selSig() !== this._propsFor)) { pc.toggle(false); this._propsFor = null; }
+    if (pc) {
+      const sig = this._selSig();
+      if (!sig) { if (pc.isOpen) pc.toggle(false); this._propsFor = null; this._propsClosed = null; }
+      else if (sig !== this._propsClosed) { this._propsFor = sig; if (!pc.isOpen) pc.toggle(true); }
+      else if (pc.isOpen) pc.toggle(false);
+    }
     if (this.btn) {
       this.btn.undo.disabled = !this.history.canUndo;
       this.btn.redo.disabled = !this.history.canRedo;
@@ -353,12 +360,12 @@ export class FootprintEditor {
   /** Show the selection's Properties card, until the selection changes or it's closed. */
   openProperties() {
     if (!this.selection.size) return;
-    this._propsFor = this._selSig();
+    this._propsFor = this._selSig(); this._propsClosed = null;
     this.cards.card('props').toggle(true);
     this.refresh();
   }
 
-  closeProperties() { this._propsFor = null; this.cards.card('props').toggle(false); this.refresh(); }
+  closeProperties() { this._propsFor = null; this._propsClosed = this._selSig(); this.cards.card('props').toggle(false); this.refresh(); }
 
   /** Right-click: select what's under the pointer and offer what applies to it. */
   contextMenu(e) {
