@@ -10,14 +10,14 @@ import { generateSymbol, SYMBOL_KINDS } from '../core/symgen.js';
 import { librarySource, autoConnect, connectStatus, setPads, variantName, isInline } from '../core/parts.js';
 import { isBuiltinLibrary } from '../library/starter.js';
 import { GENERATORS, generatorDefaults } from '../library/generators.js';
-import { withBody, qfn, qfp } from '../library/footprints.js';
+import { withBody, qfn, qfp, withModel } from '../library/footprints.js';
 import { mm } from '../core/units.js';
 
 const str = (description) => ({ type: 'string', description });
-const NOT_UNDONE = 'Library changes are saved with the library and aren\'t undone by Undo this reply: change or delete the part in the Library tab.';
+export const NOT_UNDONE = 'Library changes are saved with the library and aren\'t undone by Undo this reply: change or delete the part in the Library tab.';
 
 /** A Library the user can change, by id or name; with `make`, a new one (default "My parts") when none matches. */
-async function writableLib(ctx, name, { make = true } = {}) {
+export async function writableLib(ctx, name, { make = true } = {}) {
   const mine = ctx.libraries().filter((l) => !isBuiltinLibrary(l));
   if (name) {
     const low = String(name).trim().toLowerCase();
@@ -253,12 +253,14 @@ export const LIBRARY_TOOLS = [
       if (i.name) fp.name = i.name.trim();
       const taken = ctx.libraries().find((l) => Object.values(l.footprints || {}).some((f) => f.name.toLowerCase() === fp.name.toLowerCase()));
       if (taken) throw new ToolError(`${taken.name} already has a footprint ${fp.name}: use it (by that name), or give this one another name.`);
+      fp = withModel(fp); // a 3D model from the package family that fits it (set_footprint_model changes it)
       const lib = await writableLib(ctx, i.library);
       const id = addLibraryFootprint(lib, fp);
       await ctx.saveLibrary?.(lib);
       const f = lib.footprints[id], um = (v) => Math.round(v / 1000) / 1000;
       return {
         library: lib.id, id, name: f.name,
+        model: f.model ? `generated: ${f.model.generator} (see get_footprint_model; change it with set_footprint_model)` : 'none',
         pads: f.pads.map((p) => `${p.number} [${p.at.map(um).join(', ')}] ${p.size.map(um).join('×')}${p.drill ? ` drill ${um(p.drill)}` : ''}`),
         note: `Give it to a part: create_part or add_part_footprint with footprint "${f.name}". ${NOT_UNDONE}`,
       };
