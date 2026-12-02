@@ -12,6 +12,8 @@ maintained by jonsole (https://github.com/jonsole/DabbleCAD):
   - the Laser workspace's canvas rulers and grid drawing (src/renderer/view/canvas2d.js)
   - the movable floating card and dockable panels (src/renderer/ui/draggable.js, from DabbleCAD's
     makeDraggable and ui/dock.js), and the column resizer (src/renderer/ui/resizer.js)
+  - the AI chat's design and its tool-input checker (src/renderer/agent/schema.js, from DabbleCAD
+    Plus's src/renderer/ai/schema.js)
 
 DabbleCAD
 Copyright 2026 DJMcNewgent

@@ -8,7 +8,9 @@ export class History {
   /** Snapshot, run fn(project) to mutate, record an undo step. Returns fn's result. */
   transact(label, fn) {
     const before = structuredClone(this.get());
-    const result = fn(this.get());
+    let result;
+    // a change that fails part-way leaves nothing behind (the AI's tools rely on it, #129)
+    try { result = fn(this.get()); } catch (e) { this.set(before); throw e; }
     this.undoStack.push({ label, snapshot: before });
     if (this.undoStack.length > this.limit) this.undoStack.shift();
     this.redoStack.length = 0;
