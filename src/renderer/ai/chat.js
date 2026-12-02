@@ -59,6 +59,8 @@ export function scopeFor(app) {
     edit: (label, fn) => app.edit(label, fn),
     libraries: () => [...BUILTIN_LIBRARIES, ...(app.libraries || [])],
     fills: () => app.workspace?.('board')?.editor?.zoneFiller?.fills || new Map(),
+    // the autorouter in a worker, so the window stays live while it works (#137)
+    autoroute: async (project, fills, opts) => (await import('../board/autorouteRun.js')).runAutoroute(project, fills, opts).done,
     workspace: () => app.active?.id || null,
     saveLibrary: async (lib) => { await app.saveLibrary(lib); app.libraryTab?.refresh?.(); },
     ui: app.aiUi || null,

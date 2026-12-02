@@ -58,30 +58,10 @@ const viaProbes = (v) => { const r = v.diameter / 2 + REACH; return [v.at, [v.at
  * `board` defaults to the Project's (pass a preview while dragging).
  */
 export function ratsnest(project, board = project.board, fills = null, { only = null, base = null } = {}) {
-  const nets = padNets(board);
-  const view = { ...project, board };
-  const byNet = new Map(); // low(net) -> { name, nodes: [{ kind, pts, pad?, item? }] }
-  // `only` (lower-case Net names): just those Nets, the rest's airwires kept from `base` (a drag or
-  // route changes only the Nets it touches, so it needn't redo them all every pointer move)
-  const want = (net) => !only || only.has(low(net));
-  const node = (net) => { const k = low(net); if (!byNet.has(k)) byNet.set(k, { name: net, nodes: [] }); return byNet.get(k); };
-  for (const bf of board.footprints) for (const pad of placedPads(view, bf, nets)) if (pad.net && want(pad.net)) node(pad.net).nodes.push({ kind: 'pad', pts: [pad.at], pad });
-  for (const t of board.tracks || []) if (t.net && want(t.net)) node(t.net).nodes.push({ kind: 'track', pts: [t.a, t.b], item: t });
-  for (const v of board.vias || []) if (v.net && want(v.net)) node(v.net).nodes.push({ kind: 'via', pts: [v.at], item: v });
-  if (fills) for (const z of board.zones || []) {
-    if (!z.net || !byNet.has(low(z.net))) continue;
-    for (const poly of fills.get(z.id)?.polys || []) if (poly[0]?.length > 2) node(z.net).nodes.push({ kind: 'fill', pts: [], layer: z.layer, region: region(poly) });
-  }
   const wires = only && base ? base.wires.filter((w) => !only.has(low(w.net))) : [];
   const unrouted = only && base ? Object.fromEntries(Object.entries(base.unrouted).filter(([n]) => !only.has(low(n)))) : {};
-  for (const { name, nodes } of byNet.values()) {
-    if (nodes.filter((n) => n.kind === 'pad').length < 2) continue;
-    const uf = new UF(nodes.length);
-    for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) if (touch(nodes[i], nodes[j])) uf.union(i, j);
-    // islands that hold at least one Pad need joining; bare copper islands only help
-    const groups = new Map();
-    nodes.forEach((n, i) => { const r = uf.find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(n); });
-    const islands = [...groups.values()].filter((g) => g.some((n) => n.kind === 'pad')).map((g) => g.flatMap((n) => n.pts));
+  for (const { name, islands: groups } of netIslands(project, board, fills, only)) {
+    const islands = groups.map((g) => g.flatMap((n) => n.pts));
     // Prim's MST over islands, edge = closest pair of points
     const inTree = new Set([0]);
     let count = 0;
@@ -101,6 +81,40 @@ export function ratsnest(project, board = project.board, fills = null, { only = 
     if (count) unrouted[name] = count;
   }
   return { wires, unrouted };
+}
+
+/**
+ * Each Net's islands of joined copper that hold a Pad: [{ name, islands: [[node…]…] }], a node
+ * { kind: 'pad' | 'track' | 'via' | 'fill', pts, pad?, item?, layer?, region? }. Nets with fewer
+ * than two Pads are left out; a Net in one island is fully routed. `only`: lower-case Net names.
+ * The autorouter (#137) routes between these.
+ */
+export function netIslands(project, board = project.board, fills = null, only = null) {
+  const nets = padNets(board);
+  const view = { ...project, board };
+  const byNet = new Map(); // low(net) -> { name, nodes: [{ kind, pts, pad?, item? }] }
+  // `only` (lower-case Net names): just those Nets (a drag or route changes only the Nets it
+  // touches, so it needn't redo them all every pointer move)
+  const want = (net) => !only || only.has(low(net));
+  const node = (net) => { const k = low(net); if (!byNet.has(k)) byNet.set(k, { name: net, nodes: [] }); return byNet.get(k); };
+  for (const bf of board.footprints) for (const pad of placedPads(view, bf, nets)) if (pad.net && want(pad.net)) node(pad.net).nodes.push({ kind: 'pad', pts: [pad.at], pad, bf });
+  for (const t of board.tracks || []) if (t.net && want(t.net)) node(t.net).nodes.push({ kind: 'track', pts: [t.a, t.b], item: t });
+  for (const v of board.vias || []) if (v.net && want(v.net)) node(v.net).nodes.push({ kind: 'via', pts: [v.at], item: v });
+  if (fills) for (const z of board.zones || []) {
+    if (!z.net || !byNet.has(low(z.net))) continue;
+    for (const poly of fills.get(z.id)?.polys || []) if (poly[0]?.length > 2) node(z.net).nodes.push({ kind: 'fill', pts: [], layer: z.layer, region: region(poly) });
+  }
+  const out = [];
+  for (const { name, nodes } of byNet.values()) {
+    if (nodes.filter((n) => n.kind === 'pad').length < 2) continue;
+    const uf = new UF(nodes.length);
+    for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) if (touch(nodes[i], nodes[j])) uf.union(i, j);
+    // islands that hold at least one Pad need joining; bare copper islands only help
+    const groups = new Map();
+    nodes.forEach((n, i) => { const r = uf.find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(n); });
+    out.push({ name, islands: [...groups.values()].filter((g) => g.some((n) => n.kind === 'pad')) });
+  }
+  return out;
 }
 
 function touch(x, y) {

@@ -1,0 +1,651 @@
+// The autorouter (#131, first cut of #134/#136/#137): routes the unrouted connections of a Board on
+// a fine octilinear lattice, all Nets together, with negotiated congestion (PathFinder). DOM-free.
+//
+// The lattice: a node every `pitch` (half the track pitch by default) on each routing layer. A node
+// is legal for a Net's track when the nearest copper of any *other* Net is at least half the width
+// plus the clearance away, grown a little so the straight step between two legal nodes is legal too
+// (the worst case is a point obstacle beside the step's middle: sqrt(R² + (step/2)²)). Existing
+// copper is rasterised once, as each node's two nearest Nets and their distances, so "other Net"
+// costs a compare. The Outline's edge clearance is a distance field of its own.
+//
+// Each Net is grown as a tree: from the copper it has, A* reaches the nearest of its other islands
+// (its Pads, Tracks and Vias that the ratsnest says aren't joined), which then joins the tree, until
+// every island is in. Steps cost their length, more against the layer's preferred direction, plus a
+// cost per bend and per Via (weights below, ROUTE_STYLES); a Via needs room on every copper layer.
+//
+// New copper doesn't block other Nets outright: a node another Net's new copper crowds costs more
+// (present congestion) and more every pass it stays crowded (history). After each pass the Nets
+// that crowd one another are ripped up and routed again, until none do (negotiated congestion: the
+// Nets that most need a gap get it). What still crowds after the last pass is taken out again,
+// most-crowded first, and reported as failed. Last, every new Track and Via is checked exactly
+// against the copper (collision engine), and a Net that fails that is reported and not routed.
+//
+// The result is a proposal ({ tracks, vias, routed, failed, stats }); applyAutoroute adds it.
+
+import { copperIndex, shapeDistance, pointSeg2, netRules, clearanceBetween, PAIR_KINDS, padShape } from './collision.js';
+import { copperLayerNames, outlineBounds } from './board.js';
+import { outlineSegments } from './walkaround.js';
+import { netIslands } from './ratsnest.js';
+import { uid } from './project.js';
+import { padOnLayer } from './footprint.js';
+
+const low = (s) => String(s || '').toLowerCase();
+/** The coarsest lattice the autorouter uses, nm. */
+export const MAX_PITCH = 100_000;
+const SQ2 = Math.SQRT2;
+// the eight lattice directions, anticlockwise from +X (screen: +Y is down)
+const DX = [1, 1, 0, -1, -1, -1, 0, 1];
+const DY = [0, -1, -1, -1, 0, 1, 1, 1];
+
+/** The cost weights, in units of one lattice step. */
+export const DEFAULT_WEIGHTS = {
+  via: 25,            // a Via, besides the room it takes
+  bend45: 2,          // each 45° turn
+  bend90: 8,          // each 90° turn (two 45°s cost less: corners come out chamfered)
+  wrongWay: 1,        // extra per step against the layer's preferred direction
+  diagonal: 2,        // extra per diagonal step (on top of its length)
+  present: 1.5,       // congestion: per other Net crowding a node, grows each pass
+  presentGrowth: 1.8,
+  history: 1,         // congestion remembered from earlier passes
+  greed: 1.15,        // weighted A*: the distance estimate counts this much more (faster, a little less short)
+};
+
+/**
+ * Styles: weights over the defaults. "clean" runs each layer one way (top across, bottom down) in
+ * straight runs with few bends; "diagonal" runs at 45° where that's shorter, as many hand-routed
+ * boards do, with few bends and Vias; "compact" takes the shortest way, bends and Vias and all.
+ */
+export const ROUTE_STYLES = {
+  clean: { label: 'Clean (across and down)', weights: {} },
+  diagonal: { label: '45° runs', weights: { diagonal: 0.1, wrongWay: 0.6, via: 35, bend45: 1.5 } },
+  compact: { label: 'Compact (shortest)', weights: { via: 10, bend45: 0.2, bend90: 1, wrongWay: 0, diagonal: 0 } },
+};
+
+/** The layers the autorouter uses by default: the outer two, and inner layers that aren't planes (have no Zone). */
+export function routingLayers(board) {
+  const copper = copperLayerNames(board.stack.copper);
+  const planes = new Set((board.zones || []).map((z) => z.layer));
+  return copper.filter((l) => l === 'F.Cu' || l === 'B.Cu' || !planes.has(l));
+}
+
+/** Preferred direction per routing layer: alternating, the top horizontal. 0: horizontal, 1: vertical. */
+const preferred = (layers) => layers.map((_, i) => i % 2);
+
+// ---------------------------------------------------------------- a binary heap of (key, value)
+
+class Heap {
+  constructor() { this.k = new Float64Array(1024); this.v = new Int32Array(1024); this.n = 0; }
+  push(key, val) {
+    if (this.n === this.k.length) { const k = new Float64Array(this.n * 2), v = new Int32Array(this.n * 2); k.set(this.k); v.set(this.v); this.k = k; this.v = v; }
+    let i = this.n++;
+    while (i > 0) { const p = (i - 1) >> 1; if (this.k[p] <= key) break; this.k[i] = this.k[p]; this.v[i] = this.v[p]; i = p; }
+    this.k[i] = key; this.v[i] = val;
+  }
+  pop() {
+    const top = this.v[0], key = this.k[--this.n], val = this.v[this.n];
+    let i = 0;
+    for (;;) {
+      let c = 2 * i + 1;
+      if (c >= this.n) break;
+      if (c + 1 < this.n && this.k[c + 1] < this.k[c]) c++;
+      if (this.k[c] >= key) break;
+      this.k[i] = this.k[c]; this.v[i] = this.v[c]; i = c;
+    }
+    this.k[i] = key; this.v[i] = val;
+    return top;
+  }
+}
+
+// ---------------------------------------------------------------- the lattice
+
+/**
+ * The routing grid: existing copper as each node's two nearest Nets and distances, per copper
+ * layer; the Outline as a distance and inside flag per node.
+ */
+function buildGrid(project, board, { pitch, layers, reach }) {
+  const ob = outlineBounds(board.outline || []);
+  if (!ob) throw new Error('The board has no outline.');
+  const x0 = ob.x0, y0 = ob.y0;
+  const nx = Math.ceil((ob.x1 - x0) / pitch) + 1, ny = Math.ceil((ob.y1 - y0) / pitch) + 1, N = nx * ny;
+  const copper = copperLayerNames(board.stack.copper);
+  const netIds = new Map([['', 0]]);
+  const netId = (n) => { const k = low(n); if (!netIds.has(k)) netIds.set(k, netIds.size); return netIds.get(k); };
+  const g = { x0, y0, nx, ny, N, pitch, copper, layers, netId, netIds };
+  // per copper layer: nearest Net and distance, and the second nearest
+  g.n1 = copper.map(() => new Int32Array(N).fill(-1));
+  g.d1 = copper.map(() => new Float32Array(N).fill(Infinity));
+  g.n2 = copper.map(() => new Int32Array(N).fill(-1));
+  g.d2 = copper.map(() => new Float32Array(N).fill(Infinity));
+  const note = (li, c, net, d) => {
+    const n1 = g.n1[li], d1 = g.d1[li], n2 = g.n2[li], d2 = g.d2[li];
+    if (n1[c] === net) { if (d < d1[c]) d1[c] = d; return; }
+    if (n2[c] === net) { if (d < d2[c]) { d2[c] = d; if (d < d1[c]) { n2[c] = n1[c]; d2[c] = d1[c]; n1[c] = net; d1[c] = d; } } return; }
+    if (d < d1[c]) { n2[c] = n1[c]; d2[c] = d1[c]; n1[c] = net; d1[c] = d; } else if (d < d2[c]) { n2[c] = net; d2[c] = d; }
+  };
+  const index = copperIndex(project, board);
+  g.index = index;
+  for (const it of index.items) {
+    const lis = [...it.layers].map((l) => copper.indexOf(l)).filter((i) => i >= 0);
+    if (!lis.length) continue;
+    // pads carry their own net (a pad with no net blocks everyone: id 0 never routes)
+    const net = it.net ? netId(it.net) : 0;
+    const b = it.box;
+    const ix0 = Math.max(0, Math.floor((b.x0 - reach - x0) / pitch)), ix1 = Math.min(nx - 1, Math.ceil((b.x1 + reach - x0) / pitch));
+    const iy0 = Math.max(0, Math.floor((b.y0 - reach - y0) / pitch)), iy1 = Math.min(ny - 1, Math.ceil((b.y1 + reach - y0) / pitch));
+    const s = it.shape;
+    for (let iy = iy0; iy <= iy1; iy++) for (let ix = ix0; ix <= ix1; ix++) {
+      const p = [x0 + ix * pitch, y0 + iy * pitch];
+      const d = s.type === 'capsule' ? Math.sqrt(pointSeg2(p, s.a, s.b)) - s.r : shapeDistance({ type: 'capsule', a: p, b: p, r: 0 }, s);
+      if (d > reach) continue;
+      const c = iy * nx + ix;
+      for (const li of lis) note(li, c, net, d);
+    }
+  }
+  // the Outline: distance to its edge, and inside or not (even-odd along each row)
+  const segs = outlineSegments(board.outline);
+  g.edge = new Float32Array(N).fill(Infinity);
+  g.inside = new Uint8Array(N);
+  for (const [a, b] of segs) {
+    const ix0 = Math.max(0, Math.floor((Math.min(a[0], b[0]) - reach - x0) / pitch)), ix1 = Math.min(nx - 1, Math.ceil((Math.max(a[0], b[0]) + reach - x0) / pitch));
+    const iy0 = Math.max(0, Math.floor((Math.min(a[1], b[1]) - reach - y0) / pitch)), iy1 = Math.min(ny - 1, Math.ceil((Math.max(a[1], b[1]) + reach - y0) / pitch));
+    for (let iy = iy0; iy <= iy1; iy++) for (let ix = ix0; ix <= ix1; ix++) {
+      const d = Math.sqrt(pointSeg2([x0 + ix * pitch, y0 + iy * pitch], a, b)), c = iy * nx + ix;
+      if (d < g.edge[c]) g.edge[c] = d;
+    }
+  }
+  for (let iy = 0; iy < ny; iy++) {
+    const y = y0 + iy * pitch, xs = [];
+    for (const [a, b] of segs) if ((a[1] > y) !== (b[1] > y)) xs.push(a[0] + ((y - a[1]) * (b[0] - a[0])) / (b[1] - a[1]));
+    xs.sort((p, q) => p - q);
+    for (let k = 0; k + 1 < xs.length; k += 2) {
+      const i0 = Math.max(0, Math.ceil((xs[k] - x0) / pitch)), i1 = Math.min(nx - 1, Math.floor((xs[k + 1] - x0) / pitch));
+      for (let ix = i0; ix <= i1; ix++) g.inside[iy * nx + ix] = 1;
+    }
+  }
+  g.at = (c) => [x0 + (c % nx) * pitch, y0 + Math.floor(c / nx) * pitch];
+  g.cellOf = (p) => { const ix = Math.round((p[0] - x0) / pitch), iy = Math.round((p[1] - y0) / pitch); return ix < 0 || iy < 0 || ix >= nx || iy >= ny ? -1 : iy * nx + ix; };
+  return g;
+}
+
+/** Distance from node c on copper layer li to the nearest copper not of Net `net`. */
+const foreign = (g, li, c, net) => (g.n1[li][c] === net ? g.d2[li][c] : g.d1[li][c]);
+
+// ---------------------------------------------------------------- the router
+
+/**
+ * Route the Board's unrouted connections. Options:
+ *   nets: Net names to route (default: every Net with unrouted connections)
+ *   layers: routing layers (default routingLayers(board)); style: 'clean' | 'compact'; weights
+ *   pitch: lattice pitch, nm (default half of track width + clearance)
+ *   passes: congestion passes (default 12); timeLimit: ms (default 30 000)
+ *   fills: Zone fills, so a plane joins what it reaches (as the ratsnest)
+ *   now: a clock (ms), for tests
+ * Returns { tracks, vias, routed: [net], failed: [{ net, reason }], stats }.
+ */
+export function autoroute(project, board = project.board, opts = {}) {
+  const now = opts.now || (() => (typeof performance !== 'undefined' ? performance.now() : Date.now()));
+  const t0 = now();
+  const W = { ...DEFAULT_WEIGHTS, ...(ROUTE_STYLES[opts.style || 'clean']?.weights || {}), ...(opts.weights || {}) };
+  const layers = opts.layers || routingLayers(board);
+  const rules = board.rules;
+  const only = opts.nets ? new Set(opts.nets.map(low)) : null;
+  const todo = netIslands(project, board, opts.fills || null, only).filter((n) => n.islands.length > 1);
+  const out = { tracks: [], vias: [], routed: [], failed: [], stats: { nets: todo.length, connections: todo.reduce((s, n) => s + n.islands.length - 1, 0) } };
+  if (!todo.length) return out;
+
+  // the widest track and Via and the largest clearance set the lattice and the rasterising reach
+  const spec = (net) => {
+    const r = netRules(board, net);
+    const c = Math.max(...PAIR_KINDS.map((k) => clearanceBetween(board, net, '', 'track', k)));
+    const cv = Math.max(...PAIR_KINDS.map((k) => clearanceBetween(board, net, '', 'via', k)));
+    return { width: r.trackWidth, clear: c, viaClear: cv, drill: r.viaDrill, dia: r.viaDiameter };
+  };
+  const specs = new Map(todo.map((n) => [n.name, spec(n.name)]));
+  const all = [...specs.values()];
+  const wMax = Math.max(...all.map((s) => s.width)), cMax = Math.max(...all.map((s) => Math.max(s.clear, s.viaClear)));
+  const dMax = Math.max(...all.map((s) => s.dia));
+  // the lattice: the finest whole fraction of the track pitch (width + clearance) at or under
+  // MAX_PITCH, so parallel tracks pack at exactly their pitch and every pad has nodes on it
+  const tp = all[0].width + all[0].clear;
+  const pitch = opts.pitch || Math.round(tp / Math.ceil(tp / MAX_PITCH));
+  const reach = dMax / 2 + cMax + 2 * pitch;
+  const g = buildGrid(project, board, { pitch, layers, reach });
+  const { nx, ny, N } = g;
+  const L = layers.length;
+  const li = layers.map((l) => g.copper.indexOf(l)); // routing layer -> copper layer index
+  const pref = preferred(layers);
+  const half = (pitch * pitch) / 2; // (diagonal step / 2)²
+  const edgeClear = rules.edgeClearance || 0;
+
+  // new copper: per routing layer, how many Nets' tracks or Vias crowd each node for a track
+  // (`occT`) and for a Via (`occV`); per Net, what it holds (key -> count) so it can be taken out
+  const occT = layers.map(() => new Uint16Array(N)), occV = layers.map(() => new Uint16Array(N));
+  const hist = layers.map(() => new Float32Array(N));
+  const nets = todo.map((n, i) => ({ i, name: n.name, id: g.netId(n.name), islands: n.islands, spec: specs.get(n.name), held: new Map(), paths: [], conflicts: 0, failed: null }));
+
+  // ---- legality (existing copper and the edge), per Net spec
+  const legalT = (n, l, c) => {
+    if (!g.inside[c]) return false;
+    const s = n.spec, R = s.width / 2 + s.clear, E = s.width / 2 + edgeClear;
+    return foreign(g, li[l], c, n.id) ** 2 >= R * R + half && g.edge[c] ** 2 >= E * E + half;
+  };
+  const legalV = (n, c) => {
+    if (!g.inside[c]) return false;
+    const s = n.spec, R = s.dia / 2 + s.viaClear;
+    if (g.edge[c] < s.dia / 2 + edgeClear) return false;
+    for (let k = 0; k < g.copper.length; k++) if (foreign(g, k, c, n.id) < R) return false;
+    return true;
+  };
+
+  // ---- new copper's footprint: the nodes it crowds, for tracks and for Vias of other Nets
+  const stamp = (n, l, pts, r, arr, key, sign) => {
+    // every node within r of the polyline pts (one point: a disc)
+    const segs = pts.length === 1 ? [[pts[0], pts[0]]] : pts.slice(1).map((p, k) => [pts[k], p]);
+    const seen = new Set();
+    for (const [a, b] of segs) {
+      const ix0 = Math.max(0, Math.floor((Math.min(a[0], b[0]) - r - g.x0) / pitch)), ix1 = Math.min(nx - 1, Math.ceil((Math.max(a[0], b[0]) + r - g.x0) / pitch));
+      const iy0 = Math.max(0, Math.floor((Math.min(a[1], b[1]) - r - g.y0) / pitch)), iy1 = Math.min(ny - 1, Math.ceil((Math.max(a[1], b[1]) + r - g.y0) / pitch));
+      for (let iy = iy0; iy <= iy1; iy++) for (let ix = ix0; ix <= ix1; ix++) {
+        const c = iy * nx + ix;
+        if (seen.has(c)) continue;
+        if (pointSeg2([g.x0 + ix * pitch, g.y0 + iy * pitch], a, b) >= r * r) continue;
+        seen.add(c);
+        const k = (key * L + l) * N + c;
+        const h = n.held.get(k) || 0;
+        if (sign > 0) { if (!h) arr[l][c]++; n.held.set(k, h + 1); } else if (h <= 1) { n.held.delete(k); arr[l][c]--; } else n.held.set(k, h - 1);
+      }
+    }
+  };
+  const grow2 = (r) => Math.sqrt(r * r + half);
+  // New copper against new copper, both on the lattice: a node's check is exact unless the radius
+  // is in a band where a lattice node can sit beside a diagonal step's middle, nearer than r, with
+  // both of the step's ends at least r away: k = r / pitch in ((2j+1)/√2, √((j+1)² + j²)].
+  const latticeR = (r) => {
+    const k = r / pitch;
+    for (let j = 0; (2 * j + 1) / SQ2 < k; j++) if (k <= Math.hypot(j + 1, j)) return grow2(r);
+    return r;
+  };
+  const holdPath = (n, path, sign) => {
+    const s = n.spec;
+    for (const run of path.runs) {
+      stamp(n, run.l, run.pts, latticeR(s.width / 2 + s.clear + wMax / 2), occT, 0, sign);
+      stamp(n, run.l, run.pts, s.width / 2 + cMax + dMax / 2, occV, 1, sign);
+    }
+    for (const v of path.vias) for (let l = 0; l < L; l++) {
+      stamp(n, l, [v.at], latticeR(s.dia / 2 + cMax + wMax / 2), occT, 0, sign);
+      stamp(n, l, [v.at], s.dia / 2 + cMax + dMax / 2, occV, 1, sign);
+    }
+  };
+  // other Nets crowding node c on layer l for net n (its own share taken out)
+  const othersT = (n, l, c) => occT[l][c] - (n.held.has((0 * L + l) * N + c) ? 1 : 0);
+  const othersV = (n, l, c) => occV[l][c] - (n.held.has((1 * L + l) * N + c) ? 1 : 0);
+
+  // ---- terminals: lattice nodes a Net's island can be entered from, each with its stub
+  const index = g.index;
+  const stubClear = (n, l, a, b) => !index.collisions(board, { type: 'capsule', a, b, r: n.spec.width / 2 }, layers[l], n.name).length;
+  function terminals(n, island) {
+    const out = []; // { s: state, stub: { p, pad: its shape when the node is on the pad } | null }
+    const add = (l, c, from, pad = null) => {
+      if (c < 0 || !legalT(n, l, c)) return;
+      const p = g.at(c);
+      if (from && (from[0] !== p[0] || from[1] !== p[1]) && !stubClear(n, l, from, p)) return;
+      out.push({ s: l * N + c, stub: from ? { p: from, pad } : null });
+    };
+    const box = (b, f) => {
+      const ix0 = Math.max(0, Math.floor((b.x0 - g.x0) / pitch)), ix1 = Math.min(nx - 1, Math.ceil((b.x1 - g.x0) / pitch));
+      const iy0 = Math.max(0, Math.floor((b.y0 - g.y0) / pitch)), iy1 = Math.min(ny - 1, Math.ceil((b.y1 - g.y0) / pitch));
+      for (let iy = iy0; iy <= iy1; iy++) for (let ix = ix0; ix <= ix1; ix++) f(iy * nx + ix, [g.x0 + ix * pitch, g.y0 + iy * pitch]);
+    };
+    for (const node of island) {
+      if (node.kind === 'pad') {
+        const pad = node.pad;
+        for (let l = 0; l < L; l++) {
+          if (!pad.layers.includes('*.Cu') && !pad.layers.includes(layers[l])) continue;
+          const sh = padShape(padOnLayer(pad, layers[l]));
+          const r = Math.max(...pad.size) / 2 + pitch;
+          box({ x0: pad.at[0] - r, y0: pad.at[1] - r, x1: pad.at[0] + r, y1: pad.at[1] + r }, (c, p) => {
+            const inPad = shapeDistance({ type: 'capsule', a: p, b: p, r: 0 }, sh) <= 0;
+            if (inPad || Math.hypot(p[0] - pad.at[0], p[1] - pad.at[1]) <= pitch * 1.5) add(l, c, pad.at, inPad ? sh : null);
+          });
+        }
+      } else if (node.kind === 'track') {
+        const t = node.item, l = layers.indexOf(t.layer);
+        if (l < 0 || t.mid) continue;
+        const r = pitch;
+        box({ x0: Math.min(t.a[0], t.b[0]) - r, y0: Math.min(t.a[1], t.b[1]) - r, x1: Math.max(t.a[0], t.b[0]) + r, y1: Math.max(t.a[1], t.b[1]) + r }, (c, p) => {
+          if (pointSeg2(p, t.a, t.b) > r * r) return;
+          // the stub starts on the Track's centre line, nearest the node
+          const dx = t.b[0] - t.a[0], dy = t.b[1] - t.a[1], LL = dx * dx + dy * dy;
+          const u = LL ? Math.max(0, Math.min(1, ((p[0] - t.a[0]) * dx + (p[1] - t.a[1]) * dy) / LL)) : 0;
+          add(l, c, [Math.round(t.a[0] + u * dx), Math.round(t.a[1] + u * dy)]);
+        });
+      } else if (node.kind === 'via') {
+        const v = node.item, r = v.diameter / 2 + pitch;
+        for (let l = 0; l < L; l++) box({ x0: v.at[0] - r, y0: v.at[1] - r, x1: v.at[0] + r, y1: v.at[1] + r }, (c, p) => { if (Math.hypot(p[0] - v.at[0], p[1] - v.at[1]) <= r) add(l, c, v.at); });
+      }
+    }
+    return out;
+  }
+
+  // ---- A*: from the tree's states to any target state
+  const S = L * N;
+  const gc = new Float32Array(S), from = new Int32Array(S), dirOf = new Int8Array(S), seen = new Uint32Array(S), closed = new Uint32Array(S);
+  const tgt = new Uint32Array(S);
+  let gen = 0;
+  let pf = W.present;
+  const stepCost = (n, l, c, d, prevDir, len) => {
+    let k = len;
+    if (W.wrongWay || W.diagonal) {
+      if (d % 2) k += W.diagonal * len;
+      else if ((d % 4 === 0 ? 0 : 1) !== pref[l]) k += W.wrongWay * len;
+    }
+    if (prevDir >= 0 && prevDir !== d) {
+      const turn = Math.min((d - prevDir + 8) % 8, (prevDir - d + 8) % 8);
+      if (turn === 1) k += W.bend45; else if (turn === 2) k += W.bend90; else return Infinity; // no acute turns
+    }
+    const o = othersT(n, l, c);
+    if (o > 0 && pf === Infinity) return Infinity;
+    return k * (1 + W.history * hist[l][c]) * (1 + (o > 0 ? pf * o : 0));
+  };
+  function search(n, sources, targets, box, maxNodes) {
+    gen++;
+    const heap = new Heap();
+    for (const t of targets) tgt[t.s] = gen;
+    // the heuristic: octile distance to the targets' box (and a Via if no target on this layer)
+    let tx0 = Infinity, ty0 = Infinity, tx1 = -Infinity, ty1 = -Infinity;
+    const tl = new Set();
+    for (const t of targets) { const c = t.s % N, x = c % nx, y = (c / nx) | 0; tx0 = Math.min(tx0, x); tx1 = Math.max(tx1, x); ty0 = Math.min(ty0, y); ty1 = Math.max(ty1, y); tl.add((t.s / N) | 0); }
+    const h = (s) => {
+      const c = s % N, x = c % nx, y = (c / nx) | 0;
+      const dx = x < tx0 ? tx0 - x : x > tx1 ? x - tx1 : 0, dy = y < ty0 ? ty0 - y : y > ty1 ? y - ty1 : 0;
+      return W.greed * (Math.max(dx, dy) + (SQ2 - 1) * Math.min(dx, dy)) + (tl.has((s / N) | 0) ? 0 : W.via);
+    };
+    for (const src of sources) {
+      if (seen[src.s] === gen && gc[src.s] <= 0) continue;
+      seen[src.s] = gen; gc[src.s] = 0; from[src.s] = -1; dirOf[src.s] = -1;
+      heap.push(h(src.s), src.s);
+    }
+    let expanded = 0;
+    while (heap.n) {
+      const s = heap.pop();
+      if (closed[s] === gen) continue;
+      closed[s] = gen;
+      if (tgt[s] === gen) return s;
+      if (++expanded > maxNodes) return -2;
+      const l = (s / N) | 0, c = s % N, x = c % nx, y = (c / nx) | 0, gs = gc[s], pd = dirOf[s];
+      for (let d = 0; d < 8; d++) {
+        const xx = x + DX[d], yy = y + DY[d];
+        if (xx < box.x0 || yy < box.y0 || xx > box.x1 || yy > box.y1) continue;
+        const cc = yy * nx + xx, ss = l * N + cc;
+        if (closed[ss] === gen || !legalT(n, l, cc)) continue;
+        const k = stepCost(n, l, cc, d, pd, d % 2 ? SQ2 : 1);
+        if (k === Infinity) continue;
+        const ng = gs + k;
+        if (seen[ss] !== gen || ng < gc[ss]) { seen[ss] = gen; gc[ss] = ng; from[ss] = s; dirOf[ss] = d; heap.push(ng + h(ss), ss); }
+      }
+      // a Via to the other routing layers
+      if (L > 1 && legalV(n, c)) {
+        let o = 0;
+        for (let k = 0; k < L; k++) o += othersV(n, k, c);
+        if (o > 0 && pf === Infinity) continue;
+        const vc = W.via * (1 + (o > 0 ? pf * o : 0));
+        for (let k = 0; k < L; k++) {
+          if (k === l) continue;
+          const ss = k * N + c;
+          if (closed[ss] === gen || !legalT(n, k, c)) continue;
+          const ng = gs + vc;
+          if (seen[ss] !== gen || ng < gc[ss]) { seen[ss] = gen; gc[ss] = ng; from[ss] = s; dirOf[ss] = -1; heap.push(ng + h(ss), ss); }
+        }
+      }
+    }
+    return -1;
+  }
+
+  // ---- a found path as runs of lattice nodes per layer and Vias, with the stubs at its ends
+  function toPath(n, end, srcStub, tgtStub) {
+    const states = [];
+    for (let s = end; s >= 0; s = from[s]) states.push(s);
+    states.reverse();
+    const runs = [], vias = [];
+    let run = null;
+    for (const s of states) {
+      const l = (s / N) | 0, c = s % N;
+      if (!run || run.l !== l) {
+        if (run) vias.push({ at: g.at(c) });
+        run = { l, cells: [c], head: null, tail: null };
+        runs.push(run);
+      } else run.cells.push(c);
+    }
+    runs[0].head = srcStub.get(states[0]) || null;
+    runs[runs.length - 1].tail = tgtStub.get(end) || null;
+    const path = { runs, vias, states };
+    for (const r of runs) shapeRun(n, r);
+    return path;
+  }
+
+  // a run's points: its corners, and how it meets the copper at each end. On a pad the track keeps
+  // its own direction to the point level with the pad's centre (a neat entry, not a crooked stub).
+  function shapeRun(n, r) {
+    const pts = straight(r.cells.map(g.at));
+    const meet = (stub, atStart) => {
+      if (!stub) return;
+      const k = atStart ? 0 : pts.length - 1, k2 = atStart ? 1 : pts.length - 2;
+      if (stub.pad && pts.length > 1) {
+        const a = pts[k], b = pts[k2], dx = b[0] - a[0], dy = b[1] - a[1];
+        const t = ((stub.p[0] - a[0]) * dx + (stub.p[1] - a[1]) * dy) / (dx * dx + dy * dy);
+        const foot = [Math.round(a[0] + t * dx), Math.round(a[1] + t * dy)];
+        if (t < 1 && shapeDistance({ type: 'capsule', a: foot, b: foot, r: 0 }, stub.pad) <= 0 && (t >= 0 || stubClear(n, r.l, foot, a))) { pts[k] = foot; return; }
+      }
+      if (atStart) pts.unshift(stub.p); else pts.push(stub.p);
+    };
+    meet(r.head, true); meet(r.tail, false);
+    r.pts = straight(pts);
+  }
+
+  // ---- clean-up: pull each run straight. From each corner, the farthest later corner that a
+  // straight line or one 45° elbow reaches over legal, uncrowded nodes replaces the corners between
+  // (no sharper than 90° where it joins on): jogs and staircases go, runs come out long and straight.
+  const dirOfStep = (c1, c2) => { const dx = Math.sign((c2 % nx) - (c1 % nx)), dy = Math.sign(((c2 / nx) | 0) - ((c1 / nx) | 0)); for (let d = 0; d < 8; d++) if (DX[d] === dx && DY[d] === dy) return d; return -1; };
+  const turnOf = (a, b) => (a < 0 || b < 0 ? 0 : Math.min((a - b + 8) % 8, (b - a + 8) % 8));
+  const walk = (n, l, c, d, k, out) => {
+    for (let i = 0; i < k; i++) {
+      const x = (c % nx) + DX[d], y = ((c / nx) | 0) + DY[d];
+      if (x < 0 || y < 0 || x >= nx || y >= ny) return -1;
+      c = y * nx + x;
+      if (!legalT(n, l, c) || othersT(n, l, c) > 0) return -1;
+      out.push(c);
+    }
+    return c;
+  };
+  // the cells from c1 (not included) to c2 by a straight line or an elbow, or null
+  function link(n, l, c1, c2, dIn, dOut) {
+    const dx = (c2 % nx) - (c1 % nx), dy = ((c2 / nx) | 0) - ((c1 / nx) | 0);
+    const ax = Math.abs(dx), ay = Math.abs(dy), sx = Math.sign(dx), sy = Math.sign(dy);
+    const dir = (x, y) => { for (let d = 0; d < 8; d++) if (DX[d] === x && DY[d] === y) return d; return -1; };
+    const legs = [];
+    if (!dx || !dy || ax === ay) legs.push([[dir(sx, sy), Math.max(ax, ay)]]);
+    else {
+      const diag = [dir(sx, sy), Math.min(ax, ay)], st = ax > ay ? [dir(sx, 0), ax - ay] : [dir(0, sy), ay - ax];
+      legs.push([diag, st], [st, diag]);
+      // keep on in the direction it came in, or the one it leaves by
+      if (legs[1][0][0] === dIn || legs[0][1][0] === dOut) legs.reverse();
+    }
+    for (const option of legs) {
+      if (turnOf(dIn, option[0][0]) > 2 || turnOf(option[option.length - 1][0], dOut) > 2) continue;
+      const out = [];
+      let c = c1;
+      for (const [d, k] of option) { c = walk(n, l, c, d, k, out); if (c < 0) break; }
+      if (c === c2) return out;
+    }
+    return null;
+  }
+  // what a stretch of a run costs by the weights alone (no congestion)
+  function runCost(l, c0, cs, dIn, dOut) {
+    let k = 0, prev = c0, pd = dIn;
+    for (const c of cs) {
+      const d = dirOfStep(prev, c), len = d % 2 ? SQ2 : 1;
+      k += len;
+      if (d % 2) k += W.diagonal * len; else if ((d % 4 === 0 ? 0 : 1) !== pref[l]) k += W.wrongWay * len;
+      const t = turnOf(pd, d);
+      if (t === 1) k += W.bend45; else if (t === 2) k += W.bend90;
+      pd = d; prev = c;
+    }
+    const t = turnOf(pd, dOut);
+    return k + (t === 1 ? W.bend45 : t === 2 ? W.bend90 : 0);
+  }
+  function tidyRun(n, r) {
+    const cells = r.cells;
+    if (cells.length < 3) return;
+    const corner = [0];
+    for (let i = 1; i < cells.length - 1; i++) if (dirOfStep(cells[i - 1], cells[i]) !== dirOfStep(cells[i], cells[i + 1])) corner.push(i);
+    corner.push(cells.length - 1);
+    const out = [cells[0]];
+    let i = 0, dIn = -1;
+    while (i < corner.length - 1) {
+      let next = i + 1, via = cells.slice(corner[i] + 1, corner[i + 1] + 1);
+      for (let j = corner.length - 1; j > i + 1; j--) {
+        const cj = corner[j], dOut = cj + 1 < cells.length ? dirOfStep(cells[cj], cells[cj + 1]) : -1;
+        const cs = link(n, r.l, cells[corner[i]], cells[cj], dIn, dOut);
+        // only when it costs no more by the style's weights (direction, diagonals, bends)
+        if (cs && runCost(r.l, cells[corner[i]], cs, dIn, dOut) <= runCost(r.l, cells[corner[i]], cells.slice(corner[i] + 1, cj + 1), dIn, dOut) + 1e-6) { next = j; via = cs; break; }
+      }
+      out.push(...via);
+      dIn = dirOfStep(out[out.length - 2], out[out.length - 1]);
+      i = next;
+    }
+    r.cells = out;
+  }
+  function tidy(n) {
+    for (const p of n.paths) {
+      holdPath(n, p, -1);
+      for (const r of p.runs) { tidyRun(n, r); tidyRun(n, r); shapeRun(n, r); }
+      p.states = p.runs.flatMap((r) => r.cells.map((c) => r.l * N + c));
+      holdPath(n, p, +1);
+    }
+  }
+
+  // ---- route one Net: grow its tree island by island
+  function routeNet(n, maxNodes) {
+    n.paths = []; n.failed = null;
+    const islands = n.islands.map((isl) => terminals(n, isl));
+    const empty = islands.findIndex((t) => !t.length);
+    if (empty >= 0) { n.failed = `no room to start from ${describe(n.islands[empty])}`; return; }
+    const inTree = new Set([0]);
+    let sources = islands[0].slice();
+    while (inTree.size < islands.length) {
+      const targets = [], owner = new Map();
+      islands.forEach((t, k) => { if (!inTree.has(k)) for (const x of t) { targets.push(x); owner.set(x.s, k); } });
+      const srcStub = new Map(sources.map((x) => [x.s, x.stub])), tgtStub = new Map(targets.map((x) => [x.s, x.stub]));
+      // search near the connection first, then the whole board
+      const bb = bounds([...sources, ...targets]);
+      let end = -1;
+      for (const m of [Math.round(4e6 / pitch), Math.max(nx, ny)]) {
+        end = search(n, sources, targets, { x0: Math.max(0, bb.x0 - m), y0: Math.max(0, bb.y0 - m), x1: Math.min(nx - 1, bb.x1 + m), y1: Math.min(ny - 1, bb.y1 + m) }, maxNodes);
+        if (end >= 0 || m >= Math.max(nx, ny)) break;
+      }
+      if (end < 0 && opts.debug) opts.debug({ net: n.name, end, islands: n.islands.map((isl, k) => ({ k, inTree: inTree.has(k), terms: islands[k].length, what: isl.map((x) => x.kind + (x.pad ? ':' + describe([x]) : x.item ? ':' + (x.item.layer || 'via') + ' ' + (x.pts || []).map((q) => q.map((v) => (v / 1e6).toFixed(2)).join(',')).join(' ') : '')).join(' | ') })) });
+      if (end < 0) { n.failed = `${end === -2 ? 'search too big: gave up on' : 'no way found to'} ${describe(n.islands[[...owner.values()].find((k) => !inTree.has(k))])}`; break; }
+      const path = toPath(n, end, srcStub, tgtStub);
+      n.paths.push(path);
+      holdPath(n, path, +1);
+      const k = owner.get(end);
+      inTree.add(k);
+      // the tree grows: the path's nodes (no stub needed) and the joined island
+      sources = sources.concat(path.states.map((s) => ({ s, stub: null })), islands[k]);
+    }
+  }
+  const unroute = (n) => { for (const p of n.paths) holdPath(n, p, -1); n.paths = []; };
+  const conflicts = (n, remember = true) => {
+    let k = 0;
+    for (const p of n.paths) for (const s of p.states) { const l = (s / N) | 0, c = s % N; if (othersT(n, l, c) > 0) { k++; if (remember) hist[l][c] += 1; } }
+    return k;
+  };
+  const describe = (island) => { const p = island.find((x) => x.kind === 'pad'); return p ? `${project.components?.[p.bf?.componentId]?.ref || 'pad'}.${p.pad.number}` : 'its copper'; };
+  function bounds(list) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const { s } of list) { const c = s % N, x = c % nx, y = (c / nx) | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    return { x0, y0, x1, y1 };
+  }
+
+  // ---- negotiated congestion: route everything, then re-route the Nets that crowd each other
+  const timeLimit = opts.timeLimit ?? 30_000, passes = opts.passes ?? 12;
+  const maxNodes = opts.maxNodes ?? Math.round(400_000 * (152_400 / pitch) ** 2);
+  const span = (n) => { const ps = n.islands.flat().flatMap((x) => x.pts); const xs = ps.map((p) => p[0]), ys = ps.map((p) => p[1]); return Math.max(...xs) - Math.min(...xs) + Math.max(...ys) - Math.min(...ys); };
+  const order = nets.slice().sort((a, b) => span(a) - span(b));
+  const log = opts.log || (() => {});
+  let pass = 0, best = Infinity;
+  for (; pass < passes; pass++) {
+    // every Net again (those not in the way can move aside too), the crowded ones first
+    const list = pass ? order.slice().sort((a, b) => (b.conflicts > 0) - (a.conflicts > 0)) : order;
+    for (const n of list) { unroute(n); routeNet(n, maxNodes); if (now() - t0 > timeLimit) break; }
+    const crowded = nets.filter((n) => (n.conflicts = conflicts(n)) > 0);
+    const total = crowded.reduce((s, n) => s + n.conflicts, 0);
+    log(`pass ${pass + 1}: ${crowded.length} nets crowded (${total} nodes), failed: ${nets.filter((n) => n.failed).map((n) => n.name).join(', ') || 'none'}, ${Math.round(now() - t0)} ms`);
+    if (!crowded.length || now() - t0 > timeLimit) break;
+    best = Math.min(best, total);
+    pf *= W.presentGrowth;
+  }
+  out.stats.passes = pass + 1;
+  // still crowding: each crowded Net (most crowded first) routed again with the others' copper as
+  // a wall, keeping the part of it that fits; that clears its crowding of the others too
+  pf = Infinity;
+  const crowdedNow = (n) => conflicts(n, false) > 0;
+  for (const n of nets.filter((m) => m.paths.length && crowdedNow(m)).sort((a, b) => b.conflicts - a.conflicts)) {
+    if (!crowdedNow(n)) continue;
+    unroute(n);
+    routeNet(n, maxNodes);
+    if (n.failed) n.failed = `no room: ${n.failed}`;
+    log(`${n.failed ? 'partly routed' : 'rerouted'} ${n.name} round the others`);
+  }
+
+  for (const n of nets) if (n.paths.length) tidy(n);
+  for (const n of nets) if (n.paths.length) tidy(n);
+
+  // ---- the copper, checked exactly against the board and each other
+  const tw = (n, l, a, b) => ({ id: uid('t'), a, b, width: n.spec.width, layer: layers[l], net: n.name });
+  for (const n of nets) {
+    const tracks = [], vias = [];
+    for (const p of n.paths) {
+      for (const r of p.runs) for (let k = 1; k < r.pts.length; k++) if (r.pts[k - 1][0] !== r.pts[k][0] || r.pts[k - 1][1] !== r.pts[k][1]) tracks.push(tw(n, r.l, r.pts[k - 1], r.pts[k]));
+      for (const v of p.vias) vias.push({ id: uid('v'), at: v.at, drill: n.spec.drill, diameter: n.spec.dia, from: g.copper[0], to: g.copper[g.copper.length - 1], net: n.name });
+    }
+    n.copper = { tracks, vias };
+  }
+  const check = copperIndex(project, board);
+  for (const n of nets) for (const t of n.copper.tracks) check.add({ kind: 'track', id: t.id, net: t.net, layers: new Set([t.layer]), shape: { type: 'capsule', a: t.a, b: t.b, r: t.width / 2 }, item: t });
+  for (const n of nets) for (const v of n.copper.vias) check.add({ kind: 'via', id: v.id, net: v.net, layers: new Set(g.copper), shape: { type: 'capsule', a: v.at, b: v.at, r: v.diameter / 2 }, item: v });
+  for (const n of nets) {
+    if (n.failed && !n.paths.length) continue;
+    const bad = n.copper.tracks.find((t) => check.collisions(board, { type: 'capsule', a: t.a, b: t.b, r: t.width / 2 }, t.layer, n.name).length)
+      || n.copper.vias.find((v) => g.copper.some((l) => check.collisions(board, { type: 'capsule', a: v.at, b: v.at, r: v.diameter / 2 }, l, n.name, new Set(), 'via').length));
+    if (bad) { n.failed = 'too close to other copper where it was routed'; n.copper = { tracks: [], vias: [] }; }
+  }
+  for (const n of nets) {
+    // a part-routed Net keeps what it has (the ratsnest shows what's left)
+    out.tracks.push(...n.copper.tracks); out.vias.push(...n.copper.vias);
+    if (n.failed) out.failed.push({ net: n.name, reason: n.failed, partial: n.copper.tracks.length > 0 });
+    else out.routed.push(n.name);
+  }
+  Object.assign(out.stats, { pitch, layers, ms: Math.round(now() - t0), tracks: out.tracks.length, vias: out.vias.length });
+  return out;
+}
+
+/** Points with the collinear middles taken out. */
+function straight(pts) {
+  const out = [];
+  for (const p of pts) {
+    if (out.length && out[out.length - 1][0] === p[0] && out[out.length - 1][1] === p[1]) continue;
+    if (out.length >= 2) {
+      const a = out[out.length - 2], b = out[out.length - 1];
+      if ((b[0] - a[0]) * (p[1] - b[1]) === (b[1] - a[1]) * (p[0] - b[0]) && (b[0] - a[0]) * (p[0] - b[0]) + (b[1] - a[1]) * (p[1] - b[1]) >= 0) { out[out.length - 1] = p; continue; }
+    }
+    out.push(p);
+  }
+  return out;
+}
+
+/** Add an autoroute result's copper to the Board. */
+export function applyAutoroute(board, result) {
+  board.tracks.push(...result.tracks);
+  board.vias.push(...result.vias);
+}

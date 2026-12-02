@@ -1,7 +1,7 @@
 // The Agent's board tools (#129 M6): bring the Board up to date with the Schematic (forward
-// annotation), set its Outline, place a footprint, and arrange footprints inside the Outline or
-// along one of its edges (connectors on the left edge…). Routing comes later (route_track through
-// the Walkaround router, ADR-0009). Each edit is one "AI: …" undo step. DOM-free.
+// annotation), set its Outline, place a footprint, arrange footprints inside the Outline or along
+// one of its edges (connectors on the left edge…), and autoroute (#137). Each edit is one "AI: …"
+// undo step. DOM-free.
 
 import { ToolError, aiEdit, toMm, toNm, ptMm } from './core.js';
 import { compByRef } from './read.js';
@@ -9,6 +9,8 @@ import { changeList, applyChanges, isEmpty } from '../core/annotate.js';
 import { rectOutline, outlineBounds } from '../core/board.js';
 import { footprintBox, fpTransform, bfFootprint, normRot } from '../core/footprint.js';
 import { compareRefs } from '../core/netlist.js';
+import { autoroute, applyAutoroute, ROUTE_STYLES } from '../core/autoroute.js';
+import { ratsnest } from '../core/ratsnest.js';
 
 const project = (ctx) => ctx.project();
 const str = (description) => ({ type: 'string', description });
@@ -131,6 +133,26 @@ export const BOARD_TOOLS = [
         }
         return { arranged: list.map((bf) => where(p, bf)), ...(overflow ? { warning: 'They don\'t all fit inside the outline: make the board bigger (set_outline) or arrange fewer.' } : {}) };
       });
+    },
+  },
+  {
+    name: 'autoroute', kind: 'edit', summary: (i) => `Autoroute ${i.nets ? i.nets.join(', ') : 'the unrouted nets'}`,
+    description: 'Route the board\'s unrouted connections (its airwires) automatically, on the outer copper layers, leaving the copper that is there in place. Place the footprints well first: connectors on edges, parts that share many nets close together, short airwires. Returns what it routed and, for each net it could not, why; move parts, change the outline or route those nets by hand, then run it again. Undo takes the whole run back.',
+    inputSchema: { type: 'object', additionalProperties: false, properties: { nets: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'Net names to route (default: every net with airwires)' }, style: { type: 'string', enum: Object.keys(ROUTE_STYLES), description: 'clean (default): top layer across, bottom down, straight runs; diagonal: 45° runs; compact: shortest' }, time_limit: { type: 'number', minimum: 5, maximum: 600, description: 'Seconds (default 30)' } } },
+    async run(ctx, { nets, style = 'clean', time_limit = 30 }) {
+      const p0 = project(ctx), fills = ctx.fills?.() || new Map();
+      if (!(p0.board.outline || []).length) throw new ToolError('The board has no outline yet: set one with set_outline.');
+      const before = ratsnest(p0, p0.board, fills).wires.length;
+      if (!before) return { routed: 0, message: 'Nothing to route: there are no airwires.' };
+      const opts = { style, timeLimit: time_limit * 1000, ...(nets ? { nets } : {}) };
+      const res = ctx.autoroute ? await ctx.autoroute(p0, fills, opts) : autoroute(p0, p0.board, { ...opts, fills });
+      if (res.tracks.length || res.vias.length) aiEdit(ctx, `autoroute ${res.routed.length} net${res.routed.length === 1 ? '' : 's'}`, (p) => applyAutoroute(p.board, res));
+      const after = ratsnest(project(ctx), project(ctx).board, ctx.fills?.() || fills).wires.length;
+      return {
+        routedNets: res.routed.length, nets: res.stats.nets, tracks: res.tracks.length, vias: res.vias.length,
+        airwiresBefore: before, airwiresLeft: after, seconds: Math.round(res.stats.ms / 100) / 10,
+        ...(res.failed.length ? { notRouted: res.failed.map((f) => ({ net: f.net, why: f.reason, partlyRouted: f.partial })) } : {}),
+      };
     },
   },
 ];
