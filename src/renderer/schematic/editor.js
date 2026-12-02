@@ -35,6 +35,7 @@ import { placeFields, fieldWarnings, setDefaultFieldStyle, setComponentFieldStyl
 import { validateRef, updateComponent } from '../core/components.js';
 import { hitLabel, labelBounds, labelShape, labelFrame, validateLabelName, isPower, netNameChoices, filterNetNames, canonicalNetName, labelSize, labelRefBoxes } from '../core/labels.js';
 import { sheetRefs } from '../core/sheetRefs.js';
+import { searchMatcher, SEARCH_TIP } from '../core/search.js';
 
 /** The label tools: what each one places. */
 const LABEL_TOOLS = {
@@ -223,7 +224,7 @@ export class SchematicEditor {
 
   buildPicker() {
     this.grid = h('div', { class: 'shape-grid', role: 'list', 'aria-label': 'Parts' });
-    const search = h('input', { class: 'input', type: 'search', placeholder: 'Search parts', 'aria-label': 'Search parts' });
+    const search = h('input', { class: 'input', type: 'search', placeholder: 'Search parts', 'aria-label': 'Search parts', title: SEARCH_TIP });
     search.addEventListener('input', () => { this.query = search.value; this.renderTiles(); });
     search.addEventListener('keydown', (e) => e.stopPropagation());
     const catSel = this.catSel = h('select', { class: 'select', 'aria-label': 'Part category', title: 'Part category, or one of your Libraries' });
@@ -502,14 +503,14 @@ export class SchematicEditor {
   /** "Other…": search every generated Footprint; the choice uses Pin n -> Pad n. */
   _otherFootprint(part, anchor) {
     document.querySelectorAll('.fp-search-pop').forEach((x) => x.remove());
-    const input = h('input', { class: 'input', type: 'search', placeholder: 'Search footprints, e.g. SOIC-8 or 2x05', 'aria-label': 'Search footprints', spellcheck: false });
+    const input = h('input', { class: 'input', type: 'search', placeholder: 'Search footprints, e.g. SOIC-8 or 2x05', 'aria-label': 'Search footprints', title: SEARCH_TIP, spellcheck: false });
     const list = h('div', { class: 'fp-search-list', role: 'listbox' });
     const pop = h('div', { class: 'fp-search-pop menu' }, input, list);
     const close = () => { pop.remove(); this._fpPreview(null); document.removeEventListener('pointerdown', outside, true); };
     const outside = (e) => { if (!pop.contains(e.target)) close(); };
     const render = () => {
-      const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
-      const found = this.app.footprintPool().filter(({ footprint: f }) => words.every((w) => f.name.toLowerCase().includes(w))).slice(0, 80);
+      const match = searchMatcher(input.value);
+      const found = this.app.footprintPool().filter(({ footprint: f }) => match(f.name)).slice(0, 80);
       list.replaceChildren(...found.map(({ library, footprint: f }) => {
         const b = h('button', { class: 'menu-item', type: 'button', role: 'option' }, h('span', { class: 'menu-label' }, f.name));
         b.addEventListener('click', () => { this._chooseFootprint(part, { library, footprint: f }); close(); });
@@ -1518,7 +1519,7 @@ export class SchematicEditor {
       return b;
     };
     const chips = { error: chip('error', 'Errors'), warning: chip('warning', 'Warnings'), info: chip('info', 'Info') };
-    const search = h('input', { class: 'input erc-search', type: 'search', placeholder: 'Part or net, e.g. U1 or VCC', 'aria-label': 'Filter by part or net', spellcheck: false });
+    const search = h('input', { class: 'input erc-search', type: 'search', placeholder: 'Part or net, e.g. U1 or VCC', 'aria-label': 'Filter by part or net', title: SEARCH_TIP, spellcheck: false });
     search.addEventListener('input', () => { f.query = search.value; this.renderErc(); this.ws?.view.invalidate(); });
     search.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape') { search.value = ''; f.query = ''; this.renderErc(); this.ws?.view.invalidate(); } });
     const count = h('span', {});

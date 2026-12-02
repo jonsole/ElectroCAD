@@ -5,6 +5,7 @@ import { toMm, mm } from '../core/units.js';
 import { FABS, presetFor, presetById, applyPreset, presetState, setRule, setPairRule, RULE_FIELDS, fabSettings } from '../core/presets.js';
 import { PAIR_KEYS } from '../core/collision.js';
 import { addNetClass, renameNetClass, deleteNetClass, setNetClassRule, assignNet, netClassOf, boardNets, CLASS_FIELDS, DEFAULT_CLASS } from '../core/netclasses.js';
+import { searchMatcher, SEARCH_TIP } from '../core/search.js';
 
 const fmt = (nm) => String(+toMm(nm).toFixed(4));
 const stop = (el) => { el.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter' && el.tagName === 'INPUT') el.blur(); }); return el; };
@@ -125,11 +126,12 @@ export function openBoardSetup(app, { tab = 'rules' } = {}) {
     } });
     // which class each Net is in
     const nets = boardNets(b);
-    const search = stop(h('input', { class: 'input', type: 'search', placeholder: 'Filter nets', value: filter, 'aria-label': 'Filter nets' }));
+    const search = stop(h('input', { class: 'input', type: 'search', placeholder: 'Filter nets', value: filter, 'aria-label': 'Filter nets', title: SEARCH_TIP }));
     const list = h('div', { class: 'nc-nets', role: 'list' });
     const fill = () => {
       const q = filter.toLowerCase();
-      const shown = nets.filter((n) => !q || n.toLowerCase().includes(q));
+      const match = searchMatcher(q);
+      const shown = nets.filter((n) => !q || match(n));
       list.replaceChildren(...(shown.length ? shown.map((n) => {
         const sel = stop(h('select', { class: 'select', 'aria-label': `Class of ${n}` }, h('option', { value: DEFAULT_CLASS }, DEFAULT_CLASS), ...classes.map(([c]) => h('option', { value: c }, c))));
         sel.value = netClassOf(b, n);

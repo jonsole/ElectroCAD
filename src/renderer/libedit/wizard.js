@@ -9,6 +9,7 @@ import { SYMBOL_KINDS, generateSymbol } from '../core/symgen.js';
 import { librarySource, autoConnect, connectStatus, variantName } from '../core/parts.js';
 import { allFootprints } from '../library/footprints.js';
 import { unitThumbnail, drawFootprintPreview } from '../schematic/render.js';
+import { searchMatcher, SEARCH_TIP } from '../core/search.js';
 
 const PREFIX = { resistor: 'R', capacitor: 'C', inductor: 'L', diode: 'D', led: 'D', opamp: 'U', box: 'U' };
 
@@ -49,7 +50,7 @@ export function newPartWizard(lt, lib) {
     // 3. the footprint
     const fps = Object.entries(lib.footprints || {}).sort((a, b) => a[1].name.localeCompare(b[1].name));
     const fpSel = select('Footprint', [['none', 'None yet'], ['builtin', 'A built-in footprint…'], ...(fps.length ? [{ group: `${lib.name}'s footprints`, items: fps.map(([id, f]) => [`lib:${id}`, `${f.name} (${f.pads.length} pads)`]) }] : [])], 'builtin');
-    const fpSearch = input('Search footprints', '', { type: 'search', placeholder: 'Search, e.g. SOIC-8 or 0805' });
+    const fpSearch = input('Search footprints', '', { type: 'search', placeholder: 'Search, e.g. SOIC-8 or 0805', title: SEARCH_TIP });
     const fpList = h('select', { class: 'select wz-fplist', size: 6, 'aria-label': 'Built-in footprints' });
     const all = (lt._allFp ||= allFootprints());
     const fpBox = h('div', { class: 'wz-fpbox' });
@@ -67,9 +68,9 @@ export function newPartWizard(lt, lib) {
       return null;
     };
     const fillFpList = () => {
-      const words = fpSearch.value.toLowerCase().split(/\s+/).filter(Boolean);
       const keep = fpList.value;
-      fpList.replaceChildren(...all.filter((f) => words.every((w) => f.name.toLowerCase().includes(w))).slice(0, 200).map((f) => h('option', { value: f.name }, f.name)));
+      const match = searchMatcher(fpSearch.value);
+      fpList.replaceChildren(...all.filter((f) => match(f.name)).slice(0, 200).map((f) => h('option', { value: f.name }, f.name)));
       if ([...fpList.options].some((o) => o.value === keep)) fpList.value = keep; else if (fpList.options[0]) fpList.value = fpList.options[0].value;
     };
     const update = () => {

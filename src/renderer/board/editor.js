@@ -46,6 +46,7 @@ import { probeFromBoard, boardTargets } from '../core/probe.js';
 import { FIELD_KEYS, FIELD_NAME, fieldPlacement, setFieldOverride, placedFieldTexts, fieldStrings, fpInverse, worldRot, localRot } from '../core/fpTexts.js';
 import { footprintOf, uid } from '../core/project.js';
 import { drawingLayers, defaultWidth, DEFAULT_TEXT_SIZE, hitDrawing, moveDrawings, rotateDrawings, drawingsCentre, drawingBox } from '../core/boardDrawings.js';
+import { searchMatcher, SEARCH_TIP } from '../core/search.js';
 
 const same = (a, b) => a && b && a[0] === b[0] && a[1] === b[1];
 
@@ -769,15 +770,15 @@ export class BoardEditor {
   /** The Place footprint tool's picker (#74): search the footprint libraries; the choice is placed on the next click. */
   chooseBoardFootprint() {
     document.querySelectorAll('.fp-search-pop').forEach((x) => x.remove());
-    const input = h('input', { class: 'input', type: 'search', placeholder: 'Search footprints, e.g. MountingHole or Fiducial', 'aria-label': 'Search footprints', spellcheck: false });
+    const input = h('input', { class: 'input', type: 'search', placeholder: 'Search footprints, e.g. MountingHole or Fiducial', 'aria-label': 'Search footprints', title: SEARCH_TIP, spellcheck: false });
     const list = h('div', { class: 'fp-search-list', role: 'listbox' });
     const pop = h('div', { class: 'fp-search-pop menu board-fp-pick' }, input, list);
     const close = () => { pop.remove(); document.removeEventListener('pointerdown', outside, true); if (!this.placingFp && this.tool === 'footprint') this.setTool('select'); };
     const outside = (e) => { if (!pop.contains(e.target)) close(); };
     const lib = [...this.app.libraries.flatMap((l) => Object.values(l.footprints || {}).map((f) => ({ f, library: l.name }))), ...(this._allFp ||= allFootprints()).map((f) => ({ f, library: 'builtin' }))];
     const render = () => {
-      const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
-      const found = lib.filter(({ f }) => words.every((w) => f.name.toLowerCase().includes(w))).slice(0, 80);
+      const match = searchMatcher(input.value);
+      const found = lib.filter(({ f }) => match(f.name)).slice(0, 80);
       list.replaceChildren(...found.map(({ f, library }) => {
         const b = h('button', { class: 'menu-item', type: 'button', role: 'option' }, h('span', { class: 'menu-label' }, f.name), library !== 'builtin' ? h('span', { class: 'menu-key' }, library) : '');
         b.addEventListener('click', () => { this.placingFp = { library, footprint: f }; close(); this.refresh(); });

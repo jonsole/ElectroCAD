@@ -11,6 +11,7 @@ import { upgradeLibrary } from '../core/library.js';
 import { bindLibrary } from '../core/parts.js';
 import { LOGIC74_ID, LOGIC74_PARTS } from './logic74.js';
 import { allFootprints, withModel, chip, AXIAL_RESISTOR, AXIAL_INDUCTOR, AXIAL_DIODE, DISC_CAPACITOR, RADIAL_ELECTROLYTIC, LED_5MM, pinHeader, soic, dip, sot23, sot223 } from './footprints.js';
+import { searchMatcher } from '../core/search.js';
 
 const G = mm(1.27); // one schematic grid step
 const LIB = 'builtin';
@@ -365,10 +366,9 @@ export function groupParts(parts, by) {
  * word of the query. "All" searches every category.
  */
 export function searchParts(parts, query, category = 'All') {
-  const words = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
+  const match = searchMatcher(query); // wildcards too (#128)
   return parts.filter((p) => {
     if (category !== 'All' && p.category !== category) return false;
-    const hay = `${p.name} ${p.keywords || ''} ${p.prefix} ${p.defaultValue || ''} ${p.manufacturer || ''}`.toLowerCase();
-    return words.every((w) => hay.includes(w));
+    return match(`${p.name} ${p.keywords || ''} ${p.prefix} ${p.defaultValue || ''} ${p.manufacturer || ''}`);
   });
 }

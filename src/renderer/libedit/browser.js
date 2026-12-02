@@ -11,6 +11,7 @@ import { addLibrarySymbol, addLibraryFootprint } from '../core/library.js';
 import { isBuiltinLibrary } from '../library/starter.js';
 import { FOOTPRINT_GROUPS, footprintGroup } from '../library/footprints.js';
 import { openUpdates, updateCount } from './updates.js';
+import { searchMatcher, SEARCH_TIP } from '../core/search.js';
 
 export class LibraryBrowser {
   constructor(lt) {
@@ -18,7 +19,7 @@ export class LibraryBrowser {
     this.app = lt.app;
     this.open = new Set(); // expanded rows: 'lib:<id>', 'grp:<lib>:<kind>', 'part:<lib>:<id>'
     this.query = '';
-    this.search = h('input', { class: 'input', type: 'search', placeholder: 'Search parts, symbols, footprints', 'aria-label': 'Search the libraries' });
+    this.search = h('input', { class: 'input', type: 'search', placeholder: 'Search parts, symbols, footprints', 'aria-label': 'Search the libraries', title: SEARCH_TIP });
     this.search.addEventListener('input', () => { this.query = this.search.value; this.render(); });
     this.search.addEventListener('keydown', (e) => e.stopPropagation());
     this.tree = h('div', { class: 'lb-tree', role: 'tree', 'aria-label': 'Libraries' });
@@ -129,7 +130,8 @@ export class LibraryBrowser {
     const lt = this.lt, ro = isBuiltinLibrary(lib);
     const table = { part: lib.parts, symbol: lib.symbols, footprint: lib.footprints }[kind] || {};
     const items = Object.entries(table).filter(([, x]) => !isInline(x)).sort((a, b) => a[1].name.localeCompare(b[1].name, undefined, { numeric: true }));
-    const shown = q ? items.filter(([, x]) => `${x.name} ${x.keywords || ''}`.toLowerCase().includes(q)) : items;
+    const matches = searchMatcher(q); // wildcards too (#128)
+    const shown = q ? items.filter(([, x]) => matches(`${x.name} ${x.keywords || ''}`)) : items;
     if (q && !shown.length) return null;
     const key = `grp:${lib.id}:${kind}`;
     const isOpen = this.open.has(key) || !!q;

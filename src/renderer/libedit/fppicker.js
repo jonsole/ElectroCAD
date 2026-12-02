@@ -11,6 +11,7 @@ import { symbolUsers } from '../core/library.js';
 import { drawFootprintPreview, unitThumbnail } from '../schematic/render.js';
 import { createViewer3d } from '../view/viewer3d.js';
 import { modelMesh, placeholderMesh, footprintBoardMesh, isMetal } from '../library/models.js';
+import { searchMatcher, SEARCH_TIP } from '../core/search.js';
 
 const VIEW_KEY = 'electrocad.fpPicker.view';
 const savedView = () => { try { return localStorage.getItem(VIEW_KEY) === '3d' ? '3d' : '2d'; } catch { return '2d'; } };
@@ -38,7 +39,7 @@ function openPicker(lt, cfg) {
   let preview = null;
   const m = modal({ title: cfg.title, width: 860, cls: `fp-picker picker-${cfg.kind}`, sizeKey: `picker-${cfg.kind}`, onClose: () => { preview?.close?.(); ro?.disconnect(); } });
   let ro = null;
-  const search = h('input', { class: 'input', type: 'search', placeholder: cfg.placeholder, 'aria-label': cfg.searchLabel || 'Search', spellcheck: false });
+  const search = h('input', { class: 'input', type: 'search', placeholder: cfg.placeholder, 'aria-label': cfg.searchLabel || 'Search', title: SEARCH_TIP, spellcheck: false });
   const filter = h('input', { type: 'checkbox', checked: !!cfg.filter, 'aria-label': cfg.filter?.label || '' });
   const filterLabel = cfg.filter ? h('label', { class: 'fpp-filter' }, filter, ` ${cfg.filter.label}`) : null;
   const tree = h('div', { class: 'lb-tree fpp-tree', role: 'tree', 'aria-label': cfg.treeLabel || 'Items', tabindex: '0' });
@@ -78,7 +79,8 @@ function openPicker(lt, cfg) {
   const render = () => {
     const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
     const narrowed = words.length || filter.checked;
-    const match = (x) => words.every((w) => `${x.name} ${x.keywords || ''}`.toLowerCase().includes(w)) && (!filter.checked || !cfg.filter || cfg.filter.test(x));
+    const q = searchMatcher(search.value);
+    const match = (x) => q(`${x.name} ${x.keywords || ''}`) && (!filter.checked || !cfg.filter || cfg.filter.test(x));
     shown = [];
     let total = 0;
     const libRows = libs.map((l) => {
@@ -206,7 +208,7 @@ function footprintPreview(app) {
 export function openFootprintPicker(lt, { lib, pins = null, onPick, onNew = null, title = 'Add a footprint' }) {
   return openPicker(lt, {
     kind: 'footprint', lib, title, onPick, onNew, newLabel: 'New footprint', rowIcon: 'pad',
-    placeholder: 'Search footprints, e.g. SOIC-8, 0805 or 2x05', searchLabel: 'Search footprints', treeLabel: 'Footprints',
+    placeholder: 'Search footprints, e.g. SOIC-8, 0805 or LQFP-??_*', searchLabel: 'Search footprints', treeLabel: 'Footprints',
     table: (l) => l.footprints, groups: FOOTPRINT_GROUPS.map(([g]) => g), groupOf: (_l, _id, f) => footprintGroup(f.name),
     count: padCount, describe: (f) => `${padCount(f)} pads`,
     filter: pins != null ? { label: `Same pin count (${pins})`, test: (f) => fitsPins(f, pins) } : null,

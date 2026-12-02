@@ -13,6 +13,7 @@ import { isPowerUnit } from './library.js';
 import { placeFields } from './fields.js';
 import { key, onSegment } from './geom.js';
 import { busGroups, busMembers } from './bus.js';
+import { hasWildcard, globRegex } from './search.js';
 
 const DRIVERS = new Set(['output', 'power_out', 'bidirectional', 'tri_state', 'open_collector', 'open_emitter']);
 
@@ -190,6 +191,8 @@ function labelsOf(project, net) {
  */
 export function filterViolations(list, { severities = ['error', 'warning', 'info'], query = '' } = {}) {
   const q = String(query).trim().toLowerCase();
-  return list.filter((v) => severities.includes(v.severity)
-    && (!q || [...v.refs, ...v.nets].some((x) => String(x).toLowerCase().startsWith(q) || String(x).toLowerCase().replace(/^.*\//, '').startsWith(q))));
+  // a wildcard (#128) matches the whole reference or net name (with or without its sheet path)
+  const re = hasWildcard(q) ? globRegex(q) : null;
+  const hit = (x) => { const s = String(x).toLowerCase(), base = s.replace(/^.*\//, ''); return re ? re.test(s) || re.test(base) : s.startsWith(q) || base.startsWith(q); };
+  return list.filter((v) => severities.includes(v.severity) && (!q || [...v.refs, ...v.nets].some(hit)));
 }

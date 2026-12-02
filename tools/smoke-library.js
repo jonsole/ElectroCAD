@@ -131,6 +131,11 @@ for (let i = 0; i < 100 && !picker.querySelector('.fpp-3d canvas'); i++) await n
 check('picker-3d', !picker.querySelector('.fpp-3d').hidden && picker.querySelector('.fpp-canvas').hidden && !!picker.querySelector('.fpp-3d canvas'), picker.querySelector('.fpp-3d').textContent);
 picker.querySelector('.fpp-seg-btn[data-view="2d"]').click();
 check('picker-2d', picker.querySelector('.fpp-3d').hidden && !picker.querySelector('.fpp-canvas').hidden);
+// wildcards (#128): ? one character, * any; a wildcard word matches the whole name
+q.value = 'LQFP-??_*'; q.dispatchEvent(new Event('input'));
+check('picker-wildcard', rows().map((r) => r.title).join() === 'LQFP-48_7x7mm_P0.5mm,LQFP-64_10x10mm_P0.5mm', rows().map((r) => r.title));
+check('search-tip', /\* matches any characters/.test(q.title));
+q.value = 'SOIC-8_'; q.dispatchEvent(new Event('input'));
 rows()[0].dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); await tick();
 check('picker-closed', !document.querySelector('.fp-picker'));
 check('variant', page.draft.footprints.length === 1 && page.draft.footprints[0].name === 'SOIC-8' && Object.values(lib.footprints).some((f) => /^SOIC-8/.test(f.name)), page.draft.footprints);
