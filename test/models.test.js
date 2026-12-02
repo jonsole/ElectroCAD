@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { allFootprints } from '../src/renderer/library/footprints.js';
-import { fitFamilies, generatedModel, modelMesh, meshBounds, checkModel, shapeMesh, toShapesModel, newShape, leadPath, GENERATORS3D, modelShapes, triangulate, footprintBoardMesh, leadSection, filletPath } from '../src/renderer/library/models.js';
+import { fitFamilies, generatedModel, modelMesh, meshBounds, checkModel, shapeMesh, toShapesModel, newShape, leadPath, GENERATORS3D, modelShapes, triangulate, footprintBoardMesh, leadSection, filletPath, padOutline } from '../src/renderer/library/models.js';
 import { newProject, addFootprint, serialize, deserialize } from '../src/renderer/core/project.js';
 
 const MM = 1e6;
@@ -208,4 +208,32 @@ test('a DIP\'s notch and pin 1 dot are at pin 1\'s end, whichever way the footpr
   const plain = modelShapes(f, { ...m, params: { ...m.params, notch: 'no', dot: 'no' } });
   assert.equal(plain.find((s) => s.id === 'body').kind, 'box');
   assert.ok(!plain.some((s) => s.id === 'pin1'));
+});
+
+test('the 3D board draws each pad in its true shape', () => {
+  const inside = (pts, [x, y]) => { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const [xi, yi] = pts[i], [xj, yj] = pts[j]; if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c; } return c; };
+  const box = (pts) => [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))].map((v) => Math.round(v / 1000) / 1000);
+  const pad = (shape, size, extra = {}) => ({ number: '1', at: [0, 0], shape, size: size.map((v) => v * MM), ...extra });
+  const at = (x, y) => [x * MM, y * MM];
+  // round: every point on the circle
+  const c = padOutline(pad('circle', [1.6, 1.6]));
+  assert.ok(c.length >= 24 && c.every(([x, y]) => Math.abs(Math.hypot(x, y) - 0.8 * MM) < 10), 'a circle');
+  // an oval (an SDIP pad): a stadium, its ends round
+  const o = padOutline(pad('oval', [1.6, 1.2]));
+  assert.deepEqual(box(o), [-0.8, -0.6, 0.8, 0.6]);
+  assert.ok(inside(o, at(0.79, 0)) && !inside(o, at(0.75, 0.55)), 'round ends, no corners');
+  assert.deepEqual(box(padOutline(pad('oval', [1.6, 1.2], { rot: 90 }))), [-0.6, -0.8, 0.6, 0.8], 'turned');
+  // a rounded rectangle: corners rounded at a quarter of the shorter side
+  const rr = padOutline(pad('roundrect', [2, 1]));
+  assert.deepEqual(box(rr), [-1, -0.5, 1, 0.5]);
+  assert.ok(inside(rr, at(0.98, 0)) && !inside(rr, at(0.98, 0.48)), 'rounded corners');
+  // a rectangle (a pin 1 pad) keeps its corners; an octagon cuts them
+  assert.ok(inside(padOutline(pad('rect', [1.6, 1.6])), at(0.78, 0.78)), 'square corners');
+  const oct = padOutline(pad('chamfer', [1.6, 1.6]));
+  assert.ok(inside(oct, at(0.78, 0)) && !inside(oct, at(0.78, 0.78)), 'an octagon');
+  // the board under a DIP: pin 1 square, the others round
+  const f = fp('DIP-8_W7.62mm'), parts = footprintBoardMesh(f);
+  const top = (i) => { const p = parts.find((q) => q.key === `pad:${i}`); const b = meshBounds([p]); return { w: b.max[0] - b.min[0], tris: p.positions.length / 9 }; };
+  assert.ok(Math.abs(top(0).w - 1.6) < 1e-6 && top(0).tris === 12, 'pin 1: a square slab');
+  assert.ok(Math.abs(top(1).w - 1.6) < 1e-3 && top(1).tris > 60, 'pin 2: a round one');
 });

@@ -8,6 +8,7 @@
 // triangles (no index), one part per shape so a shape can be picked and highlighted.
 
 import { arcCircle } from '../core/geom.js';
+import { padShape } from '../core/collision.js';
 
 const MM = 1e6;
 export const BOARD_THICKNESS = 1.6 * MM;
@@ -988,6 +989,31 @@ const METALS = new Set(['tin', 'gold', 'copper', 'aluminium']);
 export const isMetal = (material) => METALS.has(material);
 
 /**
+ * A pad's copper outline (nm, the Footprint's frame), as the 2D view and the Gerber draw it: a
+ * circle, an oval's stadium, a rounded rectangle (corners a quarter of the shorter side), a
+ * chamfered pad (an octagon), else a rectangle; turned by the pad's rotation.
+ */
+export function padOutline(p) {
+  const [w, h] = p.size, n = 32;
+  if (p.shape === 'circle') return Array.from({ length: n }, (_, i) => [p.at[0] + (w / 2) * Math.cos((2 * Math.PI * i) / n), p.at[1] + (w / 2) * Math.sin((2 * Math.PI * i) / n)]);
+  const sh = padShape(p);
+  if (sh.type === 'capsule') {
+    // a stadium: half circles round each end of the line a–b
+    const [a, b] = [sh.a, sh.b], ang = Math.atan2(b[1] - a[1], b[0] - a[0]), out = [];
+    for (const [c, a0] of [[b, ang - Math.PI / 2], [a, ang + Math.PI / 2]]) for (let i = 0; i <= n / 2; i++) { const t = a0 + (i / (n / 2)) * Math.PI; out.push([c[0] + sh.r * Math.cos(t), c[1] + sh.r * Math.sin(t)]); }
+    return out;
+  }
+  if (p.shape === 'roundrect') {
+    const r = Math.min(w, h) * 0.25, t = ((p.rot || 0) * Math.PI) / 180, cs = Math.cos(t), sn = Math.sin(t);
+    const R = ([x, y]) => [p.at[0] + x * cs + y * sn, p.at[1] - x * sn + y * cs];
+    const hw = w / 2 - r, hh = h / 2 - r, out = [];
+    for (const [cx, cy, a0] of [[hw, -hh, -Math.PI / 2], [hw, hh, 0], [-hw, hh, Math.PI / 2], [-hw, -hh, Math.PI]]) for (let i = 0; i <= 6; i++) { const a = a0 + (i / 6) * (Math.PI / 2); out.push(R([cx + r * Math.cos(a), cy + r * Math.sin(a)])); }
+    return out;
+  }
+  return sh.pts;
+}
+
+/**
  * The Footprint on a piece of board, for the 3D views: viewer parts [{ key, positions, color,
  * metal?, outline? }] for a 1.6 mm slab round the courtyard, the pads (top, and bottom for
  * through-hole ones; key 'pad:<i>'), their drills, and the courtyard's outline.
@@ -1001,10 +1027,9 @@ export function footprintBoardMesh(fp, margin = 1.5 * MM) {
   const CU = 0.035 * MM;
   (fp?.pads || []).forEach((p, i) => {
     if (!p.at || !p.size) return;
-    const round = p.shape === 'circle' || (p.shape === 'oval' && p.size[0] === p.size[1]);
-    const layer = (z) => (round
-      ? shapeMesh(fp, { id: '', kind: 'cylinder', material: 'gold', at: [p.at[0], p.at[1], z], r: p.size[0] / 2, h: CU, axis: 'z' })
-      : shapeMesh(fp, { id: '', kind: 'box', material: 'gold', at: [p.at[0], p.at[1], z], size: [p.size[0], p.size[1], CU], rot: [0, 0, p.rot || 0] })).positions;
+    // its true outline (a square pad 1 among round ones, an SDIP's ovals, rounded corners…)
+    const poly = padOutline(p).map(([x, y]) => [x / MM, -y / MM]);
+    const layer = (z) => { const m = []; prism(m, poly, z / MM, (z + CU) / MM); return m; };
     out.push({ key: `pad:${i}`, positions: layer(0), color: materialColor('gold'), metal: true });
     if (p.drill) {
       out.push({ key: `pad:${i}`, positions: layer(-BOARD_THICKNESS - CU), color: materialColor('gold'), metal: true });
