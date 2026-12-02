@@ -201,3 +201,22 @@ test('bus spacing: side-by-side tracks at the spacing asked for, never under the
   for (const { pair, gap } of busGaps(tight, 2 * min)) assert.ok(Math.abs(gap - min) < 10_000, `${pair}: ${gap / 1e6} mm`);
 });
 
+
+test('bus corridors (opt-in): planned between the bus\'s parts before routing, then routed side by side in it', async () => {
+  const project = await busBoard();
+  const res = autoroute(project, project.board, { passes: 4, corridors: true });
+  assert.equal(res.stats.corridors.length, 1);
+  const c = res.stats.corridors[0];
+  assert.deepEqual(c.nets, ['D1', 'D2', 'D3', 'D4']);
+  assert.ok(c.width >= 4 * DEFAULT_BUS_SPACING, `${c.width / 1e6} mm wide`);
+  // from among J1's pins (x 6 mm) to among J2's (x 32 mm)
+  const xs = c.path.map((q) => q[0] / 1e6);
+  assert.ok(Math.min(...xs) < 8 && Math.max(...xs) > 30, `${Math.min(...xs)}…${Math.max(...xs)}`);
+  assert.equal(res.routed.length, 4);
+  applyAutoroute(project.board, res);
+  assert.equal(ratsnest(project).wires.length, 0);
+  assert.deepEqual(errors(project), []);
+  assert.ok(res.tracks.every(octilinear));
+  // off by default
+  assert.deepEqual(autoroute(await busBoard(), undefined, { passes: 1 }).stats.corridors, []);
+});

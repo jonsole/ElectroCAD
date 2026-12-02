@@ -45,11 +45,19 @@ let copperIndexOf;
   const ripped = { wires: ratsnest(project, board, fills).wires.length, tracks: orig.tracks.length, vias: orig.vias.length };
   draw('ripped.svg');
   const len = (ts) => ts.reduce((s, t) => s + Math.hypot(t.b[0] - t.a[0], t.b[1] - t.a[1]), 0) / MM;
-  const res = autoroute(project, board, { log: (m) => console.log('  ' + m), passes: Number(opt('--passes', 12)), fills, even: !args.includes('--no-even'), ...(opt('--bus-spacing') ? { busSpacing: Number(opt('--bus-spacing')) * MM } : {}), style: opt('--style', undefined), weights: JSON.parse(opt('--weights', '{}')), timeLimit: Number(opt('--time', 60000)) });
+  const res = autoroute(project, board, { log: (m) => console.log('  ' + m), passes: Number(opt('--passes', 12)), fills, even: !args.includes('--no-even'), ...(opt('--opts') ? JSON.parse(opt('--opts')) : {}), ...(opt('--bus-spacing') ? { busSpacing: Number(opt('--bus-spacing')) * MM } : {}), style: opt('--style', undefined), weights: JSON.parse(opt('--weights', '{}')), timeLimit: Number(opt('--time', 60000)) });
   applyAutoroute(board, res);
   fills = fillsOf();
   const after = { wires: ratsnest(project, board, fills).wires.length, drc: errors(fills) };
   draw('after.svg', new Set([...res.tracks, ...res.vias].map((x) => x.id)));
+  // the planned bus corridors, over the routed board
+  if (res.stats.corridors?.length) {
+    const cols = ['#00e5ff', '#ff4dff', '#ffd400', '#7CFC00', '#ff8c00', '#a0a0ff', '#ff6b6b'];
+    const lines = res.stats.corridors.map((c, i) => { const byL = {}; for (const p of c.path) (byL[p[2]] ||= []).push(p); return Object.values(byL).flatMap((ps) => ps.map((p) => `<circle cx="${(p[0] / MM).toFixed(3)}" cy="${(p[1] / MM).toFixed(3)}" r="${(c.width / 2 / MM).toFixed(3)}" fill="${cols[i % cols.length]}" fill-opacity="0.05"/>`)).join('') + c.path.map((p) => `<circle cx="${(p[0] / MM).toFixed(3)}" cy="${(p[1] / MM).toFixed(3)}" r="0.12" fill="${cols[i % cols.length]}"/>`).join(''); });
+    const after = fs.readFileSync(path.join(outDir, 'after.svg'), 'utf8');
+    fs.writeFileSync(path.join(outDir, 'corridors.svg'), after.replace('</svg>', lines.join('\n') + '</svg>'));
+    console.log(`corridors: ${res.stats.corridors.map((c) => `${c.nets.length} nets ${(c.width / MM).toFixed(1)} mm wide`).join(', ')}`);
+  }
   console.log(`board ${path.basename(brd)}: ${board.footprints.length} footprints`);
   console.log(`before: ${before.wires} airwires, ${before.drc} DRC errors`);
   console.log(`ripped up ${ripped.tracks} tracks (${len(orig.tracks).toFixed(0)} mm), ${ripped.vias} vias -> ${ripped.wires} airwires`);

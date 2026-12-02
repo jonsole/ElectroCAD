@@ -57,6 +57,8 @@ export const DEFAULT_WEIGHTS = {
   history: 1,         // congestion remembered from earlier passes
   hug: 0.6,           // buses: a step one track pitch beside the previous net of the bus costs this much less
   stray: 1.5,         // buses: up to this much more per step the further from it (to a few mm), and per Via away from its Vias
+  corridor: 0.5,      // corridors (opts.corridors): a bus's first net's step outside its corridor costs this much more
+  reserve: 0.2,       // another net's step inside a bus's corridor
   greed: 1.15,        // weighted A*: the distance estimate counts this much more (faster, a little less short)
 };
 
@@ -188,6 +190,7 @@ const foreign = (g, li, c, net) => (g.n1[li][c] === net ? g.d2[li][c] : g.d1[li]
  *   nets: Net names to route (default: every Net with unrouted connections)
  *   layers: routing layers (default routingLayers(board)); style: ROUTE_STYLES key; weights
  *   buses: false to route every net on its own (default: buses as bundles, findBuses)
+ *   corridors: true to plan each bus's corridor first (experimental: see planCorridors)
  *   busSpacing: side-by-side tracks centre to centre, nm (default DEFAULT_BUS_SPACING; never under
  *     the rules' minimum: half each width plus the clearance)
  *   even: false to leave side-by-side tracks where the lattice put them (default: one pitch apart)
@@ -241,7 +244,8 @@ export function autoroute(project, board = project.board, opts = {}) {
   const occT = layers.map(() => new Uint16Array(N)), occV = layers.map(() => new Uint16Array(N));
   const hist = layers.map(() => new Float32Array(N));
   const nets = todo.map((n, i) => ({ i, name: n.name, id: g.netId(n.name), islands: n.islands, spec: specs.get(n.name), held: new Map(), paths: [], conflicts: 0, failed: null }));
-  const buses = opts.buses === false ? [] : findBuses(nets, opts.minBus ?? 3);
+  const busOrder = opts.buses === false ? [] : findBuses(nets, opts.minBus ?? 3);
+  const buses = busOrder;
   for (const bus of buses) bus.forEach((n, k) => { n.bus = bus; n.prev = k ? bus[k - 1] : null; });
 
   // ---- legality (existing copper and the edge), per Net spec
@@ -402,6 +406,8 @@ export function autoroute(project, board = project.board, opts = {}) {
       if (turn === 1) k += W.bend45; else if (turn === 2) k += W.bend90; else return Infinity; // no acute turns
     }
     if (n.guide) k *= guideFactor(n, l, c);
+    // corridors: a bus net keeps to its own, other nets keep out of them (crossing is cheap)
+    if (n.band) { if (!n.band[l * N + c]) k *= 1 + W.corridor; } else if (resv && resv[l * N + c]) k *= 1 + W.reserve;
     const o = othersT(n, l, c);
     if (o > 0 && pf === Infinity) return Infinity;
     return k * (1 + W.history * hist[l][c]) * (1 + (o > 0 ? pf * o : 0));
@@ -637,6 +643,149 @@ export function autoroute(project, board = project.board, opts = {}) {
     return { x0, y0, x1, y1 };
   }
 
+  // ---- bus corridors (#136): before any detailed routing, plan where each bus runs as a whole, on
+  // a coarse map (cells of CS), so it goes through a gap it fits and the buses don't take each
+  // other's room. A bus needs width for all its tracks (its nets × the bus spacing). Biggest first:
+  // A* from its pins on one part to its pins on each other part (a tree, as a net's), where a cell
+  // with less free width round it than half the bus's costs more the less there is, a step against
+  // the layer's direction or a bend costs as for a track, and changing layer (the whole bus, a row
+  // of Vias) costs a lot. Each planned corridor is then taken out of the free width for the next.
+  // Detailed routing: the bus's first net pays more outside its corridor (and the room round its
+  // pins, to fan out; the bus's other nets follow it), other nets pay a little more inside any
+  // corridor. Experimental (opts.corridors): on toyotune_3s it helps some regions and not others.
+  function planCorridors() {
+    const CS = opts.corridorCell ?? 250_000, f = CS / pitch;
+    const cx = Math.ceil((nx - 1) / f) + 1, cy = Math.ceil((ny - 1) / f) + 1, M = cx * cy;
+    const fineOf = (c) => { const x = Math.min(nx - 1, Math.round((c % cx) * f)), y = Math.min(ny - 1, Math.round(((c / cx) | 0) * f)); return y * nx + x; };
+    const wMin = Math.min(...nets.map((m) => m.spec.width)), cMin = Math.min(...nets.map((m) => m.spec.clear));
+    // blocked: off the board, or no room for a track past existing copper (any net's)
+    const blocked = layers.map((_, l) => {
+      const b = new Uint8Array(M);
+      for (let c = 0; c < M; c++) { const fc = fineOf(c); b[c] = !g.inside[fc] || g.d1[li[l]][fc] < wMin / 2 + cMin || g.edge[fc] < wMin / 2 + edgeClear ? 1 : 0; }
+      return b;
+    });
+    // free width round each cell (its distance to the nearest blocked cell, in cells): chamfer
+    const clearOf = (b) => {
+      const d = new Float32Array(M).fill(1e9), D = SQ2;
+      for (let c = 0; c < M; c++) if (b[c]) d[c] = 0;
+      for (let y = 0; y < cy; y++) for (let x = 0; x < cx; x++) {
+        const c = y * cx + x;
+        if (x > 0) d[c] = Math.min(d[c], d[c - 1] + 1);
+        if (y > 0) { d[c] = Math.min(d[c], d[c - cx] + 1); if (x > 0) d[c] = Math.min(d[c], d[c - cx - 1] + D); if (x < cx - 1) d[c] = Math.min(d[c], d[c - cx + 1] + D); }
+      }
+      for (let y = cy - 1; y >= 0; y--) for (let x = cx - 1; x >= 0; x--) {
+        const c = y * cx + x;
+        if (x < cx - 1) d[c] = Math.min(d[c], d[c + 1] + 1);
+        if (y < cy - 1) { d[c] = Math.min(d[c], d[c + cx] + 1); if (x < cx - 1) d[c] = Math.min(d[c], d[c + cx + 1] + D); if (x > 0) d[c] = Math.min(d[c], d[c + cx - 1] + D); }
+      }
+      return d;
+    };
+    let clr = blocked.map(clearOf);
+    const S2 = L * M, gc2 = new Float32Array(S2), from2 = new Int32Array(S2), dir2 = new Int8Array(S2), seen2 = new Uint32Array(S2), closed2 = new Uint32Array(S2), tgt2 = new Uint32Array(S2);
+    let gen2 = 0;
+    const cellAt = (pt) => { const x = Math.round((pt[0] - g.x0) / CS), y = Math.round((pt[1] - g.y0) / CS); return x < 0 || y < 0 || x >= cx || y >= cy ? -1 : y * cx + x; };
+    const ptOf = (c) => [g.x0 + (c % cx) * CS, g.y0 + ((c / cx) | 0) * CS];
+    const out = [];
+    for (const bus of [...buses].sort((a, b) => b.length - a.length)) {
+      const sp = Math.max(busSpacing, ...bus.map((m) => m.spec.width + m.spec.clear));
+      const half = (bus.length * sp) / 2 / CS; // the free width it wants each side of its centre line, in cells
+      // its pins, by part: each part a group, on the layers its pads are on
+      const groups = new Map();
+      for (const m of bus) for (const isl of m.islands) for (const x of isl) {
+        if (x.kind !== 'pad') continue;
+        const key = x.bf?.componentId || x.bf?.id;
+        if (!groups.has(key)) groups.set(key, { pads: [] });
+        groups.get(key).pads.push(x.pad);
+      }
+      const gl = [...groups.values()].filter((gp) => gp.pads.length >= 2);
+      if (gl.length < 2) continue;
+      // each group's cell: the middle of its pins (the bus spreads either side of its centre line),
+      // on the layers its pads are on
+      const cellsOf = (gp) => {
+        const mx = gp.pads.reduce((a, q) => a + q.at[0], 0) / gp.pads.length, my = gp.pads.reduce((a, q) => a + q.at[1], 0) / gp.pads.length;
+        const c = cellAt([mx, my]);
+        if (c < 0) return [];
+        return layers.map((ly, l) => (gp.pads.some((pad) => pad.layers.includes('*.Cu') || pad.layers.includes(ly)) ? l * M + c : -1)).filter((x) => x >= 0);
+      };
+      const tCells = gl.map(cellsOf);
+      if (tCells.some((t) => !t.length)) continue;
+      const step = (l, c, d, pd, len) => {
+        let k = len;
+        if (d % 2) k += W.diagonal * len; else if ((d % 4 === 0 ? 0 : 1) !== pref[l]) k += W.wrongWay * len;
+        if (pd >= 0 && pd !== d) { const t = Math.min((d - pd + 8) % 8, (pd - d + 8) % 8); if (t === 1) k += W.bend45 * 0.5; else if (t === 2) k += W.bend90 * 0.5; else return Infinity; }
+        const lack = Math.max(0, half - clr[l][c]);
+        return k * (1 + 6 * lack / Math.max(1, half));
+      };
+      const inTree = new Set([0]);
+      let sources = tCells[0].slice();
+      const path = [];
+      while (inTree.size < gl.length) {
+        gen2++;
+        const owner = new Map();
+        gl.forEach((_, k) => { if (!inTree.has(k)) for (const s2 of tCells[k]) { tgt2[s2] = gen2; owner.set(s2, k); } });
+        let tx0 = Infinity, ty0 = Infinity, tx1 = -Infinity, ty1 = -Infinity;
+        for (const s2 of owner.keys()) { const c = s2 % M, x = c % cx, y = (c / cx) | 0; tx0 = Math.min(tx0, x); tx1 = Math.max(tx1, x); ty0 = Math.min(ty0, y); ty1 = Math.max(ty1, y); }
+        const h = (s2) => { const c = s2 % M, x = c % cx, y = (c / cx) | 0; const dx = x < tx0 ? tx0 - x : x > tx1 ? x - tx1 : 0, dy = y < ty0 ? ty0 - y : y > ty1 ? y - ty1 : 0; return Math.max(dx, dy) + (SQ2 - 1) * Math.min(dx, dy); };
+        const heap = new Heap();
+        for (const s2 of sources) { seen2[s2] = gen2; gc2[s2] = 0; from2[s2] = -1; dir2[s2] = -1; heap.push(h(s2), s2); }
+        let end = -1;
+        while (heap.n) {
+          const s2 = heap.pop();
+          if (closed2[s2] === gen2) continue;
+          closed2[s2] = gen2;
+          if (tgt2[s2] === gen2) { end = s2; break; }
+          const l = (s2 / M) | 0, c = s2 % M, x = c % cx, y = (c / cx) | 0;
+          for (let d = 0; d < 8; d++) {
+            const xx = x + DX[d], yy = y + DY[d];
+            if (xx < 0 || yy < 0 || xx >= cx || yy >= cy) continue;
+            const cc = yy * cx + xx, ss = l * M + cc;
+            if (closed2[ss] === gen2) continue;
+            const k = step(l, cc, d, dir2[s2], d % 2 ? SQ2 : 1);
+            if (k === Infinity) continue;
+            const ng = gc2[s2] + k;
+            if (seen2[ss] !== gen2 || ng < gc2[ss]) { seen2[ss] = gen2; gc2[ss] = ng; from2[ss] = s2; dir2[ss] = d; heap.push(ng + h(ss), ss); }
+          }
+          // the whole bus to the other layer: a row of Vias, so dear, and room for it on both
+          for (let k2 = 0; k2 < L; k2++) {
+            if (k2 === l) continue;
+            const ss = k2 * M + c;
+            if (closed2[ss] === gen2) continue;
+            const ng = gc2[s2] + (W.via * bus.length * pitch) / CS * (1 + 6 * Math.max(0, half - Math.min(clr[l][c], clr[k2][c])) / Math.max(1, half));
+            if (seen2[ss] !== gen2 || ng < gc2[ss]) { seen2[ss] = gen2; gc2[ss] = ng; from2[ss] = s2; dir2[ss] = -1; heap.push(ng + h(ss), ss); }
+          }
+        }
+        if (end < 0) break;
+        const seg = [];
+        for (let s2 = end; s2 >= 0; s2 = from2[s2]) seg.push(s2);
+        path.push(...seg);
+        inTree.add(owner.get(end));
+        sources = sources.concat(seg, tCells[owner.get(end)]);
+      }
+      if (!path.length) continue;
+      // the corridor on the fine lattice: within half the bus's width of its centre line, and
+      // round its own pins (to fan out); and taken out of the free width for the next bus
+      const band = new Uint8Array(L * N), R = half * CS + sp, Rf = opts.fanout ?? 1_500_000; // a spacing's slack each side
+      const disc = (l, pt, r) => {
+        const ix0 = Math.max(0, Math.floor((pt[0] - r - g.x0) / pitch)), ix1 = Math.min(nx - 1, Math.ceil((pt[0] + r - g.x0) / pitch));
+        const iy0 = Math.max(0, Math.floor((pt[1] - r - g.y0) / pitch)), iy1 = Math.min(ny - 1, Math.ceil((pt[1] + r - g.y0) / pitch));
+        for (let iy = iy0; iy <= iy1; iy++) for (let ix = ix0; ix <= ix1; ix++) if ((g.x0 + ix * pitch - pt[0]) ** 2 + (g.y0 + iy * pitch - pt[1]) ** 2 <= r * r) band[l * N + iy * nx + ix] = 1;
+      };
+      for (const s2 of path) disc((s2 / M) | 0, ptOf(s2 % M), R + pitch);
+      for (const gp of gl) for (const pad of gp.pads) for (let l = 0; l < L; l++) if (pad.layers.includes('*.Cu') || pad.layers.includes(layers[l])) disc(l, pad.at, Rf);
+      for (let i = 0; i < L * N; i++) if (band[i] && resv[i] < 255) resv[i]++;
+      if (bus[0]) bus[0].band = band; // the bus's first net keeps to it; the rest follow that one
+      for (const s2 of path) {
+        const l = (s2 / M) | 0, c = s2 % M, x = c % cx, y = (c / cx) | 0, r = Math.ceil(half);
+        for (let yy = Math.max(0, y - r); yy <= Math.min(cy - 1, y + r); yy++) for (let xx = Math.max(0, x - r); xx <= Math.min(cx - 1, x + r); xx++) if ((xx - x) ** 2 + (yy - y) ** 2 <= half * half) blocked[l][yy * cx + xx] = 1;
+      }
+      clr = blocked.map(clearOf);
+      out.push({ nets: bus.map((m) => m.name), width: Math.round(2 * R), path: path.map((s2) => [...ptOf(s2 % M), layers[(s2 / M) | 0]]) });
+    }
+    // a net's own pins are never "in someone else's corridor" for it: its band keeps the reservation off
+    log(`planned ${out.length} bus corridor${out.length === 1 ? '' : 's'}`);
+    return out;
+  }
+
   // ---- negotiated congestion: route everything, then re-route the Nets that crowd each other
   const timeLimit = opts.timeLimit ?? 30_000, passes = opts.passes ?? 12;
   const maxNodes = opts.maxNodes ?? Math.round(400_000 * (152_400 / pitch) ** 2);
@@ -646,6 +795,8 @@ export function autoroute(project, board = project.board, opts = {}) {
   const units = [...buses, ...nets.filter((n) => !n.bus).sort((a, b) => span(a) - span(b)).map((n) => [n])];
   const log = opts.log || (() => {});
   if (buses.length) log(`buses: ${buses.map((b) => `${b.length} (${b[0].name}…${b[b.length - 1].name})`).join(', ')}`);
+  const resv = !opts.corridors || !buses.length ? null : new Uint8Array(L * N);
+  const corridors = resv ? planCorridors() : [];
   let pass = 0, best = Infinity;
   for (; pass < passes; pass++) {
     // every Net again (those not in the way can move aside too), the crowded ones first
@@ -774,7 +925,7 @@ export function autoroute(project, board = project.board, opts = {}) {
         const isCorner = atStart ? !atS : !atE, isVia = atStart ? startVia : endVia;
         if (isCorner) {
           const v = atStart ? meet(pts[k - 1], a, a2, b2) : meet(a2, b2, b, pts[k + 2]);
-          if (v) out.push({ part: [R(v)] });
+          if (onBoard(v)) out.push({ part: [R(v)] });
           return out;
         }
         if (isVia) {
@@ -788,7 +939,7 @@ export function autoroute(project, board = project.board, opts = {}) {
           } else {
             const nn = atStart ? op[ni - 1] : op[ni + 1];
             const c = meet(nn, f2, via, [via[0] + dir[0], via[1] + dir[1]]);
-            if (c) { np2 = op.slice(); np2[ni] = R(c); np2[vi] = via; }
+            if (onBoard(c)) { np2 = op.slice(); np2[ni] = R(c); np2[vi] = via; }
           }
           if (np2) out.push({ part: [via], other: { run: o, pts: np2 }, via: { v: p.vias[atStart ? ri - 1 : ri], at: via } });
         }
@@ -956,6 +1107,8 @@ export function autoroute(project, board = project.board, opts = {}) {
     }
     log(`staggered ${slid} vias`);
   }
+  // a re-made corner must be on the board (nearly parallel lines meet far off it)
+  const onBoard = (q) => q && q[0] >= g.x0 && q[1] >= g.y0 && q[0] <= g.x0 + (nx - 1) * pitch && q[1] <= g.y0 + (ny - 1) * pitch;
   const unit = (p, q) => { const dx = q[0] - p[0], dy = q[1] - p[1], L = Math.hypot(dx, dy); return L ? [dx / L, dy / L] : null; };
   // a run's end at a moved Via: slid along its own end segment, or that segment moved alongside
   // (parallel, through the Via) with its other corner re-made; null where it can't
@@ -971,7 +1124,7 @@ export function autoroute(project, board = project.board, opts = {}) {
     }
     const g2 = atEnd ? q[f - 1] : q[f + 1];
     const c = meet(g2, q[f], at, [at[0] + dir[0], at[1] + dir[1]]);
-    if (!c) return null;
+    if (!onBoard(c)) return null;
     q[f] = c.map(Math.round); q[e] = at;
     return q;
   }
@@ -1025,7 +1178,7 @@ export function autoroute(project, board = project.board, opts = {}) {
     if (n.failed) out.failed.push({ net: n.name, reason: n.failed, partial: n.copper.tracks.length > 0 });
     else out.routed.push(n.name);
   }
-  Object.assign(out.stats, { buses: buses.map((b) => b.map((n) => n.name)), pitch, layers, ms: Math.round(now() - t0), tracks: out.tracks.length, vias: out.vias.length });
+  Object.assign(out.stats, { buses: busOrder.map((b) => b.map((n) => n.name)), corridors, pitch, layers, ms: Math.round(now() - t0), tracks: out.tracks.length, vias: out.vias.length });
   return out;
 }
 
