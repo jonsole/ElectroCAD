@@ -8,7 +8,7 @@ import { h, icon, button, popupMenu } from '../ui/dom.js';
 import { isInline, librarySource, connectStatus } from '../core/parts.js';
 import { SYMBOL_KINDS, generateSymbol } from '../core/symgen.js';
 import { addLibrarySymbol, addLibraryFootprint } from '../core/library.js';
-import { BUILTIN_LIBRARY } from '../library/starter.js';
+import { isBuiltinLibrary } from '../library/starter.js';
 import { FOOTPRINT_GROUPS, footprintGroup } from '../library/footprints.js';
 import { openUpdates, updateCount } from './updates.js';
 
@@ -106,7 +106,7 @@ export class LibraryBrowser {
 
   /** A Library and (expanded, or matching a search) its Parts, Symbols and Footprints. */
   libRow(lib, used, q) {
-    const lt = this.lt, ro = lib === BUILTIN_LIBRARY;
+    const lt = this.lt, ro = isBuiltinLibrary(lib);
     const key = `lib:${lib.id}`;
     const isOpen = this.open.has(key) || !!q;
     const current = lt.libId === lib.id;
@@ -126,7 +126,7 @@ export class LibraryBrowser {
   }
 
   kindGroup(lib, kind, title, q) {
-    const lt = this.lt, ro = lib === BUILTIN_LIBRARY;
+    const lt = this.lt, ro = isBuiltinLibrary(lib);
     const table = { part: lib.parts, symbol: lib.symbols, footprint: lib.footprints }[kind] || {};
     const items = Object.entries(table).filter(([, x]) => !isInline(x)).sort((a, b) => a[1].name.localeCompare(b[1].name, undefined, { numeric: true }));
     const shown = q ? items.filter(([, x]) => `${x.name} ${x.keywords || ''}`.toLowerCase().includes(q)) : items;
@@ -171,7 +171,7 @@ export class LibraryBrowser {
   }
 
   itemRow(lib, kind, id, x, { from = null, label = null, extra = null } = {}) {
-    const lt = this.lt, ro = lib === BUILTIN_LIBRARY;
+    const lt = this.lt, ro = isBuiltinLibrary(lib);
     return h('div', { class: 'lb-row lb-item' + (this.isShown(lib, kind, id) && (!from || lt.from === from) ? ' on' : ''), role: 'treeitem', dataset: { [kind]: id }, title: `Open ${x.name}`,
       onClick: () => { lt.openLibrary(lib.id); lt.openItem(kind, id, { from }); },
       onContextmenu: (e) => { e.preventDefault(); if (!ro) popupMenu([{ label: 'Rename…', icon: 'pencil', onClick: () => { lt.openLibrary(lib.id); lt.renameItem(kind, id); } }, { label: 'Delete…', icon: 'trash', onClick: () => { lt.openLibrary(lib.id); lt.deleteItem(kind, id); } }], { x: e.clientX, y: e.clientY }); } },
@@ -186,7 +186,7 @@ export class LibraryBrowser {
     const isOpen = this.open.has(key);
     const head = h('div', { class: 'lb-row lb-item lb-part' + (this.isShown(lib, 'part', id) ? ' on' : ''), role: 'treeitem', 'aria-expanded': String(isOpen), dataset: { part: id }, title: `Open ${p.name}`,
       onClick: () => { this.open.add(key); lt.openLibrary(lib.id); lt.openItem('part', id); },
-      onContextmenu: (e) => { e.preventDefault(); if (lib !== BUILTIN_LIBRARY) popupMenu([{ label: 'Rename…', icon: 'pencil', onClick: () => { lt.openLibrary(lib.id); lt.renameItem('part', id); } }, { label: 'Delete…', icon: 'trash', onClick: () => { lt.openLibrary(lib.id); lt.deleteItem('part', id); } }], { x: e.clientX, y: e.clientY }); } },
+      onContextmenu: (e) => { e.preventDefault(); if (!isBuiltinLibrary(lib)) popupMenu([{ label: 'Rename…', icon: 'pencil', onClick: () => { lt.openLibrary(lib.id); lt.renameItem('part', id); } }, { label: 'Delete…', icon: 'trash', onClick: () => { lt.openLibrary(lib.id); lt.deleteItem('part', id); } }], { x: e.clientX, y: e.clientY }); } },
       h('button', { class: 'lb-caret', type: 'button', 'aria-label': isOpen ? 'Collapse' : 'Expand', dataset: { tkey: key }, onClick: (e) => { e.stopPropagation(); this.toggle(key); } }, isOpen ? '▾' : '▸'),
       icon('parts', 14), h('span', { class: 'lb-name' }, p.name), p.units.length > 1 ? h('span', { class: 'lb-count' }, `×${p.units.length}`) : null);
     if (!isOpen) return head;

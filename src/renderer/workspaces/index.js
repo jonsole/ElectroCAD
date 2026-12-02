@@ -10,6 +10,7 @@ import { LibraryTab } from '../libedit/library.js';
 import { openPrintDialog } from '../print/dialog.js';
 import { GerberPanel } from '../gerber/panel.js';
 import { addResizer } from '../ui/resizer.js';
+import { isBuiltinLibrary } from '../library/starter.js';
 
 
 function schematic(app) {
@@ -149,7 +150,7 @@ function library(app) {
   addResizer(browser, { side: 'left', key: 'library-browser', min: 220, max: 520 });
   // the Library to show: one this Project uses (its own, e.g. an import's, before Built-in), else
   // the one open before, else the first of the user's
-  const used = (app.project?.libraries || []).filter((id) => id !== 'builtin' && app.libraries.some((l) => l.id === id));
+  const used = (app.project?.libraries || []).filter((id) => !isBuiltinLibrary(id) && app.libraries.some((l) => l.id === id));
   if (used.length && !used.includes(lt.libId)) lt.libId = used.at(-1);
   if (!lt.libId || !lt.lib) lt.libId = app.libraries[0]?.id || 'builtin';
   lt.setMode();
