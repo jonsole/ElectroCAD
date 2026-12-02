@@ -7,8 +7,9 @@ import { h, button, popupMenu, toast } from '../ui/dom.js';
 import { ContextStrip, stripLabel, stripSep, stripButton } from '../ui/contextStrip.js';
 import { History } from '../core/history.js';
 import { PART_CATEGORIES, unitName, addLibraryFootprint } from '../core/library.js';
-import { librarySource, unitView, connectStatus, partMakeupProblems, autoConnect, pinText, variantName } from '../core/parts.js';
+import { librarySource, unitView, connectStatus, partMakeupProblems, autoConnect, pinText, variantName, partPins } from '../core/parts.js';
 import { unitThumbnail, drawFootprintPreview } from '../schematic/render.js';
+import { openFootprintPicker } from './fppicker.js';
 
 export class PartPage {
   constructor(app, host) {
@@ -115,7 +116,7 @@ export class PartPage {
         h('div', { class: 'pp-cards' }, ...d.units.map((u, i) => this.unitCard(u, i, C)), d.units.length ? null : h('div', { class: 'pp-none' }, 'No units yet.'))),
       h('section', { class: 'pp-section' },
         h('div', { class: 'pp-title' }, h('h3', {}, 'Footprints'), h('span', { class: 'pp-sub' }, 'Each variant joins the pins to its pads; a Component chooses one · drag to reorder (the first is the default)'),
-          ro ? null : button({ label: 'Add footprint', icon: 'plus', cls: 'btn-outline btn-xs', onClick: (e) => this.addFootprintMenu(e.currentTarget) })),
+          ro ? null : button({ label: 'Add footprint', icon: 'plus', cls: 'btn-outline btn-xs', onClick: () => this.addFootprintMenu() })),
         h('div', { class: 'pp-cards' }, ...d.footprints.map((v, i) => this.variantCard(v, i)), d.footprints.length ? null : h('div', { class: 'pp-none' }, 'No footprints yet.'))),
       problems.length
         ? h('section', { class: 'pp-problems lib-problems', role: 'status' }, h('b', {}, 'To finish this part:'), h('ul', {}, ...problems.map((x) => h('li', {}, x))))
@@ -352,14 +353,14 @@ export class PartPage {
 
   // ---------------------------------------------------------------- Footprints
 
-  addFootprintMenu(anchor) {
-    const fps = Object.entries(this.lib.footprints || {}).sort((a, b) => a[1].name.localeCompare(b[1].name));
-    popupMenu([
-      { label: 'From the built-in footprints…', icon: 'search', onClick: () => this.host.pickFootprint(anchor, (fp) => this.addVariant(addLibraryFootprint(this.lib, fp))) },
-      { label: 'New footprint', icon: 'plus', onClick: () => { const id = this.host.newFootprint(); if (id) this.addVariant(id); } },
-      ...(fps.length ? ['sep'] : []),
-      ...fps.map(([id, f]) => ({ label: `${f.name} (${f.pads.length} pads)`, onClick: () => this.addVariant(id) })),
-    ], anchor);
+  /** Add footprint: the picker (#118), showing the footprints with as many pads as the Part has pins. */
+  addFootprintMenu() {
+    const n = partPins(this.src, this.draft).length;
+    openFootprintPicker(this.host, {
+      lib: this.lib, pins: n || null, title: `Add a footprint to ${this.draft.name}`,
+      onPick: (l, id, fp) => this.addVariant(l === this.lib ? id : addLibraryFootprint(this.lib, fp)),
+      onNew: () => { const id = this.host.newFootprint(); if (id) this.addVariant(id); },
+    });
   }
 
   /** A new variant on Footprint `fpId` of the Library, connected like the first variant, else by name. */

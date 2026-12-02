@@ -84,10 +84,22 @@ check('drag-unit', page.draft.units.map((u) => u.name).join() === 'C,A,B', page.
 act(page.el.querySelector('.pp-card[data-unit="C"]'), 'Delete');
 check('removed-c', page.draft.units.map((u) => u.name).join() === 'A,B');
 // a footprint: SOIC-8 from the built-in ones; then connect the pins in order
-[...page.el.querySelectorAll('button')].find((b) => b.textContent === 'Add footprint').click();
-await menu('From the built-in footprints');
-const pop = document.querySelector('.fp-search-pop'); const q = pop.querySelector('input'); q.value = 'SOIC-8_'; q.dispatchEvent(new Event('input'));
-pop.querySelector('.menu-item').click(); await tick();
+// Add footprint: the picker (#118) shows only footprints with as many pads as the Part has pins (6)
+[...page.el.querySelectorAll('button')].find((b) => b.textContent === 'Add footprint').click(); await tick();
+const picker = document.querySelector('.fp-picker');
+const rows = () => [...picker.querySelectorAll('.lb-item[data-footprint]')];
+const filterBox = picker.querySelector('.fpp-filter input');
+check('picker', !!picker && filterBox?.checked && /Same pin count \(6\)/.test(picker.querySelector('.fpp-filter').textContent));
+check('picker-filtered', rows().length > 0 && rows().every((r) => r.querySelector('.lb-count').textContent === '6') && rows().some((r) => /^SOT-23-6/.test(r.title)), rows().map((r) => r.title).slice(0, 8));
+// SOIC-8 has 8 pads: searching for it finds nothing until the filter is off
+const q = picker.querySelector('input[type=search]'); q.value = 'SOIC-8_'; q.dispatchEvent(new Event('input'));
+check('picker-none', rows().length === 0 && /No footprint has 6 pads/.test(picker.textContent));
+[...picker.querySelectorAll('button')].find((b) => b.textContent === 'Show all').click();
+check('picker-all', rows().length === 1 && /^SOIC-8_/.test(rows()[0].title), rows().map((r) => r.title));
+rows()[0].click();
+check('picker-preview', /SOIC-8_/.test(picker.querySelector('.fpp-info').textContent) && /8 pads/.test(picker.querySelector('.fpp-info').textContent));
+rows()[0].dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); await tick();
+check('picker-closed', !document.querySelector('.fp-picker'));
 check('variant', page.draft.footprints.length === 1 && page.draft.footprints[0].name === 'SOIC-8' && Object.values(lib.footprints).some((f) => /^SOIC-8/.test(f.name)), page.draft.footprints);
 act(page.el.querySelector('.pp-card[data-variant]'), 'Connect');
 check('auto-order', await menu('pins in order'));

@@ -14,8 +14,9 @@ const answer = async (text) => { await tick(); const m = [...document.querySelec
 const lt = app.libraryTab;
 const made = lt.createLibrary(); await answer('Models'); await made;
 lt.pickFootprint(document.body, (fp) => lt.addFootprint(fp));
-const pop = document.querySelector('.fp-search-pop'); const q = pop.querySelector('input'); q.value = 'SOIC-8_'; q.dispatchEvent(new Event('input'));
-pop.querySelector('.menu-item').click(); await tick();
+await tick();
+const pk = document.querySelector('.fp-picker'); const q = pk.querySelector('input[type=search]'); q.value = 'SOIC-8_'; q.dispatchEvent(new Event('input'));
+pk.querySelector('.lb-item[data-footprint]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); await tick();
 const fe = lt.fpe;
 check('opened', app.libMode === 'footprint' && fe.draft?.name.startsWith('SOIC-8_'), fe.draft?.name);
 document.querySelector('[data-ws="library"] .lib-mode-bar .segmented button[data-id="3d"]').click();

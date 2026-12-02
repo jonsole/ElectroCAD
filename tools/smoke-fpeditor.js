@@ -73,8 +73,11 @@ const clickG = (x, y) => {
 se.setTool('pin'); clickG(-6, 0); clickG(6, 0);
 check('pins', se.draft.pins.map((p) => p.name).join() === '1,2');
 lt.openItem('part', 'two-pin');
-[...page.el.querySelectorAll('button')].find((x) => x.textContent === 'Add footprint').click();
-check('menu-has-user-fp', await menu('Smoke_2pad'));
+[...page.el.querySelectorAll('button')].find((x) => x.textContent === 'Add footprint').click(); await tick();
+// the picker lists this Library's footprint first (it has 2 pads, as the Part has 2 pins)
+const own = [...document.querySelectorAll('.fp-picker .lb-item[data-footprint]')].find((r) => r.title === 'Smoke_2pad');
+check('menu-has-user-fp', !!own);
+own?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); await tick();
 check('connected', /2 \/ 2 pins connected/.test(page.el.querySelector('.pp-card[data-variant]')?.textContent || ''), page.el.querySelector('.pp-card[data-variant]')?.textContent);
 await lt.flush();
 localStorage.setItem('smoke.fp', lib.id);

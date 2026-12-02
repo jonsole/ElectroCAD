@@ -1047,3 +1047,17 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .lib-tab-name { overflow: hidden; text-overflow: ellipsis; }
 .lib-tab-x { border: 0; background: none; color: var(--muted); font-size: 15px; line-height: 1; padding: 0 2px; border-radius: 4px; cursor: pointer; }
 .lib-tab-x:hover { color: var(--text); background: var(--panel-3); }
+
+/* the footprint picker (#118): a search, the pin filter, a tree like the library browser, a preview */
+.fp-picker .fpp-top { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; }
+.fp-picker .fpp-top .input { flex: 1; }
+.fp-picker .fpp-filter { display: flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 13px; cursor: pointer; }
+.fp-picker .fpp-main { display: flex; gap: 12px; height: min(58vh, 520px); }
+.fp-picker .fpp-tree { flex: 1; min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+.fp-picker .fpp-side { width: 300px; flex: none; display: flex; flex-direction: column; gap: 8px; }
+.fp-picker .fpp-canvas { width: 300px; height: 220px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); }
+.fp-picker .fpp-info { font-size: 13px; overflow-wrap: anywhere; }
+.fp-picker .fpp-none { padding: 16px; color: var(--muted); font-size: 13px; }
+.fp-picker .fpp-gap { flex: 1; }
+.fp-picker .modal-actions { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+@media (max-width: 720px) { .fp-picker .fpp-main { flex-direction: column; height: auto; } .fp-picker .fpp-tree { height: 50vh; } .fp-picker .fpp-side { width: auto; } }

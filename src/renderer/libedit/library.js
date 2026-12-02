@@ -10,7 +10,7 @@ import { platform } from '../platform.js';
 import { importEagleLbr } from '../io/eagle/lbr.js';
 import { isInline, bindLibrary } from '../core/parts.js';
 import { BUILTIN_LIBRARY } from '../library/starter.js';
-import { allFootprints } from '../library/footprints.js';
+import { openFootprintPicker } from './fppicker.js';
 import { PartPage } from './partpage.js';
 import { SymbolEditor } from './symeditor.js';
 import { FootprintEditor } from './fpeditor.js';
@@ -270,31 +270,9 @@ export class LibraryTab {
   }
 
   /** Pick a built-in Footprint from a search (for a Part page's Add footprint). */
-  pickFootprint(anchor, pick) {
-    document.querySelectorAll('.fp-search-pop').forEach((x) => x.remove());
-    const all = this._allFp ||= allFootprints();
-    const input = h('input', { class: 'input', type: 'search', placeholder: 'Search footprints, e.g. SOIC-8 or 2x05', 'aria-label': 'Search footprints', spellcheck: false });
-    const list = h('div', { class: 'fp-search-list', role: 'listbox' });
-    const pop = h('div', { class: 'fp-search-pop menu' }, input, list);
-    const close = () => { pop.remove(); document.removeEventListener('pointerdown', outside, true); };
-    const outside = (e) => { if (!pop.contains(e.target)) close(); };
-    const render = () => {
-      const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
-      const found = all.filter((f) => words.every((w) => f.name.toLowerCase().includes(w))).slice(0, 80);
-      list.replaceChildren(...found.map((f) => {
-        const b = h('button', { class: 'menu-item', type: 'button', role: 'option' }, h('span', { class: 'menu-label' }, f.name));
-        b.addEventListener('click', () => { close(); pick(structuredClone(f)); });
-        return b;
-      }), found.length ? '' : h('div', { class: 'side-empty' }, 'No footprints match.'));
-    };
-    input.addEventListener('input', render);
-    input.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape') close(); if (e.key === 'Enter') list.querySelector('.menu-item')?.click(); });
-    document.body.append(pop);
-    const r = anchor.getBoundingClientRect();
-    Object.assign(pop.style, { left: `${Math.max(8, Math.min(r.left, window.innerWidth - 340))}px`, top: `${Math.max(8, Math.min(r.bottom + 4, window.innerHeight - 340))}px` });
-    render();
-    input.focus();
-    setTimeout(() => document.addEventListener('pointerdown', outside, true));
+  /** Pick a footprint (from the built-in ones first, or your Libraries) in the footprint picker (#118); `pick` gets a copy. */
+  pickFootprint(_anchor, pick) {
+    openFootprintPicker(this, { lib: BUILTIN_LIBRARY, title: 'Add a footprint', onPick: (_lib, _id, fp) => pick(structuredClone(fp)) });
   }
 
   /** Copy a Part (with its Symbols and Footprints) into one of the user's Libraries, and open it there. */
