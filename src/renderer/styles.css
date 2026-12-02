@@ -1122,6 +1122,8 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .ai-chip.running summary, .ai-chip.waiting summary { color: var(--accent); }
 .ai-chip-io { padding: 0 calc(8px * var(--d)) calc(6px * var(--d)); }
 .ai-chip-io pre { margin: 0; max-height: 180px; overflow: auto; font-size: 11px; background: var(--panel-3); border-radius: 4px; padding: calc(4px * var(--d)) calc(6px * var(--d)); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ai-tool-pic { display: block; max-width: 100%; border-radius: 6px; border: 1px solid var(--border); cursor: zoom-in; margin-bottom: calc(4px * var(--d)); }
+.ai-pic-full { display: block; max-width: 100%; height: auto; margin: 0 auto; border-radius: 6px; }
 .ai-io-h { color: var(--muted); margin: calc(4px * var(--d)) 0 calc(2px * var(--d)); font-size: 10px; text-transform: uppercase; letter-spacing: .04em; }
 .ai-cards { display: flex; flex-direction: column; gap: calc(4px * var(--d)); margin-bottom: calc(6px * var(--d)); }
 .ai-card { display: flex; align-items: center; gap: calc(6px * var(--d)); flex-wrap: wrap; padding: calc(6px * var(--d)) calc(8px * var(--d)); border: 1px solid var(--accent); border-radius: 8px; background: var(--accent-soft); font-size: 12px; }

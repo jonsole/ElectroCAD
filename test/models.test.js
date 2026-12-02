@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { allFootprints } from '../src/renderer/library/footprints.js';
 import { fitFamilies, generatedModel, modelMesh, meshBounds, checkModel, shapeMesh, toShapesModel, newShape, leadPath, GENERATORS3D, modelShapes, triangulate, footprintBoardMesh, leadSection, filletPath, padOutline, silkMesh } from '../src/renderer/library/models.js';
+import { BUILTIN_LIBRARIES } from '../src/renderer/library/starter.js';
 import { newProject, addFootprint, serialize, deserialize } from '../src/renderer/core/project.js';
 
 const MM = 1e6;
@@ -277,4 +278,14 @@ test('the 3D board draws each pad in its true shape', () => {
   const top = (i) => { const p = parts.find((q) => q.key === `pad:${i}`); const b = meshBounds([p]); return { w: b.max[0] - b.min[0], tris: p.positions.length / 9 }; };
   assert.ok(Math.abs(top(0).w - 1.6) < 1e-6 && top(0).tris === 12, 'pin 1: a square slab');
   assert.ok(Math.abs(top(1).w - 1.6) < 1e-3 && top(1).tris > 60, 'pin 2: a round one');
+});
+
+test('no built-in model hides a lead in its body or sits on a bare pad (#147)', () => {
+  const bad = [];
+  for (const l of BUILTIN_LIBRARIES) for (const f of Object.values(l.footprints || {})) {
+    if (!f.model) continue;
+    const pr = checkModel(f, f.model).filter((p) => /hidden inside|under .*no lead/.test(p.text));
+    if (pr.length) bad.push(`${f.name}: ${pr.map((p) => p.text).join('; ')}`);
+  }
+  assert.deepEqual(bad, []);
 });

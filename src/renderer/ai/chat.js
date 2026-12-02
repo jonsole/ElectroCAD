@@ -31,7 +31,8 @@ How to work:
 - The board follows the schematic only when updated: after changing the schematic, run update_board before placing footprints or running DRC.
 - Copper: get_pads gives pad positions and nets; add_track runs from pad to pad through the points you give (45° or 90° corners), add_via changes layer, add_zone pours a plane (e.g. GND on the bottom), list_copper and delete_copper find and remove them. For many nets, autoroute routes them for you; hand-route the critical ones (decoupling, power) first. Run run_drc after routing and fix what it finds.
 - A footprint no library has: make it from the datasheet's land pattern with create_footprint, then give it to a part.
-- 3D models: a footprint you make gets a generated model; check it with get_footprint_model and, from the datasheet's package drawing, change its numbers or build it from shapes with set_footprint_model (body, leads onto their pads, pin-1 mark, lens…). Then update_from_library so placed components show it.
+- To fix a footprint (a pad in the wrong place, a body or courtyard that doesn't match the part), change it in place: get_footprint, then edit_pads and set_footprint_outline. Fix the footprint to match the datasheet rather than bending the 3D model to fit a wrong footprint. A built-in one is copied first (create_footprint kind copy).
+- 3D models: a footprint you make gets a generated model; check it with get_footprint_model and, from the datasheet's package drawing, change its numbers or build it from shapes with set_footprint_model (body, leads onto their pads, pin-1 mark, lens…). Look at what you built with render_footprint_model (xray shows leads inside a body) and fix what's wrong before you say it's done. Then update_from_library so placed components show it.
 - Keep replies short and plain: say what you found or what you changed, with references and values. Don't repeat the summary back.
 - If you have web tools (web_search and web_fetch, or fetch_page), use them for facts you need, such as a part's pinout, package or ratings from its datasheet. Say where the numbers came from.
 - You can't order parts, send files to a manufacturer or change the user's settings.`;
@@ -69,11 +70,27 @@ export function scopeFor(app) {
     autoroute: async (project, fills, opts) => (await import('../board/autorouteRun.js')).runAutoroute(project, fills, opts).done,
     workspace: () => app.active?.id || null,
     // the open Footprint editor shows what the AI changed (and won't write its old copy back)
+    // pictures of a footprint's 3D model (render_footprint_model), drawn offscreen
+    renderModel: async (fp, opts) => (await import('../view/render3d.js')).renderFootprint(fp, opts),
     saveLibrary: async (lib) => { await app.saveLibrary(lib); app.libraryTab?.fpe?.syncFromLibrary?.(lib); app.libraryTab?.refresh?.(); },
     history: { top: () => app.history.undoStack.at(-1)?.label || null, undo: () => app.history.undo() },
     ui: app.aiUi || null,
   };
   return { ctx, tools: AGENT_TOOLS, summary: () => projectSummary(ctx), history: historyFor(app) };
+}
+
+/**
+ * An assistant message without its thinking blocks. Anthropic signs each one for the conversation it
+ * was made in (the system prompt, the tools, the messages before it), so one from a saved chat is
+ * refused once anything there differs: a newer app with more tools, a picture left out of the saved
+ * copy. Earlier turns don't need them. A message with nothing else left sends its content instead.
+ */
+function withoutThinking(m) {
+  const raw = m.role === 'assistant' && m.raw?.anthropic;
+  if (!Array.isArray(raw) || !raw.some((b) => b.type === 'thinking' || b.type === 'redacted_thinking')) return m;
+  const rest = raw.filter((b) => b.type !== 'thinking' && b.type !== 'redacted_thinking');
+  const { raw: _r, ...plain } = m; void _r;
+  return rest.length ? { ...m, raw: { ...m.raw, anthropic: rest } } : plain;
 }
 
 export class ChatSession {
@@ -105,7 +122,7 @@ export class ChatSession {
   /** Carry on a saved chat (history.js): its conversation, and its turns to show (they can't be undone). */
   load(chat) {
     this.reset();
-    this.messages = structuredClone(chat.messages || []);
+    this.messages = structuredClone(chat.messages || []).map(withoutThinking);
     this.turns = structuredClone(chat.turns || []).map((t) => (t.kind === 'reply' ? { ...t, cards: [], done: true, edits: 0, restored: true } : t));
   }
 
@@ -217,10 +234,14 @@ export class ChatSession {
     reply.chips.push(chip);
     this.emit({ type: 'chip', reply, chip });
     const finish = (ok, payload, extra = {}) => {
+      // a result's pictures (render_footprint_model) travel beside its text, not inside the JSON
+      let images = null;
+      if (payload && typeof payload === 'object' && Array.isArray(payload.images)) ({ images, ...payload } = payload);
       chip.status = ok ? 'ok' : extra.skipped ? 'skipped' : 'error';
       chip.result = payload;
+      if (images?.length) chip.images = images;
       this.emit({ type: 'chip', reply, chip });
-      return { id: call.id, name: call.name, content: typeof payload === 'string' ? payload : JSON.stringify(payload), isError: !ok };
+      return { id: call.id, name: call.name, content: typeof payload === 'string' ? payload : JSON.stringify(payload), ...(images?.length ? { images } : {}), isError: !ok };
     };
     if (call.inputError) return finish(false, call.inputError);
     if (!tool) return finish(false, `There's no tool called "${call.name}".`);

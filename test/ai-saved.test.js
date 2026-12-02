@@ -69,6 +69,25 @@ test('a chat is saved as plain data without pictures, and carried on where it le
   assert.equal(chatTitle([{ kind: 'user', text: 'x'.repeat(80) }]).length, 58);
 });
 
+test('a saved chat carried on drops its old thinking blocks (their signatures fit only the conversation they were made in)', async () => {
+  const { scope } = setup();
+  const raw = [{ type: 'thinking', thinking: 'Look it up.', signature: 'sig-1' }, { type: 'redacted_thinking', data: 'xx' }, { type: 'text', text: 'R1 is 10k.' }];
+  const rec = { id: 'c2', turns: [{ kind: 'user', text: 'What is R1?' }, { kind: 'reply', text: 'R1 is 10k.', chips: [] }], messages: [
+    { role: 'user', content: [{ type: 'text', text: 'What is R1?' }] },
+    { role: 'assistant', content: [{ type: 'text', text: 'R1 is 10k.' }], raw: { anthropic: raw } },
+    { role: 'assistant', content: [{ type: 'text', text: 'Only thought.' }], raw: { anthropic: [{ type: 'thinking', thinking: 'hm', signature: 'sig-2' }] } },
+  ] };
+  const p = scripted([say('Still 10k.')]);
+  const later = new ChatSession(() => scope, async () => p);
+  later.load(structuredClone(rec));
+  await later.send('And now?');
+  const sent = p.seen[0];
+  assert.deepEqual(sent[1].raw.anthropic, [{ type: 'text', text: 'R1 is 10k.' }]);
+  assert.equal(sent[2].raw, undefined, 'nothing left of the raw blocks: its content goes instead');
+  assert.ok(!JSON.stringify(sent).includes('signature'));
+  assert.equal(rec.messages[1].raw.anthropic.length, 3, 'the saved chat itself is left as it was');
+});
+
 test('project notes: kept in the file, sent with each message, written by the AI when asked', async () => {
   const { app, ctx } = setup();
   const run = async (name, input) => { const r = await runTool(ctx, name, input, AGENT_TOOLS); if (!r.ok) throw new Error(r.error); return r.result; };
@@ -90,4 +109,12 @@ test('project notes: kept in the file, sent with each message, written by the AI
   await run('write_project_notes', { text: '', mode: 'replace' });
   assert.equal('notes' in app.project, false, 'empty notes leave the file');
   assert.match((await runTool(ctx, 'write_project_notes', { text: '  ' }, AGENT_TOOLS)).error, /nothing to add/);
+});
+
+test('a tool\'s picture isn\'t kept with a saved chat: a note stands in', () => {
+  const session = { turns: [{ kind: 'user', text: 'look' }], messages: [{ role: 'tool', results: [{ id: 't', name: 'render_footprint_model', content: '{"views":["Top"]}', images: [{ mediaType: 'image/jpeg', data: 'QQ==' }], isError: false }] }] };
+  const rec = chatRecord(session, { id: 'c', projectId: 'p', projectName: 'P' });
+  const r = rec.messages[0].results[0];
+  assert.equal(r.images, undefined);
+  assert.match(r.content, /^\{"views":\["Top"\]\}\n\[The picture this tool made is not kept/);
 });

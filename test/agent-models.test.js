@@ -22,7 +22,7 @@ function setup() {
   };
   const tryRun = (name, input = {}) => runTool(ctx, name, input, AGENT_TOOLS);
   const run = async (name, input) => { const r = await tryRun(name, input); if (!r.ok) throw new Error(r.error); return r.result; };
-  return { history, mine, run, tryRun, get project() { return project; } };
+  return { ctx, history, mine, run, tryRun, get project() { return project; } };
 }
 
 test('a made footprint gets a generated model; the AI reads and changes its numbers', async () => {
@@ -82,4 +82,34 @@ test('a model built from shapes, on a placed part, shown after update_from_libra
   const reopened = deserialize(serialize(f.project)); // the format's schema accepts the model
   assert.equal(footprintOf(reopened, Object.values(reopened.components)[0]).model.shapes.length, 6);
   assert.match((await f.run('update_from_library', {})).note, /same as in its library/);
+});
+
+test('render_footprint_model: the picture comes from the app\'s renderer, with the model\'s problems', async () => {
+  const f = setup();
+  const r0 = await f.tryRun('render_footprint_model', { footprint: 'SOIC-8_3.9x4.9mm_P1.27mm' });
+  assert.equal(r0.ok, false);
+  assert.match(r0.error, /can't be made here/);
+  const asked = [];
+  const ctx2 = { ...f.ctx, renderModel: async (fp, o) => { asked.push([fp.name, o]); return { mediaType: 'image/jpeg', data: 'QQ==', width: 800, height: 800, views: o.views.map((id) => ({ id, label: id })) }; } };
+  const r = await runTool(ctx2, 'render_footprint_model', { footprint: 'SOIC-8_3.9x4.9mm_P1.27mm', views: ['top', 'side'], xray: true }, AGENT_TOOLS);
+  assert.ok(r.ok, r.error);
+  assert.deepEqual(asked, [['SOIC-8_3.9x4.9mm_P1.27mm', { views: ['top', 'side'], xray: true }]]);
+  assert.deepEqual(r.result.images, [{ mediaType: 'image/jpeg', data: 'QQ==' }]);
+  assert.deepEqual(r.result.views, ['top', 'side']);
+  assert.deepEqual(r.result.problems, []);
+  assert.ok(r.result.height > 1.4);
+});
+
+test('a shell drawn over the leads: each lead is reported hidden inside it', async () => {
+  const f = setup();
+  await f.run('create_footprint', { kind: 'soic', n: 8, name: 'SOIC8_shell' });
+  const fp = f.mine[0] && Object.values(f.mine[0].footprints).find((x) => x.name === 'SOIC8_shell');
+  const leads = fp.pads.map((p) => ({ kind: 'lead', pad: p.number, from: [Math.sign(p.at[0]) * 1.95, p.at[1] / 1e6, 0.9], style: 'gullwing' }));
+  const ok = await f.run('set_footprint_model', { footprint: 'SOIC8_shell', shapes: [{ kind: 'box', name: 'Body', at: [0, 0, 0.1], size: [3.9, 4.9, 1.5] }, ...leads] });
+  assert.deepEqual(ok.problems, []);
+  const bad = await f.run('set_footprint_model', { footprint: 'SOIC8_shell', shapes: [{ kind: 'box', name: 'Shell', material: 'tin', at: [0, 0, 0], size: [7, 5, 1.8] }, ...leads] });
+  assert.equal(bad.problems.filter((t) => /^Lead \d+: hidden inside Shell \(\d+% of it\)$/.test(t) || /hidden inside Shell/.test(t)).length, 8, bad.problems.join('; '));
+  // a body over pads with nothing on them
+  const bare = await f.run('set_footprint_model', { footprint: 'SOIC8_shell', shapes: [{ kind: 'box', name: 'Slab', at: [0, 0, 0], size: [7, 5, 1] }] });
+  assert.equal(bare.problems.filter((t) => /^Pad \d: under Slab, with no lead or terminal on it$/.test(t)).length, 8, bare.problems.join('; '));
 });
