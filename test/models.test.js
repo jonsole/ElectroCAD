@@ -142,7 +142,7 @@ test('a TQFP whose fab outline is drawn round its leads (as Eagle draws it) gets
 
 test('every built-in footprint gets a model of its own family: a mesh, leads on their pads, the body inside the courtyard', () => {
   const family = [[/^CP_EIA-/, 'chip'], [/^CP_Elec_/, 'elec'], [/^D_SOD-/, 'sod'], [/^D_SM[ABC]$/, 'do214'], [/MELF/, 'melf'], [/^(SOT-89|TO-252|TO-263|SOT-223)/, 'sot223'],
-    [/^(SOT-23-[56]|SOT-353|SOT-363)/, 'sot23-5'], [/^(SOT-23$|SOT-323)/, 'sot23'], [/^(SOIC|MSOP|TSSOP|SSOP)/, 'soic'], [/^(TQFP|LQFP)/, 'qfp'], [/^(QFN|DFN)/, 'qfn'], [/^DIP/, 'dip'],
+    [/^(SOT-23-[56]|SOT-353|SOT-363)/, 'sot23-5'], [/^(SOT-23$|SOT-323)/, 'sot23'], [/^(SOIC|MSOP|TSSOP|SSOP)/, 'soic'], [/^(TQFP|LQFP)/, 'qfp'], [/^(QFN|DFN)/, 'qfn'], [/^S?DIP-/, 'dip'],
     [/^PinHeader/, 'header'], [/^JST_/, 'shroud'], [/^TerminalBlock/, 'terminal'], [/^TO-92/, 'to92'], [/^TO-220/, 'to220'], [/^Crystal/, 'crystal'], [/^SW_/, 'switch'],
     [/_Axial_|DO-35|DO-41/, 'axial'], [/Radial|Disc/, 'radial'], [/^LED_D\d/, 'led5'], [/^(R|C|L|LED|D)_\d{4}_/, 'chip']];
   const all = allFootprints().filter((f) => !/^(MountingHole|Fiducial)/.test(f.name));

@@ -155,7 +155,7 @@ function nameHints(name = '') {
   if (/SOT-223/i.test(n)) return ['sot223'];
   if (/SOT-23-5|SOT-23-6/i.test(n)) return ['sot23-5'];
   if (/SOT-23/i.test(n)) return ['sot23'];
-  if (/^DIP|_DIP/i.test(n)) return ['dip'];
+  if (/^S?DIP|_DIP/i.test(n)) return ['dip'];
   if (/SOIC|SOP|SSOP|TSSOP/i.test(n)) return ['soic'];
   if (/Axial|DO-41|DO-35/i.test(n)) return ['axial'];
   if (/Radial|Disc/i.test(n)) return ['radial'];

@@ -197,6 +197,12 @@ export function dip(n, w = 7.62) {
   return footprint(`DIP-${n}_W${w.toFixed(2)}mm`, pads);
 }
 
+/** Shrink DIP (SDIP): 1.778 mm pitch, row spacing `w`; oval pads, narrow along the row so neighbours keep their clearance. */
+export function sdip(n, w) {
+  const pads = dualRow(n, 1.778, w / 2, [1.6, 1.2]).map((p) => ({ ...p, shape: p.number === '1' ? 'rect' : 'oval', drill: r(0.8), layers: THT }));
+  return footprint(`SDIP-${n}_W${w.toFixed(2)}mm_P1.778mm`, pads);
+}
+
 /** SOT-23 (3 pins: 1 and 2 on the left, 3 on the right). */
 export function sot23() {
   const pad = (n, x, y) => ({ number: n, at: [r(x), r(y)], shape: 'roundrect', size: [r(1.475), r(0.6)], layers: SMD });
@@ -306,7 +312,8 @@ export const FOOTPRINT_GROUPS = [
   ['Diodes and LEDs (SMD)', /^(D|LED)_(\d{4}|SOD|SM[ABC]|MiniMELF|MELF)/],
   ['Transistors and regulators', /^(SOT|TO-252|TO-263)/],
   ['ICs (SMD)', /^(SOIC|MSOP|TSSOP|SSOP|QFN|DFN|TQFP|LQFP)/],
-  ['Through-hole', /^(DIP|R_Axial|L_Axial|D_DO|C_Disc|CP_Radial|LED_D|TO-92|TO-220)/],
+  ['ICs (through-hole)', /^S?DIP-/],
+  ['Through-hole', /^(R_Axial|L_Axial|D_DO|C_Disc|CP_Radial|LED_D|TO-92|TO-220)/],
   ['Pin headers', /^PinHeader/],
   ['Connectors', /^(JST|TerminalBlock)/],
   ['Crystals and switches', /^(Crystal|SW_)/],
@@ -329,8 +336,10 @@ export function allFootprints() {
   out.push(msop(8), msop(10));
   for (const n of [8, 14, 16, 20, 24, 28]) out.push(tssop(n));
   out.push(ssop(20), ssop(28));
-  for (const n of [8, 14, 16, 18, 20, 24, 28]) out.push(dip(n));
-  for (const n of [24, 28, 40]) out.push(dip(n, 15.24));
+  for (const n of [4, 6, 8, 14, 16, 18, 20, 22, 24, 28]) out.push(dip(n));
+  for (const n of [24, 28, 32, 40, 48]) out.push(dip(n, 15.24));
+  out.push(dip(64, 22.86));
+  for (const [n, w] of [[24, 7.62], [28, 10.16], [30, 10.16], [32, 10.16], [42, 15.24], [52, 15.24], [56, 15.24], [64, 19.05]]) out.push(sdip(n, w));
   out.push(sot23(), sot23_5(), sot23_6(), sc70(3), sc70(5), sc70(6), sot223(), sot89(), dpak(), d2pak());
   for (const [n, b, p] of [[16, 3, 0.5], [20, 4, 0.5], [24, 4, 0.5], [32, 5, 0.5], [48, 7, 0.5], [64, 9, 0.5]]) out.push(qfn(n, b, p));
   out.push(dfn8());
