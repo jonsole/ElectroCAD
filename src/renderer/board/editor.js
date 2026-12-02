@@ -15,6 +15,7 @@ import {
 import { drawBoard, drawLabels, drawBoardDrawings } from './render.js';
 import { openAnnotateDialog } from './annotate-dialog.js';
 import { openBoardSetup } from './setup-dialog.js';
+import { openAutorouteDialog } from './autoroute-dialog.js';
 import { netClassOf } from '../core/netclasses.js';
 import { runDrc, drcCounts, DRC_RULES, mergeDrc } from '../core/drc.js';
 import { markApproved, unapproved, approve, unapprove, pruneApprovals } from '../core/drcApprovals.js';
@@ -907,6 +908,12 @@ export class BoardEditor {
     if (scope.size) optimiseTracks(p, p.board, scope);
   }
 
+  /** Autoroute (#137): the dialog, once the Zones are filled (a plane joins what it reaches). */
+  async autoroute() {
+    await this.whenZonesFilled?.();
+    return openAutorouteDialog(this);
+  }
+
   /** T8: optimise the selected tracks, or every track, now (one undo step, whatever the toggle says). */
   optimiseNow() {
     const ids = [...this.trackSel].filter((id) => (this.board.tracks || []).some((t) => t.id === id));
@@ -1539,6 +1546,7 @@ export class BoardEditor {
         { label: 'Update from Schematic…', icon: 'annotate', shortcut: 'F8', onClick: () => this.annotate() },
         { label: 'Board setup…', icon: 'settings', onClick: () => this.setup() },
         { label: 'Optimise tracks', icon: 'optimise', onClick: () => this.optimiseNow() },
+        { label: 'Autoroute…', icon: 'route', onClick: () => this.autoroute() },
         { label: 'Run DRC', icon: 'erc', onClick: () => this.runDrc() }], at);
       return;
     }

@@ -1184,3 +1184,13 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .switch i::after { content: ''; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; box-shadow: 0 1px 2px rgba(0,0,0,.4); }
 .switch input:checked + i { background: var(--accent); border-color: var(--accent); }
 .switch input:checked + i::after { transform: translateX(16px); }
+
+/* Autoroute dialog (#137) */
+.autoroute-status { display: flex; align-items: center; gap: calc(8px * var(--d)); min-height: calc(22px * var(--d)); font-size: 12.5px; color: var(--text); }
+.autoroute-status:empty { display: none; }
+.autoroute-status .spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--accent); animation: autoroute-spin 0.8s linear infinite; flex: none; }
+@keyframes autoroute-spin { to { transform: rotate(360deg); } }
+.autoroute-report { max-height: calc(180px * var(--d)); overflow: auto; font-size: 12px; color: var(--muted); }
+.autoroute-report:empty { display: none; }
+.autoroute-failed { margin: calc(4px * var(--d)) 0 0; padding-left: calc(18px * var(--d)); }
+.autoroute-failed b { color: var(--text); font-weight: 600; }
