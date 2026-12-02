@@ -69,6 +69,12 @@ Settings → AI:
   leads onto their pads, a pin-1 mark, a lens…). Like other library changes these are saved with the
   library and aren't undone by Undo this reply. Placed components keep their copy until the AI (or
   you) updates them from the library, which is one undo step.
+- **Looking at a model (#147):** the AI can look at a footprint's 3D model as you would: one picture
+  of it on a piece of board with its pads, from the front left (iso) and square-on from the top,
+  front and side, with rulers in the footprint's mm. **X-ray** makes everything but the leads
+  see-through, to show leads under a body or shell. The picture shows in the tool's box in the chat
+  (click it to see it bigger); saved chats don't keep it. The model's problems now include a lead
+  hidden inside a body or shell, and a pad a body sits on with no lead or terminal on it.
 - **Board:** update the board from the schematic, set a rectangular outline (rounded corners if you
   like), place a footprint (position, rotation, side, lock), and arrange footprints inside the
   outline or along one of its edges.

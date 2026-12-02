@@ -91,3 +91,11 @@ test('project notes: kept in the file, sent with each message, written by the AI
   assert.equal('notes' in app.project, false, 'empty notes leave the file');
   assert.match((await runTool(ctx, 'write_project_notes', { text: '  ' }, AGENT_TOOLS)).error, /nothing to add/);
 });
+
+test('a tool\'s picture isn\'t kept with a saved chat: a note stands in', () => {
+  const session = { turns: [{ kind: 'user', text: 'look' }], messages: [{ role: 'tool', results: [{ id: 't', name: 'render_footprint_model', content: '{"views":["Top"]}', images: [{ mediaType: 'image/jpeg', data: 'QQ==' }], isError: false }] }] };
+  const rec = chatRecord(session, { id: 'c', projectId: 'p', projectName: 'P' });
+  const r = rec.messages[0].results[0];
+  assert.equal(r.images, undefined);
+  assert.match(r.content, /^\{"views":\["Top"\]\}\n\[The picture this tool made is not kept/);
+});

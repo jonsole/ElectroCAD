@@ -128,6 +128,20 @@ check('notes saved', app.project.notes === 'Use an LDO for 3V3.' && app.history.
 app.history.undo();
 check('notes undone', !app.project.notes);
 
+// the AI looks at a 3D model (#147): the picture goes to the model with the tool's result, and shows in its box
+app.ai.newChat();
+app.ai.input.value = 'Look at the SOIC-8 model';
+await app.ai.sendFromInput();
+const looked = [...app.ai.replyEls.values()].at(-1);
+check('the model saw the picture', /I saw a picture \(\d+ characters\)/.test(looked?.el.textContent || ''), looked?.el.textContent.slice(0, 300));
+const pic = looked?.el.querySelector('.ai-chip img.ai-tool-pic');
+check('picture in the chip', !!pic && looked.el.querySelector('.ai-chip').open && /render footprint model/.test(looked.el.querySelector('.ai-chip summary').textContent));
+pic?.click(); await tick();
+check('bigger on a click', !!document.querySelector('.ai-pic-modal .ai-pic-full'));
+document.querySelector('.modal-backdrop .modal-head .btn')?.click();
+await tick();
+app.ai.newChat();
+
 // Settings has an AI section; Ctrl+I closes the window
 await app.openAiSettings();
 const sec = document.querySelector('.modal .set-group[data-sec="ai"]');

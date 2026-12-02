@@ -154,6 +154,22 @@ test('local: broken tool JSON becomes an input error', async () => {
   assert.ok(r.content[0].inputError);
 });
 
+test('a tool\'s picture goes back: in its result (Anthropic), as a user message after the results (local)', async () => {
+  const pic = { mediaType: 'image/jpeg', data: 'AAAA' };
+  const turn = [...msgs, { role: 'assistant', content: [{ type: 'tool_call', id: 'tu1', name: 'render_footprint_model', input: {} }] }, { role: 'tool', results: [{ id: 'tu1', name: 'render_footprint_model', content: '{"views":["Top"]}', images: [pic], isError: false }] }];
+  const fa = fakeFetch(() => ({ body: sse([msgStart, ...msgEnd('end_turn')]) }));
+  await (await anthropicProvider({ apiKey: 'k', fetch: fa })).stream({ system: 'S', tools, messages: turn });
+  assert.deepEqual(fa.calls[0].body.messages[2].content[0].content, [{ type: 'text', text: '{"views":["Top"]}' }, { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'AAAA' } }]);
+  const base = { id: 'c1', object: 'chat.completion.chunk', created: 1, model: 'm' };
+  const fl = fakeFetch(() => ({ body: chunks([{ ...base, choices: [{ index: 0, delta: { content: 'ok' }, finish_reason: 'stop' }] }, '[DONE]']) }));
+  await (await openaiCompatibleProvider({ baseURL: 'http://localhost:1/v1', fetch: fl, model: 'm' })).stream({ system: 'S', tools, messages: turn });
+  const m = fl.calls[0].body.messages;
+  assert.deepEqual(m.slice(-2).map((x) => x.role), ['tool', 'user']);
+  assert.equal(m.at(-2).content, '{"views":["Top"]}');
+  assert.deepEqual(m.at(-1).content[1], { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,AAAA' } });
+  assert.match(m.at(-1).content[0].text, /render_footprint_model/);
+});
+
 test('schema checks', async () => {
   const s = tools[0].inputSchema;
   assert.deepEqual(checkSchema(s, { catalogId: 'box' }), []);

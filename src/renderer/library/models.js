@@ -240,8 +240,9 @@ function gullwing(id, name, { height: h0, standoff, dot = true, band = false }) 
       return { length: r6(length), width: r6(width), height: r6(height * MM), standoff: r6(standoff * MM), leadThick: r6(0.15 * MM), body: 'plastic-black' };
     },
     shapes(fp, p) {
-      const r = padRows(fp), b = bodyBox(fp), q = quadSides(fp);
-      const cx = q ? q.c[0] : r ? r.c[0] : (b.x0 + b.x1) / 2, cy = q ? q.c[1] : r ? r.c[1] : (b.y0 + b.y1) / 2;
+      // centred on the body outline (fab) when it has one: a DPAK's body is over its tab, not between its pads
+      const r = padRows(fp), b = bodyBox(fp), q = quadSides(fp), fab = fabBody(fp);
+      const cx = fab ? r6((fab.x0 + fab.x1) / 2) : q ? q.c[0] : r ? r.c[0] : (b.x0 + b.x1) / 2, cy = fab ? r6((fab.y0 + fab.y1) / 2) : q ? q.c[1] : r ? r.c[1] : (b.y0 + b.y1) / 2;
       const x0 = cx - p.length / 2, x1 = cx + p.length / 2, y0 = cy - p.width / 2, y1 = cy + p.width / 2;
       const out = [{ id: 'body', name: 'Body', kind: 'box', material: p.body, at: [r6(cx), r6(cy), p.standoff], size: [p.length, p.width, p.height] }];
       const zLead = p.standoff + p.height * 0.35;
@@ -980,6 +981,69 @@ export function checkModel(fp, model) {
     if (!bb) continue;
     const x0 = bb.min[0] * MM, x1 = bb.max[0] * MM, y0 = -bb.max[1] * MM, y1 = -bb.min[1] * MM;
     if (x0 < court.x0 - SMALL || x1 > court.x1 + SMALL || y0 < court.y0 - SMALL || y1 > court.y1 + SMALL) out.push({ shapeId: s.id, text: `${name}: reaches outside the courtyard` });
+  }
+  out.push(...hiddenProblems(fp, model));
+  return out;
+}
+
+// A point inside a closed mesh: count the crossings of a ray (Möller–Trumbore). The ray leans a little
+// off the axes so it doesn't run along a box's edges.
+const RAY = norm([0.1234, 0.0567, 1]);
+function inside(tris, p) {
+  let n = 0;
+  for (let i = 0; i < tris.length; i += 9) {
+    const a = [tris[i], tris[i + 1], tris[i + 2]], e1 = sub([tris[i + 3], tris[i + 4], tris[i + 5]], a), e2 = sub([tris[i + 6], tris[i + 7], tris[i + 8]], a);
+    const h = cross(RAY, e2), det = dot(e1, h);
+    if (Math.abs(det) < 1e-12) continue;
+    const f = 1 / det, s = sub(p, a), u = f * dot(s, h);
+    if (u < 0 || u > 1) continue;
+    const q = cross(s, e1), v = f * dot(RAY, q);
+    if (v < 0 || u + v > 1) continue;
+    if (f * dot(e2, q) > 1e-9) n++;
+  }
+  return n % 2 === 1;
+}
+function boxContains(b, p) { return p[0] >= b.min[0] && p[0] <= b.max[0] && p[1] >= b.min[1] && p[1] <= b.max[1] && p[2] >= b.min[2] && p[2] <= b.max[2]; }
+
+/** Points along a path (mm), about every 0.05 mm. */
+function along(path) {
+  const pts = [];
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1], d = sub(path[i], a), n = Math.max(1, Math.ceil(Math.hypot(...d) / 0.05));
+    for (let k = i === 1 ? 0 : 1; k <= n; k++) pts.push(add(a, mul(d, k / n)));
+  }
+  return pts;
+}
+
+/**
+ * Problems only a look at the model shows (#147): a lead mostly hidden inside another shape (a body or
+ * shell drawn over the leads), and an SMD pad a body sits on with no lead or metal terminal on it.
+ */
+function hiddenProblems(fp, model) {
+  const out = [], shapes = modelShapes(fp, model);
+  const all = shapes.filter((s) => s.kind !== 'lead').map((s) => { const m = shapeMesh(fp, s); return { s, tris: m.positions, box: meshBounds([m]), metal: isMetal(s.material) }; }).filter((x) => x.box);
+  const solids = all.filter((x) => x.box.max[2] - x.box.min[2] > 0.05); // a printed mark or a flat terminal isn't a body
+  const within = (x, p) => boxContains(x.box, p) && inside(x.tris, p);
+  for (const s of shapes.filter((x) => x.kind === 'lead')) {
+    const path = leadPath(fp, s);
+    if (!path) continue;
+    const pts = along(path), by = new Map();
+    let hid = 0;
+    for (const p of pts) { const x = solids.find((o) => within(o, p)); if (x) { hid++; by.set(x, (by.get(x) || 0) + 1); } }
+    if (hid / pts.length >= 0.5) {
+      const top = [...by.entries()].sort((a, b) => b[1] - a[1])[0][0].s;
+      out.push({ shapeId: s.id, text: `${s.name || 'Lead'}: hidden inside ${top.name || top.kind} (${Math.round((100 * hid) / pts.length)}% of it)` });
+    }
+  }
+  const leadPads = new Set(shapes.filter((x) => x.kind === 'lead').map((x) => String(x.pad)));
+  for (const pad of padsOf(fp).filter((p) => isSmd(p) && !leadPads.has(p.number))) {
+    const turned = Math.abs(((pad.rot || 0) % 180 + 180) % 180 - 90) < 1;
+    const [w, h] = turned ? [pad.size[1], pad.size[0]] : pad.size;
+    const samples = [];
+    for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) samples.push([(pad.at[0] + ((i + 0.5) / 5 - 0.5) * w * 0.9) / MM, -(pad.at[1] + ((j + 0.5) / 5 - 0.5) * h * 0.9) / MM]);
+    if (samples.some(([x, y]) => all.some((o) => o.metal && within(o, [x, y, Math.min(0.02, (o.box.max[2] + Math.max(0, o.box.min[2])) / 2)])))) continue; // a terminal on it
+    const over = samples.map(([x, y]) => solids.find((o) => !o.metal && within(o, [x, y, 0.1]))).filter(Boolean);
+    if (over.length / samples.length >= 0.5) out.push({ shapeId: over[0].s.id, text: `Pad ${pad.number}: under ${over[0].s.name || over[0].s.kind}, with no lead or terminal on it` });
   }
   return out;
 }

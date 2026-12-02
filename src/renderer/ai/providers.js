@@ -5,7 +5,7 @@
 // Neutral conversation:
 //   { role: 'user', content: [{ type: 'text', text } | { type: 'image', mediaType, data (base64) }] }
 //   { role: 'assistant', content: [{ type: 'text', text } | { type: 'tool_call', id, name, input, inputError? }], raw }
-//   { role: 'tool', results: [{ id, name, content (string), isError }] }
+//   { role: 'tool', results: [{ id, name, content (string), images? [{ mediaType, data }], isError }] }
 // A provider's stream() resolves to { content, stopReason: 'end' | 'tool_use' | 'refusal' | 'max_tokens', refusal?, raw }.
 
 import { wireSchema } from '../agent/schema.js';
@@ -69,7 +69,9 @@ export async function anthropicProvider({ apiKey, fetch: customFetch, model, eff
       if (m.raw && m.raw.anthropic) return { role: 'assistant', content: m.raw.anthropic };
       return { role: 'assistant', content: m.content.map((c) => (c.type === 'text' ? { type: 'text', text: c.text } : { type: 'tool_use', id: c.id, name: c.name, input: c.input || {} })) };
     }
-    return { role: 'user', content: m.results.map((r) => ({ type: 'tool_result', tool_use_id: r.id, content: r.content, is_error: !!r.isError })) };
+    // a tool's pictures (render_footprint_model) go in its result, after its text
+    return { role: 'user', content: m.results.map((r) => ({ type: 'tool_result', tool_use_id: r.id, is_error: !!r.isError,
+      content: r.images?.length ? [{ type: 'text', text: r.content }, ...r.images.map((im) => ({ type: 'image', source: { type: 'base64', media_type: im.mediaType, data: im.data } }))] : r.content })) };
   });
 
   return {
@@ -153,6 +155,9 @@ export async function openaiCompatibleProvider({ apiKey, baseURL, fetch: customF
         out.push({ role: 'assistant', content: text || null, ...(calls.length ? { tool_calls: calls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.input || {}) } })) } : {}) });
       } else {
         for (const r of m.results) out.push({ role: 'tool', tool_call_id: r.id, content: r.content });
+        // a tool message is text only here: its pictures follow as a user message (as a picture of the view is sent)
+        const pics = m.results.flatMap((r) => (r.images || []).map((im) => ({ name: r.name, im })));
+        if (pics.length) out.push({ role: 'user', content: [{ type: 'text', text: `The picture${pics.length > 1 ? 's' : ''} from ${[...new Set(pics.map((x) => x.name))].join(', ')}:` }, ...pics.map(({ im }) => ({ type: 'image_url', image_url: { url: `data:${im.mediaType};base64,${im.data}` } }))] });
       }
     }
     return out;
