@@ -186,6 +186,7 @@ const foreign = (g, li, c, net) => (g.n1[li][c] === net ? g.d2[li][c] : g.d1[li]
  *   nets: Net names to route (default: every Net with unrouted connections)
  *   layers: routing layers (default routingLayers(board)); style: ROUTE_STYLES key; weights
  *   buses: false to route every net on its own (default: buses as bundles, findBuses)
+ *   even: false to leave side-by-side tracks where the lattice put them (default: one pitch apart)
  *   pitch: lattice pitch, nm (default half of track width + clearance)
  *   passes: congestion passes (default 12); timeLimit: ms (default 30 000)
  *   fills: Zone fills, so a plane joins what it reaches (as the ratsnest)
@@ -668,6 +669,78 @@ export function autoroute(project, board = project.board, opts = {}) {
 
   for (const n of nets) if (n.paths.length) tidy(n);
   for (const n of nets) if (n.paths.length) tidy(n);
+  // a capsule's clearance from the board edge (the lattice kept it, a move must too)
+  const edgeSegs = outlineSegments(board.outline);
+  const edgeOk = (p, q, w) => edgeSegs.every(([a, b]) => segDist(p, q, a, b) >= w + edgeClear);
+  if (opts.even !== false) evenAll();
+
+  // ---- even spacing (in exact coordinates, off the lattice: on the lattice a straight run and a
+  // 45° one beside the same neighbour can't both be at exactly one pitch). Segments that run
+  // alongside a neighbour move to exactly one track pitch from it, on the side they are, their
+  // corners re-made where the lines now meet; a move that would come too close to any copper, or
+  // turn a segment round, isn't made
+  function exactIndex() {
+    const idx = copperIndex(project, board);
+    for (const m of nets) for (const p of m.paths) {
+      for (const r of p.runs) for (let k = 1; k < r.pts.length; k++) idx.add({ kind: 'track', id: `${m.name}:${k}`, net: m.name, layers: new Set([layers[r.l]]), shape: { type: 'capsule', a: r.pts[k - 1], b: r.pts[k], r: m.spec.width / 2 } });
+      for (const v of p.vias) idx.add({ kind: 'via', id: `${m.name}:v`, net: m.name, layers: new Set(g.copper), shape: { type: 'capsule', a: v.at, b: v.at, r: m.spec.dia / 2 } });
+    }
+    return idx;
+  }
+  // every routed net in turn (the buses first, each in its order), against those done before it:
+  // a bus net's run beside its neighbour moves to exactly one pitch from it; any other run that
+  // is nearer than two pitches (too near for a track between) does too, so side-by-side tracks are evenly spaced everywhere
+  function evenAll() {
+    const done = [];
+    for (const n of [...buses.flat(), ...nets.filter((m) => !m.bus)]) {
+      if (!n.paths.length) continue;
+      if (done.length) {
+        const guides = done.flatMap((m) => m.paths.flatMap((p) => p.runs.flatMap((r) => r.pts.slice(1).map((b, k) => ({ l: r.l, a: r.pts[k], b, gap: n.spec.width / 2 + n.spec.clear + m.spec.width / 2 + 5 })))));
+        const idx = exactIndex();
+        let moved = 0;
+        for (const p of n.paths) for (const r of p.runs) for (let pass = 0; pass < 2; pass++) moved += evenRun(n, r, guides, n.bus ? 3 : 1.95, idx);
+        if (moved) n.evened = moved;
+      }
+      done.push(n);
+    }
+  }
+  function evenRun(n, r, guides, reach, idx) {
+    const pts = r.pts;
+    let moved = 0;
+    // segment k (pts[k] to pts[k+1]) moves when both its ends are corners, not the run's ends
+    for (let k = 1; k + 2 < pts.length; k++) {
+      const a = pts[k], b = pts[k + 1], ux = b[0] - a[0], uy = b[1] - a[1], len = Math.hypot(ux, uy);
+      if (len < 1) continue;
+      const tx = ux / len, ty = uy / len, nxv = -ty, nyv = tx;
+      // the nearest guide segment on its layer that runs alongside it (parallel, overlapping)
+      let best = null;
+      for (const gs of guides) {
+        if (gs.l !== r.l) continue;
+        const gx = gs.b[0] - gs.a[0], gy = gs.b[1] - gs.a[1], gl = Math.hypot(gx, gy);
+        if (gl < 1 || Math.abs(tx * gy - ty * gx) / gl > 1e-3) continue;
+        const d = (a[0] - gs.a[0]) * nxv + (a[1] - gs.a[1]) * nyv; // signed offset of this line from the guide's
+        if (Math.abs(d) < gs.gap * 0.5 || Math.abs(d) > gs.gap * reach) continue;
+        const p0 = (gs.a[0] - a[0]) * tx + (gs.a[1] - a[1]) * ty, p1 = (gs.b[0] - a[0]) * tx + (gs.b[1] - a[1]) * ty;
+        const overlap = Math.min(len, Math.max(p0, p1)) - Math.max(0, Math.min(p0, p1));
+        if (overlap < Math.min(len, gl) * 0.5) continue;
+        if (!best || Math.abs(d) < Math.abs(best.d)) best = { d, gap: gs.gap };
+      }
+      if (!best || Math.abs(Math.abs(best.d) - best.gap) < 10) continue;
+      const shift = Math.sign(best.d) * best.gap - best.d;
+      const a2 = [a[0] + shift * nxv, a[1] + shift * nyv], b2 = [b[0] + shift * nxv, b[1] + shift * nyv];
+      const v1 = meet(pts[k - 1], a, a2, b2), v2 = meet(a2, b2, b, pts[k + 2]);
+      if (!v1 || !v2) continue;
+      const r1 = v1.map(Math.round), r2 = v2.map(Math.round);
+      const same = (p, q, p2, q2) => (q[0] - p[0]) * (q2[0] - p2[0]) + (q[1] - p[1]) * (q2[1] - p2[1]) > 0 && Math.hypot(q2[0] - p2[0], q2[1] - p2[1]) > 1000;
+      if (!same(pts[k - 1], a, pts[k - 1], r1) || !same(a, b, r1, r2) || !same(b, pts[k + 2], r2, pts[k + 2])) continue;
+      const w = n.spec.width / 2, layer = layers[r.l];
+      const clear = [[pts[k - 1], r1], [r1, r2], [r2, pts[k + 2]]].every(([p, q]) => !idx.collisions(board, { type: 'capsule', a: p, b: q, r: w }, layer, n.name).length && edgeOk(p, q, w));
+      if (!clear) continue;
+      pts[k] = r1; pts[k + 1] = r2;
+      moved++;
+    }
+    return moved;
+  }
 
   // ---- the copper, checked exactly against the board and each other
   const tw = (n, l, a, b) => ({ id: uid('t'), a, b, width: n.spec.width, layer: layers[l], net: n.name });
@@ -730,6 +803,22 @@ export function findBuses(nets, min = 3) {
 function marginBand(k) {
   for (let j = 0; (2 * j + 1) / SQ2 < k; j++) if (k <= Math.hypot(j + 1, j) + 1e-9) return true;
   return false;
+}
+
+/** Where line p→q meets line r→s (null when parallel). */
+function meet(p, q, r, s) {
+  const d1x = q[0] - p[0], d1y = q[1] - p[1], d2x = s[0] - r[0], d2y = s[1] - r[1];
+  const den = d1x * d2y - d1y * d2x;
+  if (Math.abs(den) < 1e-9 * Math.hypot(d1x, d1y) * Math.hypot(d2x, d2y)) return null;
+  const t = ((r[0] - p[0]) * d2y - (r[1] - p[1]) * d2x) / den;
+  return [p[0] + t * d1x, p[1] + t * d1y];
+}
+
+/** Distance between segments pq and ab. */
+function segDist(p, q, a, b) {
+  const cr = (o, u, v) => (u[0] - o[0]) * (v[1] - o[1]) - (u[1] - o[1]) * (v[0] - o[0]);
+  if ((cr(a, b, p) > 0) !== (cr(a, b, q) > 0) && (cr(p, q, a) > 0) !== (cr(p, q, b) > 0)) return 0;
+  return Math.sqrt(Math.min(pointSeg2(p, a, b), pointSeg2(q, a, b), pointSeg2(a, p, q), pointSeg2(b, p, q)));
 }
 
 /** Points with the collinear middles taken out. */

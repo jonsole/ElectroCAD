@@ -44,7 +44,7 @@ let copperIndexOf;
   const ripped = { wires: ratsnest(project, board, fills).wires.length, tracks: orig.tracks.length, vias: orig.vias.length };
   draw('ripped.svg');
   const len = (ts) => ts.reduce((s, t) => s + Math.hypot(t.b[0] - t.a[0], t.b[1] - t.a[1]), 0) / MM;
-  const res = autoroute(project, board, { log: (m) => console.log('  ' + m), passes: Number(opt('--passes', 12)), fills, style: opt('--style', undefined), weights: JSON.parse(opt('--weights', '{}')), timeLimit: Number(opt('--time', 60000)) });
+  const res = autoroute(project, board, { log: (m) => console.log('  ' + m), passes: Number(opt('--passes', 12)), fills, even: !args.includes('--no-even'), style: opt('--style', undefined), weights: JSON.parse(opt('--weights', '{}')), timeLimit: Number(opt('--time', 60000)) });
   applyAutoroute(board, res);
   fills = fillsOf();
   const after = { wires: ratsnest(project, board, fills).wires.length, drc: errors(fills) };
@@ -136,6 +136,29 @@ function compare(project, hand, auto, file, box) {
   console.log(`nets routed by both (${both.length}): auto/hand length ${(both.reduce((s, r) => s + r.aLen, 0) / both.reduce((s, r) => s + r.hLen, 0)).toFixed(2)}, agreement ${pct(both.reduce((s, r) => s + r.agree * r.aLen, 0) / both.reduce((s, r) => s + r.aLen, 0))} of the auto length within 1 mm of the hand route`);
   const mix = (ts, layer) => { const m = {}; let tot = 0; for (const t of ts.filter((t) => t.layer === layer)) { m[kind(t)] = (m[kind(t)] || 0) + len(t); tot += len(t); } return Object.entries(m).sort((x, y) => y[1] - x[1]).map(([k, v]) => `${k} ${pct(v / tot).trim()}`).join(', ') + ` (${(tot / MM).toFixed(0)} mm)`; };
   for (const l of ['F.Cu', 'B.Cu']) console.log(`${l}: hand ${mix(hand.tracks, l)}; auto ${mix(auto.tracks, l)}`);
+  // bus spacing: where neighbouring nets of a bus run side by side (parallel, overlapping by 1 mm,
+  // within two pitches), how evenly: the share of that length at one spacing (the most common, ±10 µm)
+  const spacing = (tracks, all = false) => {
+    const by = byNet(tracks), gaps = [];
+    const pairs = all ? tracks.flatMap((a, i) => tracks.slice(i + 1).filter((b) => low(b.net) !== low(a.net)).map((b) => [a, b])) : (auto.stats.buses || []).flatMap((bus) => bus.slice(1).flatMap((nm, i) => (by.get(low(bus[i])) || []).flatMap((a) => (by.get(low(nm)) || []).map((b) => [a, b]))));
+    {
+      for (const [a, b] of pairs) {
+        if (a.layer !== b.layer) continue;
+        const ux = a.b[0] - a.a[0], uy = a.b[1] - a.a[1], L = Math.hypot(ux, uy), vx = b.b[0] - b.a[0], vy = b.b[1] - b.a[1], M = Math.hypot(vx, vy);
+        if (L < 1e5 || M < 1e5 || Math.abs(ux * vy - uy * vx) / L / M > 0.001) continue;
+        const p0 = ((b.a[0] - a.a[0]) * ux + (b.a[1] - a.a[1]) * uy) / L, p1 = ((b.b[0] - a.a[0]) * ux + (b.b[1] - a.a[1]) * uy) / L;
+        const over = Math.min(L, Math.max(p0, p1)) - Math.max(0, Math.min(p0, p1));
+        const gap = Math.abs(((b.a[0] - a.a[0]) * uy - (b.a[1] - a.a[1]) * ux) / L);
+        if (over >= 1e6 && gap < 2 * (a.width + project.board.rules.clearance)) gaps.push([Math.round(gap / 1e4), over]);
+      }
+    }
+    const hist = new Map();
+    for (const [g, o] of gaps) hist.set(g, (hist.get(g) || 0) + o);
+    const total = [...hist.values()].reduce((x, y) => x + y, 0), top = [...hist].sort((x, y) => y[1] - x[1]);
+    return total ? `${(total / MM).toFixed(0)} mm side by side, ${pct(top[0][1] / total).trim()} at ${(top[0][0] / 100).toFixed(2)} mm (then ${top.slice(1, 3).map(([g, o]) => `${pct(o / total).trim()} at ${(g / 100).toFixed(2)}`).join(', ')})` : 'none';
+  };
+  console.log(`bus spacing: hand ${spacing(hand.tracks)}; auto ${spacing(auto.tracks)}`);
+  console.log(`any two nets side by side: hand ${spacing(hand.tracks, true)}; auto ${spacing(auto.tracks, true)}`);
   // where they part: the tiles with the most autorouted copper away from the hand route, by nearest parts
   const fps = project.board.footprints.map((f) => ({ ref: project.components[f.componentId]?.ref || '?', at: f.at }));
   const nearest = (q) => fps.map((f) => [f.ref, Math.hypot(f.at[0] - q[0], f.at[1] - q[1])]).sort((x, y) => x[1] - y[1]).slice(0, 2).map((x) => x[0]).join(', ');

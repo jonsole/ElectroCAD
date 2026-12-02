@@ -149,16 +149,23 @@ test('a bus: nets that join the same parts are found in pin order and routed sid
   assert.equal(ratsnest(project).wires.length, 0);
   assert.deepEqual(errors(project), []);
   assert.equal(res.vias.length, 0);                                           // in order: nothing crosses
-  // side by side: neighbours have a long stretch (over 5 mm) running parallel, one track pitch apart
+  // side by side at even spacing: wherever neighbours run alongside each other (parallel,
+  // overlapping, within two pitches), straight or at 45°, they're exactly one track pitch apart
   const pitch = project.board.rules.trackWidth + project.board.rules.clearance;
-  const long = (net) => res.tracks.filter((t) => t.net === net && Math.hypot(t.b[0] - t.a[0], t.b[1] - t.a[1]) > 5e6);
-  const gapOf = (a, b) => {
+  const segs = (net) => res.tracks.filter((t) => t.net === net && Math.hypot(t.b[0] - t.a[0], t.b[1] - t.a[1]) > 2e6);
+  const alongside = (a, b) => {
     const ux = a.b[0] - a.a[0], uy = a.b[1] - a.a[1], L = Math.hypot(ux, uy), vx = b.b[0] - b.a[0], vy = b.b[1] - b.a[1];
-    if (Math.abs(ux * vy - uy * vx) / L / Math.hypot(vx, vy) > 0.01) return Infinity; // not parallel
+    if (Math.abs(ux * vy - uy * vx) / L / Math.hypot(vx, vy) > 0.001) return null; // not parallel
+    const p0 = ((b.a[0] - a.a[0]) * ux + (b.a[1] - a.a[1]) * uy) / L, p1 = ((b.b[0] - a.a[0]) * ux + (b.b[1] - a.a[1]) * uy) / L;
+    if (Math.min(L, Math.max(p0, p1)) - Math.max(0, Math.min(p0, p1)) < 1e6) return null;  // not side by side
     return Math.abs(((b.a[0] - a.a[0]) * uy - (b.a[1] - a.a[1]) * ux) / L);
   };
-  for (let k = 1; k < 4; k++) {
-    const gap = Math.min(...long(`D${k}`).flatMap((a) => long(`D${k + 1}`).map((b) => gapOf(a, b))));
-    assert.ok(gap >= pitch - 1000 && gap <= pitch * 1.15, `D${k}–D${k + 1}: ${gap / 1e6} mm apart`);
+  let pairs = 0;
+  for (let k = 1; k < 4; k++) for (const a of segs(`D${k}`)) for (const b of segs(`D${k + 1}`)) {
+    const gap = alongside(a, b);
+    if (gap === null || gap > 2 * pitch) continue;
+    pairs++;
+    assert.ok(Math.abs(gap - pitch) < 10_000, `D${k}–D${k + 1}: ${gap / 1e6} mm apart, not ${pitch / 1e6}`);
   }
+  assert.ok(pairs >= 6, `${pairs} stretches side by side`);                    // straight and 45° legs of each pair
 });
