@@ -1,11 +1,13 @@
-// The footprint picker (#118): Add footprint's dialog. A search box, a "same pin count" filter, and
-// a tree like the Library tab's browser (this Library, your other Libraries, Built-in; each one's
-// footprints grouped by kind of package), with a preview of the selected footprint. A click
+// The pickers for Add footprint (#118, #119) and Add unit (#120): a dialog laid out like the Library
+// tab's browser. A search box (and, for footprints, a "same pin count" filter), a tree of this
+// Library, your other Libraries and Built-in, each one's items in expandable sections when there are
+// many, and a preview of the selected item (a footprint in 2D or 3D, a symbol's drawing). A click
 // selects; double-click, Enter or Add picks it.
 import { h, icon, button, modal } from '../ui/dom.js';
-import { BUILTIN_LIBRARY } from '../library/starter.js';
+import { BUILTIN_LIBRARY, CATEGORIES } from '../library/starter.js';
 import { FOOTPRINT_GROUPS, footprintGroup } from '../library/footprints.js';
-import { drawFootprintPreview } from '../schematic/render.js';
+import { symbolUsers } from '../core/library.js';
+import { drawFootprintPreview, unitThumbnail } from '../schematic/render.js';
 import { createViewer3d } from '../view/viewer3d.js';
 import { modelMesh, placeholderMesh, footprintBoardMesh, isMetal } from '../library/models.js';
 
@@ -24,73 +26,48 @@ export function fitsPins(fp, pins) {
 }
 
 /**
- * Open the picker over the Library tab `lt`. `lib` is the Library the footprint goes into (it is
- * listed first); `pins` (a number, or null) turns the pin filter on. `onPick(lib, id, fp)` gets the
- * chosen footprint and the Library it is in; `onNew()`, if given, is the dialog's New footprint.
+ * The picker dialog. `cfg`: { kind, lib (listed first; what's picked goes into it), table(lib) ->
+ * {id: item}, groups (section names in order), groupOf(lib, id, item), count(item) (the number on a
+ * row), describe(item), rowIcon, filter: { label, test(item) } | null, preview(side) -> { show(sel),
+ * close? }, none(words, filtered), title, placeholder, onPick(lib, id, item), onNew?, newLabel }.
  */
-export function openFootprintPicker(lt, { lib, pins = null, onPick, onNew = null, title = 'Add a footprint' }) {
-  const app = lt.app;
+function openPicker(lt, cfg) {
+  const app = lt.app, lib = cfg.lib;
   const libs = [lib, ...app.libraries.filter((l) => l !== lib && l !== BUILTIN_LIBRARY), ...(lib === BUILTIN_LIBRARY ? [] : [BUILTIN_LIBRARY])].filter(Boolean);
-  let viewer = null, making = null, mode = savedView();
-  const m = modal({ title, width: 860, cls: 'fp-picker', onClose: () => { viewer?.dispose(); viewer = null; } });
-  const search = h('input', { class: 'input', type: 'search', placeholder: 'Search footprints, e.g. SOIC-8, 0805 or 2x05', 'aria-label': 'Search footprints', spellcheck: false });
-  const filter = h('input', { type: 'checkbox', checked: pins != null, 'aria-label': 'Same pin count' });
-  const filterLabel = pins != null ? h('label', { class: 'fpp-filter' }, filter, ` Same pin count (${pins})`) : null;
-  const tree = h('div', { class: 'lb-tree fpp-tree', role: 'tree', 'aria-label': 'Footprints', tabindex: '0' });
-  const canvas = h('canvas', { width: 300, height: 220, class: 'fpp-canvas' });
-  const host3d = h('div', { class: 'fpp-3d', hidden: true, 'aria-label': 'Footprint in 3D' });
-  const segBtn = (id, label) => h('button', { type: 'button', class: 'fpp-seg-btn', dataset: { view: id }, 'aria-pressed': String(mode === id), onClick: () => setMode(id) }, label);
-  const seg = h('div', { class: 'fpp-seg', role: 'group', 'aria-label': 'Preview' }, segBtn('2d', '2D'), segBtn('3d', '3D'));
-  /** Show the selected footprint in 3D: the board, pads, silk and its model (a grey box without one). */
-  const show3d = async () => {
-    if (mode !== '3d') return;
-    if (!viewer) {
-      making ||= createViewer3d(host3d, { background: app.canvasColors('board').background || '#14161b' });
-      try { viewer = await making; } catch (e) {
-        making = null;
-        host3d.replaceChildren(h('div', { class: 'fpp-none' }, `The 3D view needs WebGL, which this window doesn't have (${e?.message || e}).`));
-        return;
-      }
-    }
-    if (!sel) { viewer.setParts([]); return; }
-    const fp = sel.fp, parts = fp.model ? modelMesh(fp, fp.model) : [placeholderMesh(fp)];
-    viewer.setParts([...footprintBoardMesh(fp), ...parts.map((p) => ({ key: null, positions: p.positions, normals: p.normals, color: p.color, clear: p.clear, metal: isMetal(p.material) }))]);
-    viewer.view('iso');
-  };
-  const setMode = (id) => {
-    mode = id; saveView(id);
-    for (const b of seg.children) b.setAttribute('aria-pressed', String(b.dataset.view === id));
-    canvas.hidden = id === '3d'; host3d.hidden = id !== '3d';
-    show3d();
-  };
+  let preview = null;
+  const m = modal({ title: cfg.title, width: 860, cls: `fp-picker picker-${cfg.kind}`, onClose: () => preview?.close?.() });
+  const search = h('input', { class: 'input', type: 'search', placeholder: cfg.placeholder, 'aria-label': cfg.searchLabel || 'Search', spellcheck: false });
+  const filter = h('input', { type: 'checkbox', checked: !!cfg.filter, 'aria-label': cfg.filter?.label || '' });
+  const filterLabel = cfg.filter ? h('label', { class: 'fpp-filter' }, filter, ` ${cfg.filter.label}`) : null;
+  const tree = h('div', { class: 'lb-tree fpp-tree', role: 'tree', 'aria-label': cfg.treeLabel || 'Items', tabindex: '0' });
+  const side = h('div', { class: 'fpp-side' });
   const info = h('div', { class: 'fpp-info' });
-  const add = button({ label: 'Add', cls: 'btn-primary', onClick: () => pick() });
+  const add = button({ label: cfg.addLabel || 'Add', cls: 'btn-primary', onClick: () => pick() });
   const open = new Set([`lib:${lib?.id}`]);
-  let sel = null; // { lib, id, fp }
+  let sel = null; // { lib, id, item }
   let shown = []; // rows in order, for the arrow keys
 
   const choose = (s) => {
     sel = s;
     for (const r of tree.querySelectorAll('.lb-item')) r.classList.toggle('on', r._item === s);
     add.disabled = !s;
-    if (!s) { info.replaceChildren(h('p', { class: 'side-note' }, 'Select a footprint to see it.')); canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height); return; }
-    canvas.width = 300; canvas.height = 220; // the preview scales by the pixel ratio from these
-    drawFootprintPreview(canvas, s.fp, app.canvasColors('board'));
-    show3d();
-    info.replaceChildren(h('strong', {}, s.fp.name), h('div', { class: 'side-note' }, `${padCount(s.fp)} pads · ${s.lib.name}${s.lib === lib ? ' (this library)' : ''}`));
+    preview?.show(s);
+    if (!s) { info.replaceChildren(h('p', { class: 'side-note' }, 'Select one to see it.')); return; }
+    info.replaceChildren(h('strong', {}, s.item.name), h('div', { class: 'side-note' }, `${cfg.describe(s.item)} · ${s.lib.name}${s.lib === lib ? ' (this library)' : ''}`));
     tree.querySelector('.lb-item.on')?.scrollIntoView?.({ block: 'nearest' });
   };
   const pick = () => {
     if (!sel) return;
     m.close();
-    onPick(sel.lib, sel.id, sel.fp);
+    cfg.onPick(sel.lib, sel.id, sel.item);
   };
 
   const toggle = (key) => {
-    const el = [...tree.querySelectorAll('[data-tkey]')].find((x) => x.dataset.tkey === key), before = el?.getBoundingClientRect().top;
+    const find = () => [...tree.querySelectorAll('[data-tkey]')].find((x) => x.dataset.tkey === key);
+    const before = find()?.getBoundingClientRect().top;
     if (open.has(key)) open.delete(key); else open.add(key);
     render();
-    const after = [...tree.querySelectorAll('[data-tkey]')].find((x) => x.dataset.tkey === key)?.getBoundingClientRect().top;
+    const after = find()?.getBoundingClientRect().top;
     if (before != null && after != null) tree.scrollTop += after - before;
   };
   const head = (key, cls, isOpen, label, count, extra = null) => h('div', { class: `lb-row ${cls}`, role: 'treeitem', 'aria-expanded': String(isOpen), dataset: { tkey: key }, onClick: () => toggle(key) },
@@ -99,29 +76,30 @@ export function openFootprintPicker(lt, { lib, pins = null, onPick, onNew = null
   const render = () => {
     const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
     const narrowed = words.length || filter.checked;
-    const match = (f) => words.every((w) => f.name.toLowerCase().includes(w)) && (!filter.checked || pins == null || fitsPins(f, pins));
+    const match = (x) => words.every((w) => `${x.name} ${x.keywords || ''}`.toLowerCase().includes(w)) && (!filter.checked || !cfg.filter || cfg.filter.test(x));
     shown = [];
     let total = 0;
     const libRows = libs.map((l) => {
-      const items = Object.entries(l.footprints || {}).filter(([, f]) => match(f)).sort((a, b) => a[1].name.localeCompare(b[1].name, undefined, { numeric: true }));
+      const items = Object.entries(cfg.table(l) || {}).filter(([, x]) => match(x)).sort((a, b) => a[1].name.localeCompare(b[1].name, undefined, { numeric: true }));
       total += items.length;
       if (narrowed && !items.length) return null;
       const lk = `lib:${l.id}`, lOpen = open.has(lk) || (narrowed && items.length > 0);
       const lh = head(lk, 'lb-lib', lOpen, l === lib ? `${l.name} (this library)` : l.name, items.length, icon('library', 14));
       if (!lOpen) return lh;
-      const row = ([id, f]) => {
-        const it = { lib: l, id, fp: f };
-        const r = h('div', { class: 'lb-row lb-item' + (sel && sel.lib === l && sel.id === id ? ' on' : ''), role: 'treeitem', dataset: { footprint: id, library: l.id }, title: f.name,
+      const row = ([id, x]) => {
+        const it = { lib: l, id, item: x };
+        const on = sel && sel.lib === l && sel.id === id;
+        const r = h('div', { class: 'lb-row lb-item' + (on ? ' on' : ''), role: 'treeitem', dataset: { [cfg.kind]: id, library: l.id }, title: x.name,
           onClick: () => choose(it), onDblclick: () => { choose(it); pick(); } },
-        h('span', { class: 'lb-caret' }), icon('pad', 14), h('span', { class: 'lb-name' }, f.name), h('span', { class: 'lb-count' }, String(padCount(f))));
+        h('span', { class: 'lb-caret' }), icon(cfg.rowIcon, 14), h('span', { class: 'lb-name' }, x.name), h('span', { class: 'lb-count' }, String(cfg.count(x))));
         r._item = it;
-        if (sel && sel.lib === l && sel.id === id) sel = it;
+        if (on) sel = it;
         shown.push(it);
         return r;
       };
-      // short lists flat; longer ones by kind of package, as the browser groups them
-      const groups = new Map(FOOTPRINT_GROUPS.map(([g]) => [g, []]));
-      for (const it of items) { const g = footprintGroup(it[1].name); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(it); }
+      // short lists flat; longer ones in sections (by kind of package, or by category)
+      const groups = new Map(cfg.groups.map((g) => [g, []]));
+      for (const it of items) { const g = cfg.groupOf(l, it[0], it[1]); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(it); }
       const kinds = [...groups.values()].filter((list) => list.length).length;
       if (items.length <= 12 || kinds < 2) return h('div', {}, lh, h('div', { class: 'lb-kids' }, ...items.map(row), items.length ? '' : h('div', { class: 'lb-empty' }, 'None.')));
       return h('div', {}, lh, h('div', { class: 'lb-kids' }, ...[...groups].filter(([, list]) => list.length).map(([g, list]) => {
@@ -131,8 +109,8 @@ export function openFootprintPicker(lt, { lib, pins = null, onPick, onNew = null
       })));
     }).filter(Boolean);
     const none = !total ? h('div', { class: 'fpp-none' },
-      h('p', {}, filter.checked && pins != null ? `No footprint has ${pins} pads${words.length ? ' and matches the search' : ''}.` : 'No footprints match.'),
-      filter.checked ? button({ label: 'Show all', cls: 'btn-outline btn-xs', onClick: () => { filter.checked = false; render(); } }) : null) : null;
+      h('p', {}, cfg.none(words, filter.checked && !!cfg.filter)),
+      filter.checked && cfg.filter ? button({ label: 'Show all', cls: 'btn-outline btn-xs', onClick: () => { filter.checked = false; render(); } }) : null) : null;
     tree.replaceChildren(...libRows, none || '');
     if (sel && !shown.includes(sel)) choose(null);
     else choose(sel);
@@ -152,15 +130,110 @@ export function openFootprintPicker(lt, { lib, pins = null, onPick, onNew = null
   tree.addEventListener('keydown', (e) => { if (e.key === 'Escape') return; keys(e); });
   filter.addEventListener('change', render);
 
+  preview = cfg.preview(side);
+  side.append(info);
   m.body.append(
     h('div', { class: 'fpp-top' }, search, filterLabel),
-    h('div', { class: 'fpp-main' }, tree, h('div', { class: 'fpp-side' }, seg, h('div', { class: 'fpp-view' }, canvas, host3d), info)),
+    h('div', { class: 'fpp-main' }, tree, side),
     h('div', { class: 'modal-actions' },
-      onNew ? button({ label: 'New footprint', icon: 'plus', cls: 'btn-outline', onClick: () => { m.close(); onNew(); } }) : null,
+      cfg.onNew ? button({ label: cfg.newLabel, icon: 'plus', cls: 'btn-outline', onClick: () => { m.close(); cfg.onNew(); } }) : null,
       h('span', { class: 'fpp-gap' }),
       button({ label: 'Cancel', cls: 'btn-outline', onClick: () => m.close() }), add));
   render();
-  setMode(mode);
   setTimeout(() => search.focus(), 30);
   return m;
+}
+
+/** A footprint's preview: its drawing, or (the 2D | 3D switch, #119) the board, pads, silk and model in 3D. */
+function footprintPreview(app) {
+  return (side) => {
+    let viewer = null, making = null, mode = savedView(), sel = null;
+    const canvas = h('canvas', { width: 300, height: 220, class: 'fpp-canvas' });
+    const host3d = h('div', { class: 'fpp-3d', hidden: true, 'aria-label': 'Footprint in 3D' });
+    const segBtn = (id, label) => h('button', { type: 'button', class: 'fpp-seg-btn', dataset: { view: id }, 'aria-pressed': String(mode === id), onClick: () => setMode(id) }, label);
+    const seg = h('div', { class: 'fpp-seg', role: 'group', 'aria-label': 'Preview' }, segBtn('2d', '2D'), segBtn('3d', '3D'));
+    const show3d = async () => {
+      if (mode !== '3d') return;
+      if (!viewer) {
+        making ||= createViewer3d(host3d, { background: app.canvasColors('board').background || '#14161b' });
+        try { viewer = await making; } catch (e) {
+          making = null;
+          host3d.replaceChildren(h('div', { class: 'fpp-none' }, `The 3D view needs WebGL, which this window doesn't have (${e?.message || e}).`));
+          return;
+        }
+      }
+      if (!sel) { viewer.setParts([]); return; }
+      const fp = sel.item, parts = fp.model ? modelMesh(fp, fp.model) : [placeholderMesh(fp)];
+      viewer.setParts([...footprintBoardMesh(fp), ...parts.map((p) => ({ key: null, positions: p.positions, normals: p.normals, color: p.color, clear: p.clear, metal: isMetal(p.material) }))]);
+      viewer.view('iso');
+    };
+    const setMode = (id) => {
+      mode = id; saveView(id);
+      for (const b of seg.children) b.setAttribute('aria-pressed', String(b.dataset.view === id));
+      canvas.hidden = id === '3d'; host3d.hidden = id !== '3d';
+      show3d();
+    };
+    side.append(seg, h('div', { class: 'fpp-view' }, canvas, host3d));
+    setMode(mode);
+    return {
+      show(s) {
+        sel = s;
+        canvas.width = 300; canvas.height = 220; // the preview scales by the pixel ratio from these
+        if (s) drawFootprintPreview(canvas, s.item, app.canvasColors('board'));
+        else canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
+        show3d();
+      },
+      close() { viewer?.dispose(); viewer = null; },
+    };
+  };
+}
+
+/**
+ * Add footprint's picker (#118). `lib` is the Library the footprint goes into (listed first);
+ * `pins` (a number, or null) turns the "same pin count" filter on. `onPick(lib, id, fp)` gets the
+ * chosen footprint and the Library it is in; `onNew()`, if given, is the dialog's New footprint.
+ */
+export function openFootprintPicker(lt, { lib, pins = null, onPick, onNew = null, title = 'Add a footprint' }) {
+  return openPicker(lt, {
+    kind: 'footprint', lib, title, onPick, onNew, newLabel: 'New footprint', rowIcon: 'pad',
+    placeholder: 'Search footprints, e.g. SOIC-8, 0805 or 2x05', searchLabel: 'Search footprints', treeLabel: 'Footprints',
+    table: (l) => l.footprints, groups: FOOTPRINT_GROUPS.map(([g]) => g), groupOf: (_l, _id, f) => footprintGroup(f.name),
+    count: padCount, describe: (f) => `${padCount(f)} pads`,
+    filter: pins != null ? { label: `Same pin count (${pins})`, test: (f) => fitsPins(f, pins) } : null,
+    none: (words, filtered) => (filtered ? `No footprint has ${pins} pads${words.length ? ' and matches the search' : ''}.` : 'No footprints match.'),
+    preview: footprintPreview(lt.app),
+  });
+}
+
+/** A symbol's preview: its drawing, with its pin names. */
+function symbolPreview(app) {
+  return (side) => {
+    const img = h('img', { class: 'fpp-canvas fpp-sym', alt: 'Symbol preview' });
+    side.append(h('div', { class: 'fpp-view' }, img));
+    return {
+      show(s) {
+        const C = app.canvasColors('schematic');
+        img.style.background = C.paper || C.background || '';
+        if (!s) { img.removeAttribute('src'); return; }
+        const sym = s.item, view = { ...sym, pins: sym.pins.map((p) => ({ ...p, key: p.name, number: '' })) };
+        img.src = unitThumbnail(view, C, 300, { labels: true, height: 220 });
+      },
+    };
+  };
+}
+
+/**
+ * Add unit's picker (#120): a Symbol from this Library, your other Libraries or Built-in (in
+ * sections by the category of the Parts that use it). `onPick(lib, id, sym)`; `onNew()` is New symbol.
+ */
+export function openSymbolPicker(lt, { lib, onPick, onNew = null, title = 'Add a unit', addLabel = 'Add' }) {
+  const catOf = (l, id) => symbolUsers(l, id).map((p) => p.category).find(Boolean) || 'Other';
+  return openPicker(lt, {
+    kind: 'symbol', lib, title, onPick, onNew, addLabel, newLabel: 'New symbol', rowIcon: 'schematic',
+    placeholder: 'Search symbols, e.g. op-amp, resistor or 555', searchLabel: 'Search symbols', treeLabel: 'Symbols',
+    table: (l) => l.symbols, groups: [...CATEGORIES, 'Other'], groupOf: (l, id) => catOf(l, id),
+    count: (s) => s.pins.length, describe: (s) => `${s.pins.length} pin${s.pins.length === 1 ? '' : 's'}`,
+    filter: null, none: () => 'No symbols match.',
+    preview: symbolPreview(lt.app),
+  });
 }

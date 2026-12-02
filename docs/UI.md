@@ -12,7 +12,7 @@ Copy these rather than restyle them, and keep the attribution in `NOTICE`:
 - **Type:** 13px/1.4 system UI stack (Segoe UI, system-ui…), with `ui-monospace` for coordinates and numbers.
 - **Components:**
   - `.btn` variants (`-primary`, `-outline`, `-danger`, `-ghost`, `.active`), `.segmented`, `.mode-group` and `.sep`;
-  - `.input` and `.select`, `.menu`, `.modal`, `.field`/`.row`, `.toast`, `.kbd` and `.mode-banner`;
+  - `.input` and `.select`, `.menu`, `.modal` (every dialog moves by dragging its title bar, which stays in the window, #120), `.field`/`.row`, `.toast`, `.kbd` and `.mode-banner`;
   - the scrollbars.
 - **DOM helper and icons:** the `h()` element builder, `button()`, `popupMenu()`, the dialogs, `toast()`, and the inline 24×24 stroke-icon table. ElectroCAD-specific icons are added to the same table in the same stroke style.
 - **Shell pieces:** the top bar, workspace tabs (`.workspace-bar`, `.ws-tab`), the toolbar, and the boot splash.
@@ -831,7 +831,7 @@ There are four workspace tabs: **Schematic · Board · Gerber · Library**. Each
   - **Built-in** is read-only: its Part page has **Copy to my library…**, which copies the Part with its Symbols and Footprints into one of your Libraries (or a new one) and opens it there. **New part** with Built-in open uses your first Library ("My parts" is made if you have none), as does the picker's New part.
   - **Part page** (the main area, over the canvas):
     - **Fields:** name, prefix, Value, category, manufacturer, description, keywords.
-    - **Units:** a card per Unit with its Symbol drawn (pad numbers from the first footprint), its name (A, B…, editable) and the Symbol's name (a link to it). **Drag a card to reorder** the Units. **Add unit** picks a Symbol of the Library or makes a New symbol.
+    - **Units:** a card per Unit with its Symbol drawn (pad numbers from the first footprint), its name (A, B…, editable) and the Symbol's name (a link to it). **Drag a card to reorder** the Units. **Add unit** (and a unit card's **Symbol…**) opens the symbol picker (#120), built like the footprint picker: a search box; this Library, your other Libraries and Built-in, their symbols in expandable sections by the category of the parts that use them; a preview of the symbol's drawing. A double-click, Enter or **Add** adds a Unit showing it (copied into this Library if it comes from another), its pins connected by name in every variant; **New symbol** makes an empty one.
     - **Footprints:** a card per variant with its pads drawn, its name (shown in the picker: 0805, SOIC-8), the Footprint's name (a link to it), and its Connect status ("6 / 6 pins connected", pads unused, pads it hasn't got). **Drag a card to reorder**: the first is the default for a new Component. **Add footprint** opens the footprint picker (#118), a dialog laid out like the browser:
       - a search box, and **Same pin count (N)**, on at first: only footprints with as many pads as the Part has pins (an exposed pad may make one more);
       - the tree: this Library, your other Libraries, then Built-in, each with its footprints, grouped by kind of package in expandable sections when there are many;

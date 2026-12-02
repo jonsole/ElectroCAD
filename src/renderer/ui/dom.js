@@ -262,6 +262,27 @@ export function modal({ title, width = 520, onClose, cls = '' }) {
   const el = h('div', { class: 'modal ' + cls, style: { width: width + 'px' }, role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabindex: '-1' },
     h('div', { class: 'modal-head' }, h('div', { class: 'modal-title' }, title), button({ icon: 'close', title: 'Close', cls: 'btn-ghost', onClick: close })),
     body);
+  // drag the dialog by its title bar (#120); its title bar stays in the window
+  const headEl = el.querySelector('.modal-head');
+  let off = [0, 0];
+  headEl.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || e.target.closest('button, input, select, textarea, a')) return;
+    e.preventDefault();
+    const start = [e.clientX, e.clientY], from = [...off], r = el.getBoundingClientRect(), hr = headEl.getBoundingClientRect();
+    const base = [r.left - from[0], r.top - from[1]];
+    const move = (ev) => {
+      let x = from[0] + ev.clientX - start[0], y = from[1] + ev.clientY - start[1];
+      // keep at least 80 px of the title bar on screen, and its top below the window's top
+      x = Math.max(80 - r.width - base[0], Math.min(window.innerWidth - 80 - base[0], x));
+      y = Math.max(-base[1], Math.min(window.innerHeight - hr.height - base[1], y));
+      off = [x, y];
+      el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+    };
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); el.classList.remove('dragging'); };
+    el.classList.add('dragging');
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  });
   const backdrop = h('div', { class: 'modal-backdrop', onMousedown: (e) => { if (e.target === backdrop) close(); } }, el);
   document.body.append(backdrop);
   document.addEventListener('keydown', onKey, true);

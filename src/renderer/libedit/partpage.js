@@ -6,10 +6,10 @@
 import { h, button, popupMenu, toast } from '../ui/dom.js';
 import { ContextStrip, stripLabel, stripSep, stripButton } from '../ui/contextStrip.js';
 import { History } from '../core/history.js';
-import { PART_CATEGORIES, unitName, addLibraryFootprint } from '../core/library.js';
+import { PART_CATEGORIES, unitName, addLibraryFootprint, addLibrarySymbol } from '../core/library.js';
 import { librarySource, unitView, connectStatus, partMakeupProblems, autoConnect, pinText, variantName, partPins } from '../core/parts.js';
 import { unitThumbnail, drawFootprintPreview } from '../schematic/render.js';
-import { openFootprintPicker } from './fppicker.js';
+import { openFootprintPicker, openSymbolPicker } from './fppicker.js';
 
 export class PartPage {
   constructor(app, host) {
@@ -270,7 +270,7 @@ export class PartPage {
       stripButton({ icon: 'pencil', label: 'Edit', title: unit ? 'Edit its Symbol (Enter, or double-click the card)' : 'Edit its Footprint (Enter, or double-click the card)', onClick: () => this.editSelected() }),
       ro ? null : stripButton({ icon: 'duplicate', label: 'Duplicate', title: unit ? 'Another Unit showing the same Symbol (Ctrl+D)' : 'A copy of the Footprint as another variant, its pins on the same pads (Ctrl+D)', onClick: () => this.duplicateSelected() }),
       ro ? null : unit
-        ? stripButton({ icon: 'swapVert', label: 'Symbol…', title: 'Show another Symbol', onClick: (e) => this.symbolMenu(e.currentTarget, (id) => this.edit('Unit symbol', (p) => { p.units[s.i].symbol = id; })) })
+        ? stripButton({ icon: 'swapVert', label: 'Symbol…', title: 'Show another Symbol', onClick: (e) => this.symbolMenu(e.currentTarget, (id) => this.edit('Unit symbol', (p) => { p.units[s.i].symbol = id; }), { title: `Another symbol for unit ${this.draft.units[s.i]?.name}` }) })
         : stripButton({ icon: 'wire', label: 'Connect…', title: 'Which pad each pin goes to', onClick: (e) => this.connectMenu(s.i, e.currentTarget) }),
       ro ? null : stripSep(),
       ro ? null : stripButton({ icon: 'trash', title: 'Delete (Del)', danger: true, onClick: () => this.deleteSelected() })]);
@@ -310,13 +310,13 @@ export class PartPage {
 
   // ---------------------------------------------------------------- Units
 
-  symbolMenu(anchor, pick) {
-    const syms = Object.entries(this.lib.symbols || {}).sort((a, b) => a[1].name.localeCompare(b[1].name));
-    popupMenu([
-      { label: 'New symbol', icon: 'plus', onClick: () => { const id = this.host.newSymbol(this.draft.name); if (id) pick(id); } },
-      ...(syms.length ? ['sep'] : []),
-      ...syms.map(([id, s]) => ({ label: `${s.name} (${s.pins.length} pins)`, onClick: () => pick(id) })),
-    ], anchor);
+  /** Choose a Symbol in the symbol picker (#120): one of this Library's, or another's (copied in); `pick` gets its id here. */
+  symbolMenu(_anchor, pick, { title = 'Choose a symbol', addLabel = 'Choose' } = {}) {
+    openSymbolPicker(this.host, {
+      lib: this.lib, title, addLabel,
+      onPick: (l, id, sym) => pick(l === this.lib ? id : addLibrarySymbol(this.lib, sym)),
+      onNew: () => { const id = this.host.newSymbol(this.draft.name); if (id) pick(id); },
+    });
   }
 
   addUnitMenu(anchor) {
@@ -329,7 +329,7 @@ export class PartPage {
         // every variant connects the new Unit's pins by name where it can
         for (const v of p.footprints) autoConnect(this.src, p, v, 'name', { replace: false });
       });
-    });
+    }, { title: `Add a unit to ${this.draft.name}`, addLabel: 'Add' });
   }
 
   renameUnit(i, name) {

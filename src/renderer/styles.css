@@ -1067,3 +1067,8 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .fp-picker .fpp-view { position: relative; width: 300px; height: 220px; }
 .fp-picker .fpp-3d { position: absolute; inset: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
 .fp-picker .fpp-3d[hidden], .fp-picker .fpp-canvas[hidden] { display: none; }
+/* dialogs move by their title bar (#120) */
+.modal-head { cursor: move; user-select: none; touch-action: none; }
+.modal-head button { cursor: pointer; }
+.modal.dragging { box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45); }
+.fp-picker .fpp-sym { object-fit: contain; }

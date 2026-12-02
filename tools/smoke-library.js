@@ -31,8 +31,10 @@ const np = lt.newPart(); await answer('Dual buffer'); await np;
 const page = lt.page, lib = app.libraries[0];
 check('part-page', app.libMode === 'part' && page.draft?.name === 'Dual buffer' && /Add a unit/.test(page.el.textContent), page.el.textContent.slice(0, 200));
 // Add unit -> New symbol: Unit A shows it
+// the symbol picker (#120): New symbol at its foot
+const pickerButton = async (label) => { await tick(); const b = [...(document.querySelector('.picker-symbol')?.querySelectorAll('button') || [])].find((x) => x.textContent === label); b?.click(); await tick(); return !!b; };
 [...page.el.querySelectorAll('button')].find((b) => b.textContent === 'Add unit').click();
-check('new-symbol', await menu('New symbol'));
+check('new-symbol', await pickerButton('New symbol'));
 check('unit-a', page.draft.units.length === 1 && lib.symbols[page.draft.units[0].symbol], page.draft.units);
 const symId = page.draft.units[0].symbol;
 // open the Symbol from its card: draw three pins and a body
@@ -64,8 +66,10 @@ check('tab-back', app.libMode === 'symbol' && ed.history.canUndo, 'its undo hist
 document.querySelector(`.lib-tabs .lib-tab[data-tab="symbol:my-parts:${symId}"] .lib-tab-x`).click();
 check('tab-closed', app.libMode === 'part' && !document.querySelector('.lib-tabs .lib-tab[data-tab^="symbol"]'));
 await raf();
-[...page.el.querySelectorAll('button')].find((b) => b.textContent === 'Add unit').click();
-check('pick-symbol', await menu('Dual buffer (3 pins)'));
+[...page.el.querySelectorAll('button')].find((b) => b.textContent === 'Add unit').click(); await tick();
+const own = document.querySelector(`.picker-symbol .lb-item[data-symbol="${symId}"][data-library="my-parts"]`);
+check('pick-symbol', !!own && own.querySelector('.lb-count').textContent === '3');
+own?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); await tick();
 check('shared', page.draft.units.length === 2 && page.draft.units[1].symbol === symId);
 // Units reorder by dragging; Duplicate adds another Unit on the same Symbol
 const dragCard = (from, to, after) => {
@@ -165,6 +169,23 @@ lt.openLibrary('builtin'); lt.openItem('part', 'ne555');
 check('copy-menu', await menu('My parts'));
 await new Promise((r) => setTimeout(r, 100));
 check('copied', lt.libId === 'my-parts' && page.draft?.name === 'NE555' && Object.keys(lib.parts).length === 2, Object.keys(lib.parts));
+// Add unit from a built-in symbol: copied into the Library; the dialog moves by its title bar
+const unitsBefore = page.draft.units.length, symsBefore = Object.keys(lib.symbols).length;
+[...page.el.querySelectorAll('button')].find((b) => b.textContent === 'Add unit').click(); await tick();
+const sp = document.querySelector('.picker-symbol');
+const r0 = sp.getBoundingClientRect(), hd = sp.querySelector('.modal-head').getBoundingClientRect();
+const pe = (type, x, y) => new PointerEvent(type, { clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true, pointerId: 3 });
+sp.querySelector('.modal-head').dispatchEvent(pe('pointerdown', hd.left + 40, hd.top + 10));
+window.dispatchEvent(pe('pointermove', hd.left + 140, hd.top + 60));
+window.dispatchEvent(pe('pointerup', hd.left + 140, hd.top + 60));
+const r1 = sp.getBoundingClientRect();
+check('dialog-moves', Math.abs(r1.left - r0.left - 100) < 2 && Math.abs(r1.top - r0.top - 50) < 2, [r0.left, r0.top, r1.left, r1.top]);
+const sq = sp.querySelector('input[type=search]'); sq.value = 'resistor'; sq.dispatchEvent(new Event('input'));
+const bi = sp.querySelector('.lb-item[data-library="builtin"]');
+bi?.click(); await tick();
+check('symbol-preview', !!sp.querySelector('.fpp-sym')?.getAttribute('src') && /pins? · Built-in/.test(sp.querySelector('.fpp-info').textContent));
+bi?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); await tick();
+check('builtin-unit', page.draft.units.length === unitsBefore + 1 && Object.keys(lib.symbols).length === symsBefore + 1 && lib.symbols[page.draft.units.at(-1).symbol], [page.draft.units.length, Object.keys(lib.symbols).length]);
 // folding a group keeps the row clicked where it was (the list doesn't jump to the selected item)
 lt.openLibrary('builtin');
 const tree = document.querySelector('.lb-tree'), row = (t) => [...tree.querySelectorAll('[data-tkey]')].find((el) => el.dataset.tkey === t);

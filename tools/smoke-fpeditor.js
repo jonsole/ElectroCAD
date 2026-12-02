@@ -57,8 +57,8 @@ check('generated-in-library', Object.values(lib.footprints).some((f) => /PinHead
 // a Part: a Unit with a new two-pin Symbol, and Smoke_2pad as its footprint (pins connect by name)
 const np = lt.newPart(); await answer('Two pin'); await np;
 const page = lt.page;
-[...page.el.querySelectorAll('button')].find((x) => x.textContent === 'Add unit').click();
-await menu('New symbol');
+[...page.el.querySelectorAll('button')].find((x) => x.textContent === 'Add unit').click(); await tick();
+[...document.querySelectorAll('.picker-symbol button')].find((x) => x.textContent === 'New symbol').click(); await tick();
 page.el.querySelector('.pp-card[data-unit="A"] .pp-link').click();
 const se = lt.sym;
 check('symbol-mode', app.libMode === 'symbol' && ws.editor === se);
