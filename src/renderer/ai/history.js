@@ -4,6 +4,7 @@
 // aren't kept: a note stands in for them. DOM-free.
 
 const PICTURE_NOTE = '[A picture of the view was attached here; it is not kept with saved chats.]';
+const TOOL_PICTURE_NOTE = '[The picture this tool made is not kept with saved chats: make it again to look.]';
 const MAX_SHOWN = 6000; // a chip's result as kept for showing (the conversation keeps it whole)
 
 /** A new chat id (safe as a file name). */
@@ -36,9 +37,12 @@ function keepTurn(t) {
 
 /** The conversation as it is kept: pictures out. */
 function keepMessages(messages) {
-  return (messages || []).map((m) => (m.role === 'user' && Array.isArray(m.content) && m.content.some((c) => c.type === 'image')
-    ? { ...m, content: m.content.map((c) => (c.type === 'image' ? { type: 'text', text: PICTURE_NOTE } : c)) }
-    : m));
+  return (messages || []).map((m) => {
+    if (m.role === 'user' && Array.isArray(m.content) && m.content.some((c) => c.type === 'image')) return { ...m, content: m.content.map((c) => (c.type === 'image' ? { type: 'text', text: PICTURE_NOTE } : c)) };
+    // a tool's pictures (render_footprint_model) too
+    if (m.role === 'tool' && m.results?.some((r) => r.images)) return { ...m, results: m.results.map(({ images, ...r }) => (images ? { ...r, content: `${r.content}\n${TOOL_PICTURE_NOTE}` } : r)) };
+    return m;
+  });
 }
 
 /**

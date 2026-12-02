@@ -147,9 +147,36 @@ export const MODEL_TOOLS = [
     },
   },
   {
+    name: 'render_footprint_model', kind: 'read',
+    description: 'Look at a footprint\'s 3D model: a picture of it on a piece of board with its pads, from several sides in one image (iso, and square-on top, front and side views with rulers in the footprint\'s mm: x right, y down, z up from the board\'s top). Use it after building or changing a model, to see that the body, leads and marks are where they should be; xray makes the body and every other shape but the leads see-through, to show leads inside a body or shell. Also gives the model\'s problems.',
+    inputSchema: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        ref: str('A component, e.g. U1: the footprint it has'), footprint: str('A footprint name (from list_footprints)'), library: str('Library id, when the name is in more than one'),
+        views: { type: 'array', items: { type: 'string', enum: ['iso', 'top', 'front', 'side', 'bottom'] }, minItems: 1, maxItems: 5, description: 'Which views (default iso, top, front, side)' },
+        xray: { type: 'boolean', description: 'Everything but the leads see-through, to show leads inside a body or shell' },
+      },
+    },
+    async run(ctx, i) {
+      if (!ctx.renderModel) throw new ToolError('Pictures can\'t be made here (there\'s no 3D renderer). Use get_footprint_model\'s extent and problems instead.');
+      const { fp, where } = findFootprint(ctx, i);
+      const m = fp.model || null;
+      let pic;
+      try { pic = await ctx.renderModel(fp, { views: i.views || ['iso', 'top', 'front', 'side'], xray: !!i.xray }); } catch (e) { throw new ToolError(`The picture couldn't be made: ${e?.message || e}`); }
+      return {
+        footprint: fp.name, in: where,
+        model: m ? m.source : 'none (shown as a grey box the size of its courtyard)',
+        views: pic.views.map((v) => v.label), ...(i.xray ? { xray: 'everything but the leads is drawn see-through' } : {}),
+        ...(m && m.source !== 'mesh' ? report(fp, m) : {}),
+        picture: `${pic.width}×${pic.height}, attached. The board is green, pads and metal are silver. Rulers: the footprint's coordinates in mm.`,
+        images: [{ mediaType: pic.mediaType, data: pic.data }],
+      };
+    },
+  },
+  {
     name: 'set_footprint_model', kind: 'edit', undoable: false,
     summary: (i) => `3D model for ${i.footprint}`,
-    description: 'Give a footprint in one of the user\'s libraries a 3D model: a package family (generator) with any numbers changed from its defaults (params, mm), or a model built from shapes (boxes, cylinders, extruded outlines, and leads that run from the body to a pad). Read get_footprint_model first, and use the datasheet\'s package drawing for the sizes. Every part using the footprint changes; placed components show it after update_from_library. Check the problems it reports.',
+    description: 'Give a footprint in one of the user\'s libraries a 3D model: a package family (generator) with any numbers changed from its defaults (params, mm), or a model built from shapes (boxes, cylinders, extruded outlines, and leads that run from the body to a pad). Read get_footprint_model first, and use the datasheet\'s package drawing for the sizes. Every part using the footprint changes; placed components show it after update_from_library. Check the problems it reports, and look at it with render_footprint_model.',
     inputSchema: {
       type: 'object', additionalProperties: false, required: ['footprint'],
       properties: {

@@ -1,6 +1,7 @@
 // A fake OpenAI-compatible AI server for the AI chat smoke test (#129), ported from DabbleCAD Plus
 // (see NOTICE). It streams a scripted reply (one get_summary tool call, then text that quotes the
-// tool's result) and remembers the Authorization header it last saw.
+// tool's result; "place …" places a part; "look at …" renders a footprint and says if the picture
+// came back) and remembers the Authorization header it last saw.
 // Usage: node tools/fakeai.js <file to write its address to>
 const http = require('node:http');
 const fs = require('node:fs');
@@ -24,14 +25,25 @@ const server = http.createServer((req, res) => {
       calls++;
       const body = JSON.parse(raw || '{}');
       // this turn's tool has answered when the last message is its result (earlier turns don't count)
-      const answered = (body.messages || []).at(-1)?.role === 'tool';
+      // (a tool's picture comes as a user message just after the results)
+      const msgs = body.messages || [], last = msgs.at(-1);
+      const pictureAfter = last?.role === 'user' && Array.isArray(last.content) && last.content.some((c) => c.type === 'image_url') && msgs.at(-2)?.role === 'tool';
+      const answered = last?.role === 'tool' || pictureAfter;
       // "place …" asks for an edit (a 10k resistor); anything else reads the summary
-      const lastUser = [...(body.messages || [])].reverse().find((m) => m.role === 'user');
+      const lastUser = [...(body.messages || [])].reverse().find((m) => m.role === 'user' && !(Array.isArray(m.content) && m.content.some((c) => c.type === 'image_url')));
       const asked = typeof lastUser?.content === 'string' ? lastUser.content : (lastUser?.content || []).map((c) => c.text || '').join(' ');
-      const edit = /\bplace\b/i.test(asked);
+      const edit = /\bplace\b/i.test(asked), look = /\blook at\b/i.test(asked);
       res.writeHead(200, { 'Content-Type': 'text/event-stream', ...cors });
+      if (look && answered) {
+        // say whether the picture came back with the result
+        const pic = pictureAfter ? last.content.find((c) => c.type === 'image_url').image_url.url : '';
+        chunk(res, { ...base, choices: [{ index: 0, delta: { role: 'assistant', content: /^data:image\/jpeg;base64,.{1000,}/.test(pic) ? `I saw a picture (${pic.length} characters).` : 'No picture came back.' } }] });
+        chunk(res, { ...base, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
+        res.end('data: [DONE]\n\n');
+        return;
+      }
       if (!answered) {
-        const [name, args] = edit ? ['place_component', ['{"part":"Resistor",', '"value":"10k"}']] : ['get_summary', ['{', '}']];
+        const [name, args] = look ? ['render_footprint_model', ['{"footprint":"SOIC-8_3.9x4.9mm_P1.27mm",', '"views":["top"]}']] : edit ? ['place_component', ['{"part":"Resistor",', '"value":"10k"}']] : ['get_summary', ['{', '}']];
         chunk(res, { ...base, choices: [{ index: 0, delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name, arguments: args[0] } }] } }] });
         chunk(res, { ...base, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: args[1] } }] } }] });
         chunk(res, { ...base, choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] });

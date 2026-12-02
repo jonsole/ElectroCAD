@@ -3,7 +3,7 @@
 // Available in every workspace. Chats are saved on this computer as they go (history.js); History
 // lists the open project's chats to carry on, rename or delete, and Notes shows the project's notes.
 
-import { h, button, icon, clear, toast, confirmDialog, promptDialog, popupMenu } from '../ui/dom.js';
+import { h, button, icon, clear, toast, confirmDialog, promptDialog, popupMenu, modal } from '../ui/dom.js';
 import { ChatSession, scopeFor } from './chat.js';
 import { currentProvider, aiSettings, hasKey } from './config.js';
 import { providerInfo } from './providers.js';
@@ -439,6 +439,18 @@ export class AiWindow {
     if (c.web && Array.isArray(c.result)) {
       io.append(h('div', { class: 'ai-io-h' }, `Found (${c.result.length})`), h('ul', { class: 'ai-links' }, c.result.slice(0, 10).map((r) => h('li', {}, link(r)))));
     } else if (c.result != null) io.append(h('div', { class: 'ai-io-h' }, c.status === 'error' ? 'Error' : 'Result'), h('pre', {}, pretty(c.result)));
+    // what the AI was shown (render_footprint_model): shown here too, open, and bigger on a click
+    if (c.images?.length) {
+      const pics = c.images.map((im) => { const src = `data:${im.mediaType};base64,${im.data}`; return h('img', { class: 'ai-tool-pic', src, alt: 'The picture the AI was shown', title: 'Click to see it bigger', onclick: () => this.showPicture(src) }); });
+      io.prepend(h('div', { class: 'ai-io-h' }, 'Picture'), ...pics);
+      if (!el.dataset.shown) { el.dataset.shown = '1'; el.open = true; }
+    }
+  }
+
+  /** A picture from a tool, at full size. */
+  showPicture(src) {
+    const m = modal({ title: 'What the AI was shown', width: 860, cls: 'ai-pic-modal' });
+    m.body.append(h('img', { class: 'ai-pic-full', src, alt: 'The picture the AI was shown' }));
   }
 
   _card(v, card) {
