@@ -41,7 +41,9 @@ check('current-outlined', cards()[0].classList.contains('current'));
 
 // Create a second project from the dashed card; rename it.
 document.querySelector('.dash-new').click();
-await wait(500);
+// creating it can take a while on a cold start: wait for the screen to close (up to 5 s), not a fixed time
+for (let i = 0; i < 50 && app.projects.isOpen; i++) await wait(100);
+await wait(200);
 check('new-closes-home', !app.projects.isOpen);
 check('second-project', app.project.id !== alphaId && (await list()).length === 2, (await list()).length);
 await app.renameStored(app.project.id, 'Beta');
