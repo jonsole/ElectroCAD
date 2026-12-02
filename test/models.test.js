@@ -118,3 +118,24 @@ test('the board under a Footprint: a 1.6 mm slab, its pads (both sides for throu
   assert.equal(dip.filter((p) => p.key?.startsWith('pad:')).length, 16, 'top and bottom copper');
   assert.equal(dip.filter((p) => p.key === null && !p.outline).length, 8, 'a drill per pad');
 });
+
+test('a TQFP whose fab outline is drawn round its leads (as Eagle draws it) gets a body inside its pads, with gull-wing leads', () => {
+  // TQFP-64, 0.5 mm pitch: pad centres 7.75 mm out, 1.5 mm long; the fab outline at ±8.5 mm takes in the leads
+  const pads = [];
+  for (let i = 0; i < 64; i++) {
+    const side = Math.floor(i / 16), k = (i % 16) - 7.5, along = k * 0.5 * MM, out = 7.75 * MM;
+    const at = [[-out, along], [along, out], [out, -along], [-along, -out]][side];
+    pads.push({ number: String(i + 1), at, shape: 'rect', size: side % 2 ? [0.3 * MM, 1.5 * MM] : [1.5 * MM, 0.3 * MM], layers: ['F.Cu', 'F.Paste', 'F.Mask'] });
+  }
+  const e = 8.5 * MM;
+  const f = { name: 'TQFP64', pads, graphics: [{ type: 'rect', layer: 'F.Fab', a: [-e, -e], b: [e, e], width: 0.1 * MM }] };
+  assert.equal(fitFamilies(f)[0], 'qfp');
+  const m = generatedModel(f);
+  assert.equal(m.generator, 'qfp');
+  assert.deepEqual(checkModel(f, m).filter((p) => /pad/.test(p.text)), [], 'every lead on its pad');
+  // the body stops short of every pad's inner end (7.0 mm out)
+  const body = modelShapes(f, m).filter((s) => s.kind !== 'lead');
+  const b = meshBounds(body.map((s) => shapeMesh(f, s)));
+  assert.ok(b.max[0] <= 7.0 && b.min[0] >= -7.0 && b.max[1] <= 7.0 && b.min[1] >= -7.0, `body ${JSON.stringify(b)}`);
+  assert.equal(modelShapes(f, m).filter((s) => s.kind === 'lead').length, 64);
+});

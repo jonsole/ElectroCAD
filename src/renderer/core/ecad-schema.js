@@ -819,7 +819,7 @@ export const ECAD_SCHEMA = {
             },
             "generator": {
               "type": "string",
-              "description": "A package family in library/models.js: chip, soic, dip, sot23, sot23-5, sot223, qfn, header, axial, radial, led5."
+              "description": "A package family in library/models.js: chip, soic, dip, sot23, sot23-5, sot223, qfp, qfn, header, axial, radial, led5."
             },
             "params": {
               "type": "object",

@@ -101,7 +101,7 @@ Every shape may have `fill` (`none`, `background` = the theme's symbol fill, `ou
 **Footprint:** `name`, `pads`, optional `graphics` (Shapes with a `layer`) and optional `model` (its 3D model, below). A **Pad** has `number`, `at`, `shape` (`rect`, `circle`, `oval`, `roundrect`), `size` (`[w, h]`), `layers` (e.g. `["F.Cu", "F.Paste", "F.Mask"]`) and, for through-hole, `drill`.
 
 **Model** (a Footprint's 3D model, #110, ADR-0016): it lives in the Footprint's frame, with x to the right, y down (as in 2D) and z up from the board's top surface. Lengths are nm and angles are degrees. Its optional `placement` is `{ offset: [x, y, z], rotate: [x, y, z], scale }`. The model has one of three sources:
-- **Generated:** `{ source: "generated", generator, params }`. `generator` is a package family in `library/models.js`: `chip`, `soic`, `dip`, `sot23`, `sot23-5`, `sot223`, `qfn`, `header`, `axial`, `radial` or `led5`. `params` holds its editable parameters; the mesh is rebuilt from them.
+- **Generated:** `{ source: "generated", generator, params }`. `generator` is a package family in `library/models.js`: `chip`, `soic`, `dip`, `sot23`, `sot23-5`, `sot223`, `qfp`, `qfn`, `header`, `axial`, `radial` or `led5`. `params` holds its editable parameters; the mesh is rebuilt from them.
 - **Shapes:** `{ source: "shapes", shapes: [Shape3D] }`. Each **Shape3D** has `id`, `kind`, `material` and an optional `name`. `material` is one of `plastic-black`, `plastic-grey`, `plastic-beige`, `tin`, `gold`, `copper`, `ceramic`, `led-clear`, or `led`, which takes a `color` (`#rrggbb`). By `kind`:
   - `box`: `at` (the centre of its base), `size` `[x, y, z]` and optional `rot`;
   - `cylinder`: `at` (the centre of its base), `r`, `h`, `axis` (`x`, `y` or `z`) and optional `rot`;

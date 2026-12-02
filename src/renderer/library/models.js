@@ -56,10 +56,45 @@ export const layerBox = (fp, layer) => boxOf((fp?.graphics || []).filter((g) => 
 export const padsBox = (fp) => boxOf(padsOf(fp).flatMap((p) => [[p.at[0] - p.size[0] / 2, p.at[1] - p.size[1] / 2], [p.at[0] + p.size[0] / 2, p.at[1] + p.size[1] / 2]]));
 /** The courtyard's box, or null when the Footprint has none. */
 export const courtyardBox = (fp) => layerBox(fp, 'F.CrtYd');
+/** A pad's size as drawn (turned a quarter: width and height swap): [x, y]. */
+const padExt = (p) => (Math.round((p.rot || 0) / 90) % 2 ? [p.size[1], p.size[0]] : p.size);
+
+/**
+ * The fab layer's box, when it is the body: an outline round the whole package, leads and all
+ * (Eagle's tDocu often is), has edge pads inside it, so it isn't. A pad in the middle (a thermal
+ * pad) doesn't count.
+ */
+export function fabBody(fp) {
+  const fab = layerBox(fp, 'F.Fab');
+  if (!fab || !(fab.x1 > fab.x0 && fab.y1 > fab.y0)) return null;
+  const hx = (fab.x1 - fab.x0) / 2, hy = (fab.y1 - fab.y0) / 2, cx = (fab.x0 + fab.x1) / 2, cy = (fab.y0 + fab.y1) / 2;
+  const edgePadInside = padsOf(fp).some((p) => Math.abs(p.at[0] - cx) < hx && Math.abs(p.at[1] - cy) < hy && (Math.abs(p.at[0] - cx) > hx * 0.5 || Math.abs(p.at[1] - cy) > hy * 0.5));
+  return edgePadInside ? null : fab;
+}
+
+/**
+ * Pads on all four sides (a QFP or QFN): { l, r, t, b (the pads on each side), centre (pads in the
+ * middle), c (the centre) }, or null when the pads aren't round four sides.
+ */
+export function quadSides(fp) {
+  const pads = padsOf(fp);
+  if (pads.length < 8) return null;
+  const pb = padsBox(fp), cx = (pb.x0 + pb.x1) / 2, cy = (pb.y0 + pb.y1) / 2;
+  const hx = Math.max(...pads.map((p) => Math.abs(p.at[0] - cx))) || 1, hy = Math.max(...pads.map((p) => Math.abs(p.at[1] - cy))) || 1;
+  const out = { l: [], r: [], t: [], b: [], centre: [], c: [cx, cy] };
+  for (const p of pads) {
+    const dx = (p.at[0] - cx) / hx, dy = (p.at[1] - cy) / hy;
+    if (Math.abs(dx) < 0.6 && Math.abs(dy) < 0.6) out.centre.push(p);
+    else if (Math.abs(dx) >= Math.abs(dy)) out[dx < 0 ? 'l' : 'r'].push(p);
+    else out[dy < 0 ? 't' : 'b'].push(p);
+  }
+  return ['l', 'r', 't', 'b'].every((k) => out[k].length >= 2) ? out : null;
+}
+
 /** Where the package's body is, on the board: its fab outline, else the courtyard less 0.25 mm, else the pads. */
 export function bodyBox(fp) {
-  const fab = layerBox(fp, 'F.Fab');
-  if (fab && fab.x1 > fab.x0 && fab.y1 > fab.y0) return fab;
+  const fab = fabBody(fp);
+  if (fab) return fab;
   const c = courtyardBox(fp), e = 0.25 * MM;
   if (c && c.x1 - c.x0 > 2 * e && c.y1 - c.y0 > 2 * e) return { x0: c.x0 + e, y0: c.y0 + e, x1: c.x1 - e, y1: c.y1 - e };
   return padsBox(fp) || { x0: -MM, y0: -MM, x1: MM, y1: MM };
@@ -93,6 +128,7 @@ function nameHints(name = '') {
   if (/^LED_D?(5|5\.0)mm|LED_D5/i.test(n)) return ['led5'];
   if (/PinHeader|PinSocket|Header/i.test(n)) return ['header'];
   if (/QFN|DFN/i.test(n)) return ['qfn'];
+  if (/QFP|TQFP|LQFP|PQFP/i.test(n)) return ['qfp'];
   if (/SOT-223/i.test(n)) return ['sot223'];
   if (/SOT-23-5|SOT-23-6/i.test(n)) return ['sot23-5'];
   if (/SOT-23/i.test(n)) return ['sot23'];
@@ -131,7 +167,10 @@ function fitByPads(fp) {
     if (c && Math.min(c.x1 - c.x0, c.y1 - c.y0) < 3.5 * MM) return ['header', 'radial', 'led5'];
     return ['radial', 'led5', 'axial'];
   }
-  if (smd && ['l', 'r', 't', 'b'].every((s) => sides.has(s))) return ['qfn', 'soic'];
+  // pads on all four sides: leads (a QFP), or pads under the edge with a thermal pad (a QFN)
+  const quad = smd && quadSides(fp);
+  if (quad) return quad.centre.length ? ['qfn', 'qfp'] : ['qfp', 'qfn'];
+  if (smd && ['l', 'r', 't', 'b'].every((s) => sides.has(s))) return ['qfn', 'qfp', 'soic'];
   if (smd) {
     if (n === 3) return ['sot23', 'sot223', 'soic'];
     if (n === 5) return ['sot23-5', 'soic'];
@@ -167,15 +206,15 @@ function gullwing(id, name, { height, standoff, dot = true }) {
     fields: [nmField('length', 'Body length (x)'), nmField('width', 'Body width (y)'), nmField('height', 'Body height'), nmField('standoff', 'Standoff'), nmField('leadThick', 'Lead thickness'), choice('body', 'Body', BODY_MATERIALS)],
     defaults(fp) {
       // the body between the rows of pads (they reach under it a little), and past the row's ends
-      const r = padRows(fp), fab = layerBox(fp, 'F.Fab');
+      const r = padRows(fp), fab = fabBody(fp);
       if (fab) return { length: r6(fab.x1 - fab.x0), width: r6(fab.y1 - fab.y0), height: r6(height * MM), standoff: r6(standoff * MM), leadThick: r6(0.15 * MM), body: 'plastic-black' };
       const across = r ? Math.max(0.6 * MM, r.across - 0.54 * r.padLen) : 2 * MM, along = r ? r.span + Math.max(1.0 * MM, r.pitch * 0.8) : 2 * MM;
       const [length, width] = !r || r.axis === 'x' ? [across, along] : [along, across];
       return { length: r6(length), width: r6(width), height: r6(height * MM), standoff: r6(standoff * MM), leadThick: r6(0.15 * MM), body: 'plastic-black' };
     },
     shapes(fp, p) {
-      const r = padRows(fp), b = bodyBox(fp);
-      const cx = r ? r.c[0] : (b.x0 + b.x1) / 2, cy = r ? r.c[1] : (b.y0 + b.y1) / 2;
+      const r = padRows(fp), b = bodyBox(fp), q = quadSides(fp);
+      const cx = q ? q.c[0] : r ? r.c[0] : (b.x0 + b.x1) / 2, cy = q ? q.c[1] : r ? r.c[1] : (b.y0 + b.y1) / 2;
       const x0 = cx - p.length / 2, x1 = cx + p.length / 2, y0 = cy - p.width / 2, y1 = cy + p.width / 2;
       const out = [{ id: 'body', name: 'Body', kind: 'box', material: p.body, at: [r6(cx), r6(cy), p.standoff], size: [p.length, p.width, p.height] }];
       const zLead = p.standoff + p.height * 0.35;
@@ -233,6 +272,20 @@ export const GENERATORS3D = {
     },
   },
   soic: gullwing('soic', 'SOIC / SOP / TSSOP', { height: 1.5, standoff: 0.1 }),
+  qfp: (() => {
+    const g = gullwing('qfp', 'QFP / TQFP / LQFP', { height: 1.0, standoff: 0.1 });
+    return {
+      ...g,
+      defaults(fp) {
+        const base = g.defaults(fp), q = quadSides(fp);
+        if (!q || fabBody(fp)) return { ...base, height: r6((/LQFP/i.test(fp?.name || '') ? 1.4 : 1.0) * MM) };
+        // the body ends at the pads' inner ends (a 14 mm TQFP's lands start at 7 mm), so no pad is under it
+        const edge = (list, k) => list.reduce((a, p) => a + Math.abs(p.at[k] - q.c[k]) - padExt(p)[k] / 2, 0) / list.length;
+        const hx = Math.min(edge(q.l, 0), edge(q.r, 0)), hy = Math.min(edge(q.t, 1), edge(q.b, 1));
+        return { ...base, length: r6(2 * hx), width: r6(2 * hy), height: r6((/LQFP/i.test(fp?.name || '') ? 1.4 : 1.0) * MM) };
+      },
+    };
+  })(),
   sot23: gullwing('sot23', 'SOT-23', { height: 1.0, standoff: 0.1, dot: false }),
   'sot23-5': gullwing('sot23-5', 'SOT-23-5', { height: 1.0, standoff: 0.1 }),
   sot223: gullwing('sot223', 'SOT-223', { height: 1.6, standoff: 0.1, dot: false }),
@@ -241,7 +294,7 @@ export const GENERATORS3D = {
     fields: [nmField('length', 'Body length (x)'), nmField('width', 'Body width (y)'), nmField('height', 'Body height')],
     defaults(fp) {
       // the body's edge just past the side pads' centres (their outer halves stick out a little)
-      const fab = layerBox(fp, 'F.Fab'), pads = padsOf(fp);
+      const fab = fabBody(fp), pads = padsOf(fp);
       if (fab) return { length: r6(fab.x1 - fab.x0), width: r6(fab.y1 - fab.y0), height: r6(0.85 * MM) };
       const hx = Math.max(...pads.map((q) => Math.abs(q.at[0]))), hy = Math.max(...pads.map((q) => Math.abs(q.at[1])));
       return { length: r6(2 * hx + 0.1 * MM), width: r6(2 * hy + 0.1 * MM), height: r6(0.85 * MM) };
