@@ -173,6 +173,7 @@ test('a bus: nets that join the same parts are found in pin order and routed sid
   assert.equal(ratsnest(project).wires.length, 0);
   assert.deepEqual(errors(project), []);
   assert.equal(res.vias.length, 0);                                           // in order: nothing crosses
+  assert.ok(res.tracks.every(octilinear), 'every track straight or at 45°');
   // side by side at even spacing: wherever neighbours run alongside each other, straight or at
   // 45°, they're exactly one spacing apart: here the rules' minimum (0.45 mm), more than the
   // default bus spacing (0.35 mm)
@@ -189,6 +190,7 @@ test('bus spacing: side-by-side tracks at the spacing asked for, never under the
   assert.equal(res.routed.length, 4);
   applyAutoroute(project.board, res);
   assert.deepEqual(errors(project), []);
+  assert.ok(res.tracks.every(octilinear), 'every track straight or at 45°');
   const gaps = busGaps(res, 1_200_000);
   assert.ok(gaps.length >= 6, `${gaps.length} stretches side by side`);
   for (const { pair, gap } of gaps) assert.ok(Math.abs(gap - 600_000) < 10_000, `${pair}: ${gap / 1e6} mm apart, not 0.6`);
