@@ -68,11 +68,11 @@ Settings → AI:
 - **Copper:** read a footprint's pads (position, size, layers, net), add tracks from pad to pad
   through given points, vias, and zones (a GND pour over the board, a rectangle or a polygon), list
   them by id and delete them, or rip up a net. A track between pads of different nets, or a via on
-  another net's copper, is refused.
+  another net's copper, is refused. The autorouter can route the rest (#137).
 - **Notes:** read the project notes, and add to or rewrite them when you ask.
 - **Undo:** the AI can take back its own last edits (`undo_ai_edit`). It stops at an edit you made,
   and can't undo library changes.
-- Not yet: automatic routing, fab output, selecting and zooming to what it did, a rendered picture
+- Not yet: fab output, selecting and zooming to what it did, a rendered picture
   of the sheet for the AI (you can still **Attach view**), and the MCP server for outside AI apps
   (ADR-0009), all on the same tools.
 
