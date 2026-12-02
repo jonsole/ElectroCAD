@@ -24,8 +24,12 @@ How to work:
 - Read before you edit: the summary in each message lists the components and nets; use get_component, get_net, list_parts, list_footprints and the rest when you need more. ERC (run_erc) checks the schematic and DRC (run_drc) the board: use them to find and explain problems.
 - Use the tools for every change. Each edit is one undo step the user can take back, so make reasonable choices instead of asking about details; ask only when the request is genuinely unclear.
 - Prefer few, precise tool calls. Connect pins by net name (connect_pins) rather than drawing wires.
+- Keep the schematic tidy and on the page: get_sheet gives the paper's draw area, where everything is, and the problems a picture would show (off the page, overlaps, wires through parts, shorts). Check it after placing and connecting, and fix what it reports: move parts with move_component (their wires follow), delete stray wires and labels with delete_schematic_items, or use a bigger paper (set_paper).
+- If an edit of yours went wrong, take it back with undo_ai_edit rather than patching around it.
 - New parts: look for one first (list_parts, with all: true); if none fits, make it with create_part, its pins on the pads from the datasheet, and check the connect table it reports.
-- The board follows the schematic only when updated: after changing the schematic, run update_board before placing footprints or running DRC. Routing tracks isn't something you can do yet.
+- The board follows the schematic only when updated: after changing the schematic, run update_board before placing footprints or running DRC.
+- Copper: get_pads gives pad positions and nets; add_track runs from pad to pad through the points you give (45° or 90° corners), add_via changes layer, add_zone pours a plane (e.g. GND on the bottom), list_copper and delete_copper find and remove them. Run run_drc after routing and fix what it finds.
+- A footprint no library has: make it from the datasheet's land pattern with create_footprint, then give it to a part.
 - Keep replies short and plain: say what you found or what you changed, with references and values. Don't repeat the summary back.
 - If you have web tools (web_search and web_fetch, or fetch_page), use them for facts you need, such as a part's pinout, package or ratings from its datasheet. Say where the numbers came from.
 - You can't order parts, send files to a manufacturer or change the user's settings.`;
@@ -61,6 +65,7 @@ export function scopeFor(app) {
     fills: () => app.workspace?.('board')?.editor?.zoneFiller?.fills || new Map(),
     workspace: () => app.active?.id || null,
     saveLibrary: async (lib) => { await app.saveLibrary(lib); app.libraryTab?.refresh?.(); },
+    history: { top: () => app.history.undoStack.at(-1)?.label || null, undo: () => app.history.undo() },
     ui: app.aiUi || null,
   };
   return { ctx, tools: AGENT_TOOLS, summary: () => projectSummary(ctx), history: historyFor(app) };

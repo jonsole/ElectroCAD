@@ -32,22 +32,39 @@ Settings → AI:
 
 - **Read:** a summary of the project, components, nets, the parts and footprints in your libraries
   (search with wildcards, `74HC*`), ERC and DRC, and the board.
-- **Schematic:** place parts (in free space when no position is given; every unit of a multi-unit
-  part), set values, footprints and fields (MPN…), move and delete components, and **connect pins by
-  net name**: each pin gets a short wire and a label (a power symbol for rails like VCC or +3V3, a
-  ground symbol for GND). Pins are named `REF.PIN`, by pin name or pad number (`R1.1`, `U1.VCC`), and
-  `U1A.OUT` or `U1.A.OUT` for one unit of several. No-connect marks and labels too.
+- **Schematic:** place parts (in free space on the page, clear of the title block, when no position
+  is given; every unit of a multi-unit part), set values, footprints and fields (MPN…), move
+  components (their wires follow; the stubs and labels `connect_pins` drew move with the part) and
+  delete them, and **connect pins by net name**: each pin gets a short wire and a label (a power
+  symbol for rails like VCC or +3V3, a ground symbol for GND). Pins are named `REF.PIN`, by pin name
+  or pad number (`R1.1`, `U1.VCC`), and `U1A.OUT` or `U1.A.OUT` for one unit of several. No-connect
+  marks and labels too.
+- **Sheet:** `get_sheet` gives the paper size and the area to draw in, each part's box, every wire,
+  label and no-connect by id, and the problems a picture would show: things off the page or on the
+  title block, overlapping parts and labels, wires through a part's body, and **shorts** (two net
+  names joined, with the labels and wires that carry them). The AI can delete wires, labels and
+  no-connects by id to fix one, and change the paper size.
 - **Library:** make a part in one of your libraries (a new "My parts" if you have none): its units
   with generated symbols (an IC box with pins left and right, or a resistor, capacitor, diode, LED,
   op-amp, power unit), a footprint from any library, and its pins on the datasheet's pads. It reports
-  the connect table so it can check itself. It can also add footprints to a part, fix which pad a pin
-  goes to, and choose which libraries the project uses. **Library changes are saved with the library
-  and aren't undone by Undo this reply**: change or delete the part in the Library tab.
+  the connect table so it can check itself. It can **make footprints** too: a standard package from
+  a few numbers (chip, SOIC, DIP, header, QFN, QFP) or any pads it lists from the datasheet's land
+  pattern, with body, silk, pin-1 mark and courtyard. It can also add footprints to a part, fix which
+  pad a pin goes to, and choose which libraries the project uses. **Library changes are saved with
+  the library and aren't undone by Undo this reply**: change or delete the part or footprint in the
+  Library tab.
 - **Board:** update the board from the schematic, set a rectangular outline (rounded corners if you
   like), place a footprint (position, rotation, side, lock), and arrange footprints inside the
   outline or along one of its edges.
-- Not yet: routing tracks, fab output, selecting and zooming to what it did, and the MCP server for
-  outside AI apps (ADR-0009), all on the same tools.
+- **Copper:** read a footprint's pads (position, size, layers, net), add tracks from pad to pad
+  through given points, vias, and zones (a GND pour over the board, a rectangle or a polygon), list
+  them by id and delete them, or rip up a net. A track between pads of different nets, or a via on
+  another net's copper, is refused.
+- **Undo:** the AI can take back its own last edits (`undo_ai_edit`). It stops at an edit you made,
+  and can't undo library changes.
+- Not yet: automatic routing, fab output, selecting and zooming to what it did, a rendered picture
+  of the sheet for the AI (you can still **Attach view**), and the MCP server for outside AI apps
+  (ADR-0009), all on the same tools.
 
 ## Privacy and safety
 
@@ -62,7 +79,8 @@ Settings → AI:
 ## Code
 
 - `src/renderer/agent/`: the tool layer. `core.js` (what a tool is, running one, mm), `read.js`
-  (read tools and the summary), `schematic.js`, `library.js`, `board.js`, `schema.js` (input checks).
+  (read tools and the summary), `sheet.js` (layout and problems), `schematic.js`, `library.js`,
+  `board.js`, `copper.js` (pads, tracks, vias, zones), `undo.js`, `schema.js` (input checks).
 - `src/renderer/ai/`: `chat.js` (the loop and the system prompt), `providers.js` (Anthropic and
   OpenAI-compatible adapters), `config.js` (settings, keys, the desktop request bridge), `window.js`,
   `settings.js`, `webtool.js` (`fetch_page`).

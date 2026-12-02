@@ -32,7 +32,7 @@ const footprint = (name, pads) => ({ name, pads, graphics: [courtyard(pads)] });
  * A Footprint with its package's body on the fab layer: `body` is [w, h] mm centred on `at` (mm),
  * or { circle: d } round `at`. The courtyard takes in the pads and the body.
  */
-function withBody(name, pads, body, at = [0, 0], { silk = 'outline' } = {}) {
+export function withBody(name, pads, body, at = [0, 0], { silk = 'outline' } = {}) {
   const [cx, cy] = at.map(r);
   if (body.circle) {
     const rad = r(body.circle / 2), box = { x0: cx - rad, y0: cy - rad, x1: cx + rad, y1: cy + rad };
