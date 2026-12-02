@@ -29,6 +29,15 @@ const top = await tool.run(scope.ctx, { footprint: 'SOIC-8_3.9x4.9mm_P1.27mm', v
 const img1 = new Image(); img1.src = `data:image/jpeg;base64,${top.images[0].data}`; await img1.decode();
 check('one view', img1.width === 400 && top.views.length === 1 && /^Front/.test(top.views[0]) && top.xray, [img1.width, top.views]);
 await save('soic-front-xray', top.images[0]);
+// a close-up of pin 1's lead (#157): one big view, its rulers spanning under 2 mm
+const cu = await tool.run(scope.ctx, { footprint: 'SOIC-8_3.9x4.9mm_P1.27mm', views: ['front'], frame: ['Lead 1'], size: 800 });
+const cimg = new Image(); cimg.src = `data:image/jpeg;base64,${cu.images[0].data}`; await cimg.decode();
+const cx = cu.closeUp?.x, cz = cu.closeUp?.z;
+check('close-up', cimg.width === 800 && cx && cx[1] - cx[0] < 2 && cz[1] - cz[0] < 2, [cimg.width, cu.closeUp]);
+await save('soic-lead1-closeup', cu.images[0]);
+const iso = await tool.run(scope.ctx, { footprint: 'SOIC-8_3.9x4.9mm_P1.27mm', views: ['iso', 'top'], frame: ['pad:1', 'Pin 1 mark'], zoom: 1.5 });
+check('close-up iso', iso.images[0].data.length > 5000 && iso.closeUp, iso.closeUp);
+await save('soic-pin1-iso', iso.images[0]);
 for (const f of ['TO-263-2', 'TO-252-2', 'SOT-89-3', 'QFN-16-1EP_3x3mm_P0.5mm_EP1.65x1.65mm', 'LED_D5.0mm']) {
   const x = await tool.run(scope.ctx, { footprint: f });
   await save(f, x.images[0]);
