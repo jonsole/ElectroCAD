@@ -38,6 +38,8 @@ import { padOnLayer } from './footprint.js';
 const low = (s) => String(s || '').toLowerCase();
 /** The coarsest lattice the autorouter uses, nm. */
 export const MAX_PITCH = 100_000;
+/** Tracks running side by side (a bus), centre to centre, unless the rules ask for more, nm. */
+export const DEFAULT_BUS_SPACING = 350_000;
 const SQ2 = Math.SQRT2;
 // the eight lattice directions, anticlockwise from +X (screen: +Y is down)
 const DX = [1, 1, 0, -1, -1, -1, 0, 1];
@@ -186,6 +188,8 @@ const foreign = (g, li, c, net) => (g.n1[li][c] === net ? g.d2[li][c] : g.d1[li]
  *   nets: Net names to route (default: every Net with unrouted connections)
  *   layers: routing layers (default routingLayers(board)); style: ROUTE_STYLES key; weights
  *   buses: false to route every net on its own (default: buses as bundles, findBuses)
+ *   busSpacing: side-by-side tracks centre to centre, nm (default DEFAULT_BUS_SPACING; never under
+ *     the rules' minimum: half each width plus the clearance)
  *   even: false to leave side-by-side tracks where the lattice put them (default: one pitch apart)
  *   pitch: lattice pitch, nm (default half of track width + clearance)
  *   passes: congestion passes (default 12); timeLimit: ms (default 30 000)
@@ -222,6 +226,7 @@ export function autoroute(project, board = project.board, opts = {}) {
   let div = Math.ceil(tp / MAX_PITCH);
   while (marginBand(div)) div++;
   const pitch = opts.pitch || Math.round(tp / div);
+  const busSpacing = opts.busSpacing ?? DEFAULT_BUS_SPACING;
   const reach = dMax / 2 + cMax + 2 * pitch;
   const g = buildGrid(project, board, { pitch, layers, reach });
   const { nx, ny, N } = g;
@@ -374,7 +379,8 @@ export function autoroute(project, board = project.board, opts = {}) {
       }
     }
     // the band one track pitch out from its centre line (Chebyshev steps)
-    n.hugK = Math.max(1, Math.ceil(latticeR(n.spec.width / 2 + n.spec.clear + wMax / 2) / pitch - 1e-9)); // the first lane it may take
+    // the first lane it may take, and no nearer than the bus spacing
+    n.hugK = Math.max(1, Math.ceil(latticeR(n.spec.width / 2 + n.spec.clear + wMax / 2) / pitch - 1e-9), Math.ceil(busSpacing / pitch - 1e-9));
     // its Vias too: a Via beside one of them (a row of Vias, the bus changing layer together) costs less
     n.guideVias = g0.paths.flatMap((p) => p.vias.map((v) => g.cellOf(v.at)));
     n.viaBand = [Math.round((n.spec.dia + n.spec.viaClear) / pitch), Math.round((2 * n.spec.dia + 2 * n.spec.viaClear) / pitch)];
@@ -695,16 +701,23 @@ export function autoroute(project, board = project.board, opts = {}) {
     for (const n of [...buses.flat(), ...nets.filter((m) => !m.bus)]) {
       if (!n.paths.length) continue;
       if (done.length) {
-        const guides = done.flatMap((m) => m.paths.flatMap((p) => p.runs.flatMap((r) => r.pts.slice(1).map((b, k) => ({ l: r.l, a: r.pts[k], b, gap: n.spec.width / 2 + n.spec.clear + m.spec.width / 2 + 5 })))));
+        // the spacing: the bus spacing, or the rules' minimum where that's more; a bus net reaches
+        // its neighbour from up to three spacings off, another net closes up from where no
+        // track would fit between (under two minimum spacings)
+        const guides = done.flatMap((m) => {
+          const min = n.spec.width / 2 + n.spec.clear + m.spec.width / 2, gap = Math.max(min, busSpacing) + 5;
+          const far = n.bus ? gap * 3 : Math.max(gap, 2 * min - 1);
+          return m.paths.flatMap((p) => p.runs.flatMap((r) => r.pts.slice(1).map((b, k) => ({ l: r.l, a: r.pts[k], b, gap, far }))));
+        });
         const idx = exactIndex();
         let moved = 0;
-        for (const p of n.paths) for (const r of p.runs) for (let pass = 0; pass < 2; pass++) moved += evenRun(n, r, guides, n.bus ? 3 : 1.95, idx);
+        for (const p of n.paths) for (const r of p.runs) for (let pass = 0; pass < 2; pass++) moved += evenRun(n, r, guides, idx);
         if (moved) n.evened = moved;
       }
       done.push(n);
     }
   }
-  function evenRun(n, r, guides, reach, idx) {
+  function evenRun(n, r, guides, idx) {
     const pts = r.pts;
     let moved = 0;
     // segment k (pts[k] to pts[k+1]) moves when both its ends are corners, not the run's ends
@@ -719,7 +732,7 @@ export function autoroute(project, board = project.board, opts = {}) {
         const gx = gs.b[0] - gs.a[0], gy = gs.b[1] - gs.a[1], gl = Math.hypot(gx, gy);
         if (gl < 1 || Math.abs(tx * gy - ty * gx) / gl > 1e-3) continue;
         const d = (a[0] - gs.a[0]) * nxv + (a[1] - gs.a[1]) * nyv; // signed offset of this line from the guide's
-        if (Math.abs(d) < gs.gap * 0.5 || Math.abs(d) > gs.gap * reach) continue;
+        if (Math.abs(d) < gs.gap * 0.5 || Math.abs(d) > gs.far) continue;
         const p0 = (gs.a[0] - a[0]) * tx + (gs.a[1] - a[1]) * ty, p1 = (gs.b[0] - a[0]) * tx + (gs.b[1] - a[1]) * ty;
         const overlap = Math.min(len, Math.max(p0, p1)) - Math.max(0, Math.min(p0, p1));
         if (overlap < Math.min(len, gl) * 0.5) continue;

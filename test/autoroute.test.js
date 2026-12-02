@@ -10,7 +10,7 @@ import { ratsnest, netIslands } from '../src/renderer/core/ratsnest.js';
 import { rectOutline } from '../src/renderer/core/board.js';
 import { runDrc } from '../src/renderer/core/drc.js';
 import { History } from '../src/renderer/core/history.js';
-import { autoroute, applyAutoroute, routingLayers, ROUTE_STYLES, MAX_PITCH, findBuses } from '../src/renderer/core/autoroute.js';
+import { autoroute, applyAutoroute, routingLayers, ROUTE_STYLES, MAX_PITCH, findBuses, DEFAULT_BUS_SPACING } from '../src/renderer/core/autoroute.js';
 import { runTool } from '../src/renderer/agent/core.js';
 import { AGENT_TOOLS } from '../src/renderer/agent/index.js';
 import { STARTER_LIBRARY, BUILTIN_LIBRARIES } from '../src/renderer/library/starter.js';
@@ -125,7 +125,8 @@ test('the AI\'s autoroute tool: one undo step, and what is left', async () => {
   assert.ok(!again.ok);
 });
 
-test('a bus: nets that join the same parts are found in pin order and routed side by side, without crossing', async () => {
+/** Two four-pin connectors, pin k to pin k: a bus of four nets. */
+async function busBoard() {
   let project = newProject('Bus');
   const history = new History(() => project, (q) => { project = q; });
   const ctx = { project: () => project, edit: (l, fn) => history.transact(l, fn), libraries: () => BUILTIN_LIBRARIES };
@@ -137,6 +138,29 @@ test('a bus: nets that join the same parts are found in pin order and routed sid
   await run('set_outline', { width: 40, height: 30, at: [0, 0] });
   await run('place_footprint', { ref: 'J1', at: [6, 8] });
   await run('place_footprint', { ref: 'J2', at: [32, 18] });
+  return project;
+}
+
+/** The distances between neighbours' long stretches side by side (parallel, overlapping, within `within`). */
+function busGaps(res, within) {
+  const segs = (net) => res.tracks.filter((t) => t.net === net && Math.hypot(t.b[0] - t.a[0], t.b[1] - t.a[1]) > 2e6);
+  const alongside = (a, b) => {
+    const ux = a.b[0] - a.a[0], uy = a.b[1] - a.a[1], L = Math.hypot(ux, uy), vx = b.b[0] - b.a[0], vy = b.b[1] - b.a[1];
+    if (Math.abs(ux * vy - uy * vx) / L / Math.hypot(vx, vy) > 0.001) return null; // not parallel
+    const p0 = ((b.a[0] - a.a[0]) * ux + (b.a[1] - a.a[1]) * uy) / L, p1 = ((b.b[0] - a.a[0]) * ux + (b.b[1] - a.a[1]) * uy) / L;
+    if (Math.min(L, Math.max(p0, p1)) - Math.max(0, Math.min(p0, p1)) < 1e6) return null;  // not side by side
+    return Math.abs(((b.a[0] - a.a[0]) * uy - (b.a[1] - a.a[1]) * ux) / L);
+  };
+  const out = [];
+  for (let k = 1; k < 4; k++) for (const a of segs(`D${k}`)) for (const b of segs(`D${k + 1}`)) {
+    const gap = alongside(a, b);
+    if (gap !== null && gap <= within) out.push({ pair: `D${k}–D${k + 1}`, gap });
+  }
+  return out;
+}
+
+test('a bus: nets that join the same parts are found in pin order and routed side by side, without crossing', async () => {
+  const project = await busBoard();
   const isl = netIslands(project, project.board).map((n) => ({ name: n.name, islands: n.islands }));
   const buses = findBuses(isl);
   assert.equal(buses.length, 1);
@@ -149,23 +173,29 @@ test('a bus: nets that join the same parts are found in pin order and routed sid
   assert.equal(ratsnest(project).wires.length, 0);
   assert.deepEqual(errors(project), []);
   assert.equal(res.vias.length, 0);                                           // in order: nothing crosses
-  // side by side at even spacing: wherever neighbours run alongside each other (parallel,
-  // overlapping, within two pitches), straight or at 45°, they're exactly one track pitch apart
+  // side by side at even spacing: wherever neighbours run alongside each other, straight or at
+  // 45°, they're exactly one spacing apart: here the rules' minimum (0.45 mm), more than the
+  // default bus spacing (0.35 mm)
   const pitch = project.board.rules.trackWidth + project.board.rules.clearance;
-  const segs = (net) => res.tracks.filter((t) => t.net === net && Math.hypot(t.b[0] - t.a[0], t.b[1] - t.a[1]) > 2e6);
-  const alongside = (a, b) => {
-    const ux = a.b[0] - a.a[0], uy = a.b[1] - a.a[1], L = Math.hypot(ux, uy), vx = b.b[0] - b.a[0], vy = b.b[1] - b.a[1];
-    if (Math.abs(ux * vy - uy * vx) / L / Math.hypot(vx, vy) > 0.001) return null; // not parallel
-    const p0 = ((b.a[0] - a.a[0]) * ux + (b.a[1] - a.a[1]) * uy) / L, p1 = ((b.b[0] - a.a[0]) * ux + (b.b[1] - a.a[1]) * uy) / L;
-    if (Math.min(L, Math.max(p0, p1)) - Math.max(0, Math.min(p0, p1)) < 1e6) return null;  // not side by side
-    return Math.abs(((b.a[0] - a.a[0]) * uy - (b.a[1] - a.a[1]) * ux) / L);
-  };
-  let pairs = 0;
-  for (let k = 1; k < 4; k++) for (const a of segs(`D${k}`)) for (const b of segs(`D${k + 1}`)) {
-    const gap = alongside(a, b);
-    if (gap === null || gap > 2 * pitch) continue;
-    pairs++;
-    assert.ok(Math.abs(gap - pitch) < 10_000, `D${k}–D${k + 1}: ${gap / 1e6} mm apart, not ${pitch / 1e6}`);
-  }
-  assert.ok(pairs >= 6, `${pairs} stretches side by side`);                    // straight and 45° legs of each pair
+  assert.ok(pitch > DEFAULT_BUS_SPACING);
+  const gaps = busGaps(res, 2 * pitch);
+  for (const { pair, gap } of gaps) assert.ok(Math.abs(gap - pitch) < 10_000, `${pair}: ${gap / 1e6} mm apart, not ${pitch / 1e6}`);
+  assert.ok(gaps.length >= 6, `${gaps.length} stretches side by side`);        // straight and 45° legs of each pair
 });
+
+test('bus spacing: side-by-side tracks at the spacing asked for, never under the rules\' minimum', async () => {
+  const project = await busBoard();
+  const res = autoroute(project, project.board, { passes: 4, busSpacing: 600_000 });
+  assert.equal(res.routed.length, 4);
+  applyAutoroute(project.board, res);
+  assert.deepEqual(errors(project), []);
+  const gaps = busGaps(res, 1_200_000);
+  assert.ok(gaps.length >= 6, `${gaps.length} stretches side by side`);
+  for (const { pair, gap } of gaps) assert.ok(Math.abs(gap - 600_000) < 10_000, `${pair}: ${gap / 1e6} mm apart, not 0.6`);
+  // under the minimum: the minimum
+  const p2 = await busBoard();
+  const tight = autoroute(p2, p2.board, { passes: 4, busSpacing: 100_000 });
+  const min = p2.board.rules.trackWidth + p2.board.rules.clearance;
+  for (const { pair, gap } of busGaps(tight, 2 * min)) assert.ok(Math.abs(gap - min) < 10_000, `${pair}: ${gap / 1e6} mm`);
+});
+

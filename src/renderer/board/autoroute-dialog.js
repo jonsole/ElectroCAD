@@ -3,7 +3,7 @@
 // it all back), with a report of what it couldn't route and why.
 import { h, button, icon, modal, toast } from '../ui/dom.js';
 import { ratsnest } from '../core/ratsnest.js';
-import { applyAutoroute, ROUTE_STYLES, DEFAULT_STYLE, routingLayers } from '../core/autoroute.js';
+import { applyAutoroute, ROUTE_STYLES, DEFAULT_STYLE, DEFAULT_BUS_SPACING, routingLayers } from '../core/autoroute.js';
 import { runAutoroute } from './autorouteRun.js';
 
 const PREF = 'electrocad.autoroute';
@@ -27,6 +27,8 @@ export function openAutorouteDialog(editor) {
   const style = h('select', { class: 'select', 'aria-label': 'Style' }, ...Object.entries(ROUTE_STYLES).map(([k, s]) => h('option', { value: k }, s.label)));
   style.value = ROUTE_STYLES[pref.style] ? pref.style : DEFAULT_STYLE;
   const time = h('input', { class: 'input', type: 'number', min: 5, max: 1800, step: 5, value: pref.time || 60, 'aria-label': 'Time limit, seconds' });
+  const busMm = Number.isFinite(pref.busSpacing) ? pref.busSpacing : DEFAULT_BUS_SPACING / 1e6;
+  const bus = h('input', { class: 'input', type: 'number', min: 0, max: 5, step: 0.01, value: busMm, 'aria-label': 'Bus spacing, mm' });
   const row = (label, el, tip) => h('label', { class: 'field', title: tip || '' }, h('span', {}, label), el);
   const status = h('div', { class: 'autoroute-status', role: 'status', 'aria-live': 'polite' });
   const report = h('div', { class: 'autoroute-report' });
@@ -44,14 +46,16 @@ export function openAutorouteDialog(editor) {
     h('div', { class: 'autoroute-form' },
       row('Nets', scope),
       row('Style', style, '45° runs: diagonal where that is shorter, with few bends and vias, as most boards are routed by hand. Across and down: the top layer runs across and the bottom down, in straight runs. Compact: the shortest way. Nets that join the same parts (a bus) are routed side by side, in the order of their pins.'),
+      row('Bus spacing (mm)', bus, 'Tracks running side by side, centre to centre: the nets of a bus, and others that run alongside. Never closer than the design rules allow (track width plus clearance).'),
       row('Time limit (s)', time, 'The router keeps improving until everything fits or this time is up.')),
     status, report,
     h('div', { class: 'modal-actions' }, cancel, run));
 
   async function start() {
-    const opts = { style: style.value, timeLimit: Math.max(5, Number(time.value) || 60) * 1000, ...(scope.value === 'sel' ? { nets: chosen } : {}) };
-    remember({ style: style.value, time: Number(time.value) || 60 });
-    run.disabled = true; scope.disabled = style.disabled = time.disabled = true;
+    const busV = Math.min(5, Math.max(0, Number(bus.value)));
+    const opts = { style: style.value, timeLimit: Math.max(5, Number(time.value) || 60) * 1000, busSpacing: Math.round((Number.isFinite(busV) ? busV : DEFAULT_BUS_SPACING / 1e6) * 1e6), ...(scope.value === 'sel' ? { nets: chosen } : {}) };
+    remember({ style: style.value, time: Number(time.value) || 60, busSpacing: Number.isFinite(busV) ? busV : undefined });
+    run.disabled = true; scope.disabled = style.disabled = time.disabled = bus.disabled = true;
     cancel.textContent = 'Stop';
     report.replaceChildren();
     status.replaceChildren(h('span', { class: 'spinner' }), h('span', {}, 'Routing…'));
@@ -61,7 +65,7 @@ export function openAutorouteDialog(editor) {
     try { res = await job.done; } catch (err) {
       job = null;
       status.replaceChildren(icon(err.stopped ? 'info' : 'warning', 16), h('span', {}, err.stopped ? 'Stopped: nothing was changed.' : `The autorouter failed: ${err.message}`));
-      run.disabled = false; scope.disabled = style.disabled = time.disabled = false; cancel.textContent = 'Close';
+      run.disabled = false; scope.disabled = style.disabled = time.disabled = bus.disabled = false; cancel.textContent = 'Close';
       return;
     }
     job = null;

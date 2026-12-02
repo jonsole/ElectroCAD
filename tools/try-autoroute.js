@@ -1,6 +1,7 @@
 // Autorouter trial (#137): rip up a region of a real board and route it again, then report what's
 // routed, what failed, the DRC and timing, and draw before/after pictures (SVG). Not a CI gate.
-//   node tools/try-autoroute.js [board.brd board.sch] [--box x0,y0,x1,y1 (mm)] [--style clean|compact] [--out dir]
+//   node tools/try-autoroute.js [board.brd board.sch] [--box x0,y0,x1,y1 (mm)] [--style diagonal|clean|compact]
+//     [--bus-spacing mm] [--weights json] [--passes n] [--time ms] [--compare] [--no-even] [--zoom x0,y0,x1,y1] [--out dir]
 // With no board it uses toyotune_3s beside this checkout (../jonsole/toyotune).
 const path = require('node:path');
 const fs = require('node:fs');
@@ -44,7 +45,7 @@ let copperIndexOf;
   const ripped = { wires: ratsnest(project, board, fills).wires.length, tracks: orig.tracks.length, vias: orig.vias.length };
   draw('ripped.svg');
   const len = (ts) => ts.reduce((s, t) => s + Math.hypot(t.b[0] - t.a[0], t.b[1] - t.a[1]), 0) / MM;
-  const res = autoroute(project, board, { log: (m) => console.log('  ' + m), passes: Number(opt('--passes', 12)), fills, even: !args.includes('--no-even'), style: opt('--style', undefined), weights: JSON.parse(opt('--weights', '{}')), timeLimit: Number(opt('--time', 60000)) });
+  const res = autoroute(project, board, { log: (m) => console.log('  ' + m), passes: Number(opt('--passes', 12)), fills, even: !args.includes('--no-even'), ...(opt('--bus-spacing') ? { busSpacing: Number(opt('--bus-spacing')) * MM } : {}), style: opt('--style', undefined), weights: JSON.parse(opt('--weights', '{}')), timeLimit: Number(opt('--time', 60000)) });
   applyAutoroute(board, res);
   fills = fillsOf();
   const after = { wires: ratsnest(project, board, fills).wires.length, drc: errors(fills) };

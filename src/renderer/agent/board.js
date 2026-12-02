@@ -138,13 +138,13 @@ export const BOARD_TOOLS = [
   {
     name: 'autoroute', kind: 'edit', summary: (i) => `Autoroute ${i.nets ? i.nets.join(', ') : 'the unrouted nets'}`,
     description: 'Route the board\'s unrouted connections (its airwires) automatically, on the outer copper layers, leaving the copper that is there in place. Place the footprints well first: connectors on edges, parts that share many nets close together, short airwires. Nets that join the same parts (a bus) are routed side by side in pin order. Returns what it routed and, for each net it could not, why; move parts, change the outline or route those nets by hand, then run it again. Undo takes the whole run back.',
-    inputSchema: { type: 'object', additionalProperties: false, properties: { nets: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'Net names to route (default: every net with airwires)' }, style: { type: 'string', enum: Object.keys(ROUTE_STYLES), description: 'diagonal (default): 45° runs, few vias, as by hand; clean: top layer across, bottom down; compact: shortest' }, time_limit: { type: 'number', minimum: 5, maximum: 600, description: 'Seconds (default 30)' } } },
-    async run(ctx, { nets, style = 'diagonal', time_limit = 30 }) {
+    inputSchema: { type: 'object', additionalProperties: false, properties: { nets: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'Net names to route (default: every net with airwires)' }, style: { type: 'string', enum: Object.keys(ROUTE_STYLES), description: 'diagonal (default): 45° runs, few vias, as by hand; clean: top layer across, bottom down; compact: shortest' }, time_limit: { type: 'number', minimum: 5, maximum: 600, description: 'Seconds (default 30)' }, bus_spacing: { type: 'number', minimum: 0, maximum: 5, description: 'Tracks running side by side (a bus), centre to centre, mm (default 0.35; never under the design rules\' minimum)' } } },
+    async run(ctx, { nets, style = 'diagonal', time_limit = 30, bus_spacing }) {
       const p0 = project(ctx), fills = ctx.fills?.() || new Map();
       if (!(p0.board.outline || []).length) throw new ToolError('The board has no outline yet: set one with set_outline.');
       const before = ratsnest(p0, p0.board, fills).wires.length;
       if (!before) return { routed: 0, message: 'Nothing to route: there are no airwires.' };
-      const opts = { style, timeLimit: time_limit * 1000, ...(nets ? { nets } : {}) };
+      const opts = { style, timeLimit: time_limit * 1000, ...(bus_spacing != null ? { busSpacing: toNm(bus_spacing) } : {}), ...(nets ? { nets } : {}) };
       const res = ctx.autoroute ? await ctx.autoroute(p0, fills, opts) : autoroute(p0, p0.board, { ...opts, fills });
       if (res.tracks.length || res.vias.length) aiEdit(ctx, `autoroute ${res.routed.length} net${res.routed.length === 1 ? '' : 's'}`, (p) => applyAutoroute(p.board, res));
       const after = ratsnest(project(ctx), project(ctx).board, ctx.fills?.() || fills).wires.length;
