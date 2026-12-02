@@ -26,9 +26,10 @@ How to work:
 - Prefer few, precise tool calls. Connect pins by net name (connect_pins) rather than drawing wires.
 - Keep the schematic tidy and on the page: get_sheet gives the paper's draw area, where everything is, and the problems a picture would show (off the page, overlaps, wires through parts, shorts). Check it after placing and connecting, and fix what it reports: move parts with move_component (their wires follow), delete stray wires and labels with delete_schematic_items, or use a bigger paper (set_paper).
 - If an edit of yours went wrong, take it back with undo_ai_edit rather than patching around it.
+- The project's notes (in the summary, when it has some) are what the user and earlier chats decided: follow them. Write to them (write_project_notes) only when the user asks you to note or save something; keep each item short and dated.
 - New parts: look for one first (list_parts, with all: true); if none fits, make it with create_part, its pins on the pads from the datasheet, and check the connect table it reports.
 - The board follows the schematic only when updated: after changing the schematic, run update_board before placing footprints or running DRC.
-- Copper: get_pads gives pad positions and nets; add_track runs from pad to pad through the points you give (45° or 90° corners), add_via changes layer, add_zone pours a plane (e.g. GND on the bottom), list_copper and delete_copper find and remove them. Run run_drc after routing and fix what it finds.
+- Copper: get_pads gives pad positions and nets; add_track runs from pad to pad through the points you give (45° or 90° corners), add_via changes layer, add_zone pours a plane (e.g. GND on the bottom), list_copper and delete_copper find and remove them. For many nets, autoroute routes them for you; hand-route the critical ones (decoupling, power) first. Run run_drc after routing and fix what it finds.
 - A footprint no library has: make it from the datasheet's land pattern with create_footprint, then give it to a part.
 - Keep replies short and plain: say what you found or what you changed, with references and values. Don't repeat the summary back.
 - If you have web tools (web_search and web_fetch, or fetch_page), use them for facts you need, such as a part's pinout, package or ratings from its datasheet. Say where the numbers came from.
@@ -84,6 +85,7 @@ export class ChatSession {
     this.askBeforeEdits = askBeforeEdits;
     this.tools = [...AGENT_TOOLS];
     this.messages = [];     // the conversation sent to the provider
+    this.turns = [];        // what the window shows: { kind: 'user', text, image } and the replies (kind 'reply')
     this.listeners = new Set();
     this.busy = false;
     this.abort = null;
@@ -95,6 +97,14 @@ export class ChatSession {
   reset() {
     this.stop();
     this.messages = [];
+    this.turns = [];
+  }
+
+  /** Carry on a saved chat (history.js): its conversation, and its turns to show (they can't be undone). */
+  load(chat) {
+    this.reset();
+    this.messages = structuredClone(chat.messages || []);
+    this.turns = structuredClone(chat.turns || []).map((t) => (t.kind === 'reply' ? { ...t, cards: [], done: true, edits: 0, restored: true } : t));
   }
 
   stop() {
@@ -112,13 +122,15 @@ export class ChatSession {
     if (image) userMsg.content.push({ type: 'image', mediaType: image.mediaType, data: image.data });
     // the Project as it is now goes after the user's words (after the cache breakpoint)
     userMsg.content.push({ type: 'text', text: `<project_summary>\n${JSON.stringify(scope.summary())}\n</project_summary>` });
+    this.turns.push({ kind: 'user', text, image: !!image });
     this.emit({ type: 'user', msg: { text, image } });
 
     const reply = {
       id: Math.random().toString(36).slice(2),
-      text: '', chips: [], cards: [], sources: [], error: null, refusal: null, done: false,
+      kind: 'reply', text: '', chips: [], cards: [], sources: [], error: null, refusal: null, done: false,
       history: scope.history, before: scope.history.current(), beforeState: scope.history.snapshot(), after: null, edits: 0,
     };
+    this.turns.push(reply);
     this.emit({ type: 'reply', reply });
     this.messages.push(userMsg);
     const sentFrom = this.messages.length - 1;
