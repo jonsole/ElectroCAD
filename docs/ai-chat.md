@@ -81,14 +81,18 @@ Settings → AI:
   front and side, with rulers in the footprint's mm. **X-ray** makes everything but the leads
   see-through, to show leads under a body or shell. The picture shows in the tool's box in the chat
   (click it to see it bigger); saved chats don't keep it. The model's problems now include a lead
-  hidden inside a body or shell, and a pad a body sits on with no lead or terminal on it.
+  hidden inside a body or shell, and a pad a body sits on with no lead or terminal on it; and (#155) a
+  shape that floats with nothing joining it to the board, a lead that doesn't start on a body, and a
+  model more than 0.2 mm off the footprint's body outline on a side.
 - **Changing a model's shapes (#156):** the AI can change a few shapes of a model and leave the rest
   as they are, by the shapes' names: move one by an offset, change any of its numbers, rename it, add
   shapes (a tab, a mark) and take shapes away. A generated model is turned into its shapes first. A
   name used twice is picked by its place in the list (#2). A lead asked to **snap** starts on the
   nearest body: on its side over the pad, a third of the way up, or from where it was given (out to
   the side facing its pad when that's inside the body). Boxes and cylinders snap to their box, and
-  extrusions to their outline's box. The result lists the shapes and the model's problems. If the
+  extrusions to their outline's box. The result lists the shapes and the model's problems.
+  **fit_body** fits a box to the body outline on the fab layer, its size and centre seen from above
+  (#155): the fix for a model that reaches past, or stops short of, the outline. If the
   footprint is open in the Footprint editor, the change shows there and Undo there takes it back.
 - **Board:** update the board from the schematic, set a rectangular outline (rounded corners if you
   like), place a footprint (position, rotation, side, lock), and arrange footprints inside the

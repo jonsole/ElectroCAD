@@ -7,7 +7,7 @@
 import { ToolError, aiEdit, toMm, toNm } from './core.js';
 import { writableLib, NOT_UNDONE } from './library.js';
 import { compByRef } from './read.js';
-import { GENERATORS3D, MATERIALS, fitFamilies, modelShapes, modelMesh, meshBounds, checkModel, layerBox, padsBox, courtyardBox, shapeMesh, toShapesModel } from '../library/models.js';
+import { GENERATORS3D, MATERIALS, fitFamilies, modelShapes, modelMesh, meshBounds, checkModel, layerBox, padsBox, courtyardBox, shapeMesh, toShapesModel, fitBodyShape } from '../library/models.js';
 import { footprintUsers, bumpPart } from '../core/library.js';
 import { footprintOf } from '../core/project.js';
 import { isBuiltinLibrary } from '../library/starter.js';
@@ -149,6 +149,13 @@ async function saved(ctx, lib, id) {
   return { usedBy: users.map((u) => u.name), ...(placed ? { next: 'Components in this project use it: run update_from_library to show the new model on the board.' } : {}), note: NOT_UNDONE };
 }
 
+/** Fit the shape called `name` to the fab outline (#155); `find` picks it (default: by name). */
+function fitBody(fp, shapes, name, find) {
+  const s = find ? find(name) : shapes.find((x) => low(x.name) === low(name));
+  if (!s) throw new ToolError(`fit_body: there's no shape ${name}. The shapes: ${shapes.map((x) => x.name || x.kind).join(', ')}.`);
+  try { return fitBodyShape(fp, s); } catch (e) { throw new ToolError(`fit_body: ${e.message}`); }
+}
+
 const SHAPE = {
   type: 'object', additionalProperties: false, required: ['kind'],
   properties: {
@@ -247,9 +254,11 @@ export const MODEL_TOOLS = [
         params: { type: 'object', description: 'generator: numbers to change from its defaults (lengths in mm), choices by id, colours #rrggbb' },
         shapes: { type: 'array', items: SHAPE, minItems: 1, maxItems: 200, description: 'A model made of these shapes (instead of a generator)' },
         remove: { type: 'boolean', description: 'Take its model away (it shows as a grey box)' },
+        fit_body: str('With shapes: fit this box (by name) to the body outline on the fab layer, its x/y size and centre (its height stays)'),
       },
     },
     async run(ctx, i) {
+      if (i.fit_body && !i.shapes) throw new ToolError('fit_body goes with shapes (or use edit_model_shapes with fit_body to fit a shape of the model it has).');
       const ways = ['generator', 'shapes', 'remove'].filter((k) => i[k] != null && i[k] !== false);
       if (ways.length !== 1) throw new ToolError('Give one of generator (with params), shapes, or remove: true.');
       if (i.params && !i.generator) throw new ToolError('params go with generator.');
@@ -269,6 +278,7 @@ export const MODEL_TOOLS = [
         const pads = new Set((fp.pads || []).map((p) => String(p.number)));
         i.shapes.forEach((s, k) => { if (s.kind === 'lead' && !pads.has(String(s.pad))) throw new ToolError(`Shape ${k + 1}: ${fp.name} has no pad ${s.pad}.`); });
         model = { source: 'shapes', shapes: i.shapes.map(shapeIn) };
+        if (i.fit_body) fitBody(fp, model.shapes, i.fit_body);
         snapLeads(fp, model.shapes, new Map(model.shapes.map((x, k) => [x, i.shapes[k].snap ? (i.shapes[k].from ? x.from : null) : undefined]).filter(([, v]) => v !== undefined)));
       }
       if (model && fp.model?.placement && model.source === 'shapes') model.placement = fp.model.placement;
@@ -283,7 +293,7 @@ export const MODEL_TOOLS = [
   {
     name: 'edit_model_shapes', kind: 'edit', undoable: false,
     summary: (i) => `Change the 3D model of ${i.footprint}`,
-    description: 'Change some shapes of a footprint\'s 3D model and leave the rest as they are, by shape name (from get_footprint_model): add shapes, change any field of a shape or move it by an offset, rename (change with name), remove. A generated model is turned into its shapes first. A lead with snap: true starts on the nearest body shape. Use it instead of set_footprint_model for small changes; check the problems it reports and look with render_footprint_model.',
+    description: 'Change some shapes of a footprint\'s 3D model and leave the rest as they are, by shape name (from get_footprint_model): add shapes, change any field of a shape or move it by an offset, rename (change with name), remove. A generated model is turned into its shapes first. A lead with snap: true starts on the nearest body shape. fit_body fits a box to the body outline (fab). Use it instead of set_footprint_model for small changes; check the problems it reports and look with render_footprint_model.',
     inputSchema: {
       type: 'object', additionalProperties: false, required: ['footprint'],
       properties: {
@@ -291,10 +301,11 @@ export const MODEL_TOOLS = [
         change: { type: 'array', items: CHANGE, minItems: 1, maxItems: 200, description: 'Changes to shapes, by name, in order' },
         add: { type: 'array', items: SHAPE, minItems: 1, maxItems: 200, description: 'New shapes (as in set_footprint_model)' },
         remove: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'Shapes to take away, by name (or #n)' },
+        fit_body: str('Fit this box (by name) to the body outline on the fab layer: its x/y size and centre (its height stays). After the changes.'),
       },
     },
     async run(ctx, i) {
-      if (!i.change && !i.add && !i.remove) throw new ToolError('Give change, add or remove.');
+      if (!i.change && !i.add && !i.remove && !i.fit_body) throw new ToolError('Give change, add, remove or fit_body.');
       const { lib, id, fp } = usersFootprint(ctx, i);
       const m = fp.model;
       if (!m || m.source === 'mesh') throw new ToolError(m ? `${fp.name}'s model is an imported mesh: it has no shapes to change. Replace it with set_footprint_model.` : `${fp.name} has no model yet: make one with set_footprint_model.`);
@@ -342,6 +353,7 @@ export const MODEL_TOOLS = [
         if (a.snap) snaps.set(x, a.from ? x.from : null);
         added.push(x.name);
       }
+      if (i.fit_body) { const x = fitBody(fp, shapes, i.fit_body, find); if (!changed.includes(x.name)) changed.push(x.name); }
       if (!shapes.length) throw new ToolError('That would leave no shapes: use set_footprint_model with remove: true to take the model away.');
       snapLeads(fp, shapes, snaps);
       fp.model = model;
