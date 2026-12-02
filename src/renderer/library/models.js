@@ -365,9 +365,10 @@ export const GENERATORS3D = {
     fields: [nmField('length', 'Body length (x)'), nmField('width', 'Body width (y)'), nmField('height', 'Body height'), nmField('standoff', 'Standoff'),
       choice('notch', 'Notch', [['yes', 'At pin 1\'s end'], ['no', 'None']]), choice('dot', 'Pin 1 dot', [['yes', 'Yes'], ['no', 'No']])],
     defaults(fp) {
-      const r = padRows(fp);
-      const across = r ? Math.max(MM, r.across - 1.27 * MM) : 6.35 * MM, along = r ? r.span + 1.65 * MM : 9.27 * MM;
-      const [length, width] = !r || r.axis === 'y' ? [along, across] : [across, along];
+      // the body drawn on the fab layer (it runs half a pitch past the end pins, as the silk does), else from the pads
+      const r = padRows(fp), fab = fabBody(fp);
+      const across = r ? Math.max(MM, r.across - 1.27 * MM) : 6.35 * MM, along = r ? r.span + r.pitch : 10.16 * MM;
+      const [length, width] = fab ? [fab.x1 - fab.x0, fab.y1 - fab.y0] : !r || r.axis === 'y' ? [along, across] : [across, along];
       return { length: r6(length), width: r6(width), height: r6(3.3 * MM), standoff: r6(0.5 * MM), notch: 'yes', dot: 'yes' };
     },
     shapes(fp, p) {

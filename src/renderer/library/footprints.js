@@ -92,11 +92,12 @@ function silkCircle(pads, c, rad) {
   if (run.length) out.push(run);
   return out.filter((l) => l.length > 2).map(silkLine);
 }
-/** A DIP's silk: a box between the rows of pads, past the end pins, with a half-round notch at pin 1's end. */
+/** A DIP's silk: a box between the rows of pads, just past the body's ends, with a half-round notch at pin 1's end. */
 function silkDip(pads, box) {
   const xs = pads.map((p) => p.at[0]), ys = pads.map((p) => p.at[1]), padW = Math.max(...pads.map((p) => p.size[0]));
   const pitch = Math.min(...[...new Set(ys)].sort((a, b) => a - b).slice(1).map((v, i, a) => v - [...new Set(ys)].sort((u, w) => u - w)[i]));
-  const xh = Math.max(...xs) - padW / 2 - SILK_CLEAR, yh = Math.max(...ys) + Math.round(pitch * 0.52), nr = Math.min(r(1), xh * 0.4);
+  // across: between the rows of pads (the body covers it); along: just past the body's ends, as round an SMD body
+  const xh = Math.max(...xs) - padW / 2 - SILK_CLEAR, yh = Math.max(box.y1 + SILK_OUT, Math.max(...ys) + Math.round(pitch * 0.52)), nr = Math.min(r(1), xh * 0.4);
   return [
     silkLine([[-nr, -yh], [-xh, -yh], [-xh, yh], [xh, yh], [xh, -yh], [nr, -yh]]),
     { type: 'arc', layer: 'F.SilkS', start: [-nr, -yh], mid: [0, -yh + nr], end: [nr, -yh] },

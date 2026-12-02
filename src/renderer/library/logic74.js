@@ -6,8 +6,11 @@
 // Gates are drawn as gates (one Unit per gate, plus a power Unit, as KiCad's 74xx); everything
 // else is a box with its inputs on the left, outputs on the right, VCC on top and GND underneath.
 // Active-low pins carry an overbar (~{OE}); clock inputs the clock wedge.
+//
+// The single-gate parts (74LVC1G…, also made as AHC, AUC, HC…) only come as SMD: SOT-23 (the
+// default) and SC-70, five or six pins.
 import { mm } from '../core/units.js';
-import { soic, soicWide, tssop, dip } from './footprints.js';
+import { soic, soicWide, tssop, dip, sot23_5, sot23_6, sc70 } from './footprints.js';
 
 const G = mm(1.27); // one schematic grid step (50 mil)
 export const LOGIC74_ID = '74xx';
@@ -21,6 +24,10 @@ const PKG = {
   16: () => ({ SOIC16: soic(16), TSSOP16: tssop(16), DIP16: dip(16) }),
   20: () => ({ SOIC20: soicWide(20), TSSOP20: tssop(20), DIP20: dip(20) }),
   24: () => ({ SOIC24: soicWide(24), TSSOP24: tssop(24), DIP24: dip(24, 15.24) }),
+};
+const PKG1G = {
+  5: () => ({ SOT23_5: sot23_5(), SC70_5: sc70(5) }),
+  6: () => ({ SOT23_6: sot23_6(), SC70_6: sc70(6) }),
 };
 
 // ---------------------------------------------------------------- gate drawings
@@ -114,7 +121,7 @@ function box(name, { left = [], right = [], top = [], bottom = [] }) {
   const across = Math.max(top.length, bottom.length);
   const need = (longest(L) + longest(R)) * 0.75 * G + 3 * G;
   const hw = Math.max(4 * G, Math.ceil(need / 2 / G) * G, across * G + G);
-  const hh = rows * G + G;
+  const hh = Math.max(rows * G + G, top.length || bottom.length ? 4 * G : 0); // room for VCC and GND's names
   const y0 = -(rows - 1) * G;
   const pins = [];
   left.forEach((p, i) => { if (p) pins.push({ ...pinSpec(p), at: [-hw - 3 * G, y0 + 2 * i * G], dir: 'R', length: 3 * G }); });
@@ -145,6 +152,28 @@ function part(num, what, keywords, units, pins) {
   };
 }
 const unitNames = 'ABCDEFGH';
+
+const FAMILIES_1G = ['LVC', 'AHC', 'AHCT', 'AUC', 'HC', 'HCT', 'AUP'];
+/** A single-gate Part: `num` the type number ("00"), named and valued 74LVC1G<num>; 5 or 6 pins. */
+function part1g(num, what, keywords, units, pins = 5) {
+  const name = `74LVC1G${num}`;
+  const id = name.toLowerCase();
+  return {
+    id, name, prefix: 'U', defaultValue: name, category: 'Logic',
+    keywords: `${FAMILIES_1G.map((f) => `74${f.toLowerCase()}1g${num}`).join(' ')} 1g${num} single gate little logic ${what} ${keywords} logic`.toLowerCase(),
+    description: what,
+    origin: origin(id),
+    units,
+    footprints: PKG1G[pins](),
+    pinMap: {},
+  };
+}
+/** A single 2-input gate: A 1, B 2, GND 3, Y 4, VCC 5. */
+const single2 = (num, what, kind, invert, keywords = '') => part1g(num, what, keywords, [gate('A', kind, invert, ['1', '2'], '4'), powerUnit('B', '5', '3')]);
+/** A single 3-input gate (6 pins): A 1, GND 2, B 3, Y 4, VCC 5, C 6. */
+const single3 = (num, what, kind, invert, keywords = '') => part1g(num, what, keywords, [gate('A', kind, invert, ['1', '3', '6'], '4'), powerUnit('B', '5', '2')], 6);
+/** A single buffer or inverter: NC 1, A 2, GND 3, Y 4, VCC 5. */
+const single1 = (num, what, invert, extra = {}, keywords = '') => part1g(num, what, keywords, [gate('A', 'buf', invert, ['2'], '4', extra), powerUnit('B', '5', '3')]);
 
 /** Quad 2-input gates in the common layout (gates on 1-2/3, 4-5/6, 9-10/8, 12-13/11). */
 const quad2 = (num, what, kind, invert, extra = {}, keywords = '') => part(num, what, keywords, [
@@ -365,4 +394,30 @@ export const LOGIC74_PARTS = [
     left: [['5', 'A0'], ['3', 'A1'], ['14', 'A2'], ['12', 'A3'], ['6', 'B0'], ['2', 'B1'], ['15', 'B2'], ['11', 'B3'], null, ['7', 'CIN']],
     right: out([['4', 'S0'], ['1', 'S1'], ['13', 'S2'], ['10', 'S3'], null, null, null, null, null, ['9', 'COUT']]),
     top: [VCC('16')], bottom: [GND('8')] })], 16),
+
+  // ------------------------------------------------ single gates (74LVC1G…)
+  single2('00', 'Single 2-input NAND gate', 'and', true, 'nand'),
+  single2('02', 'Single 2-input NOR gate', 'or', true, 'nor'),
+  single2('08', 'Single 2-input AND gate', 'and', false, 'and'),
+  single2('32', 'Single 2-input OR gate', 'or', false, 'or'),
+  single2('86', 'Single 2-input XOR gate', 'xor', false, 'xor exclusive-or'),
+  single3('10', 'Single 3-input NAND gate', 'and', true, 'nand 3-input'),
+  single3('11', 'Single 3-input AND gate', 'and', false, 'and 3-input'),
+  single3('27', 'Single 3-input NOR gate', 'or', true, 'nor 3-input'),
+  single1('04', 'Single inverter', true, {}, 'inverter not'),
+  single1('14', 'Single inverter, Schmitt trigger', true, { schmitt: true }, 'inverter not schmitt trigger'),
+  single1('06', 'Single inverter, open drain', true, { outType: 'open_collector' }, 'inverter not open-drain open-collector'),
+  single1('34', 'Single buffer', false, {}, 'buffer non-inverting'),
+  single1('17', 'Single buffer, Schmitt trigger', false, { schmitt: true }, 'buffer schmitt trigger'),
+  single1('07', 'Single buffer, open drain', false, { outType: 'open_collector' }, 'buffer open-drain open-collector'),
+  part1g('125', 'Single buffer, 3-state, active-low enable', 'buffer tri-state', [gate('A', 'buf', false, ['2'], '4', { outType: 'tri_state', enable: { number: '1', low: true } }), powerUnit('B', '5', '3')]),
+  part1g('126', 'Single buffer, 3-state, active-high enable', 'buffer tri-state', [gate('A', 'buf', false, ['2'], '4', { outType: 'tri_state', enable: { number: '1', low: false } }), powerUnit('B', '5', '3')]),
+  ...[['79', 'Q', 'Single D flip-flop'], ['80', '~{Q}', 'Single D flip-flop, inverted output']].map(([num, q, what]) => part1g(num, what, 'd-type flip-flop', [box('A', {
+    left: [['1', 'D'], ['2', 'CP', 'input', 'clock']], right: [[ '4', q, 'output']], top: [VCC('5')], bottom: [GND('3')] })])),
+  part1g('175', 'Single D flip-flop with reset', 'd-type flip-flop clear', [box('A', {
+    left: [['3', 'D'], ['1', 'CP', 'input', 'clock'], ['6', '~{CLR}']], right: [['4', 'Q', 'output']], top: [VCC('5')], bottom: [GND('2')] })], 6),
+  part1g('66', 'Single bilateral analog switch', 'analog analogue switch bilateral spst', [box('A', {
+    left: [['1', 'Y', 'passive']], right: [['2', 'Z', 'passive']], top: [VCC('5')], bottom: [['4', 'E'], GND('3')] })]),
+  part1g('3157', 'Single SPDT analog switch (2:1 multiplexer)', 'analog analogue switch spdt multiplexer mux', [box('A', {
+    left: [['4', 'A', 'passive'], null, ['6', 'S']], right: [['3', 'B1', 'passive'], ['1', 'B2', 'passive']], top: [VCC('5')], bottom: [GND('2')] })], 6),
 ].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
