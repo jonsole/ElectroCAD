@@ -9,6 +9,9 @@ import { newLibrary, newLibraryPart, addLibrarySymbol, addLibraryFootprint, bump
 import { generateSymbol, SYMBOL_KINDS } from '../core/symgen.js';
 import { librarySource, autoConnect, connectStatus, setPads, variantName, isInline } from '../core/parts.js';
 import { isBuiltinLibrary } from '../library/starter.js';
+import { GENERATORS, generatorDefaults } from '../library/generators.js';
+import { withBody, qfn, qfp } from '../library/footprints.js';
+import { mm } from '../core/units.js';
 
 const str = (description) => ({ type: 'string', description });
 const NOT_UNDONE = 'Library changes are saved with the library and aren\'t undone by Undo this reply: change or delete the part in the Library tab.';
@@ -173,6 +176,92 @@ export const LIBRARY_TOOLS = [
       bumpPart(part);
       await ctx.saveLibrary?.(lib);
       return { part: part.name, variant: v.name, ...connectReport(src, part, v), ...(missing.length ? { unknownPins: missing } : {}), note: NOT_UNDONE };
+    },
+  },
+  {
+    name: 'create_footprint', kind: 'edit', undoable: false,
+    summary: (i) => `Make footprint ${i.name || i.kind}`,
+    description: 'Make a new footprint in one of the user\'s libraries, from the datasheet\'s land pattern: a standard package from a few numbers (kind chip, soic, dip, header, qfn, qfp), or any pads you list (kind pads: each pad\'s number, centre, size and shape; a drill makes it through-hole). It gets a fab body, silk outline, pin-1 mark, courtyard and reference text. Use list_footprints first: most common packages exist. Then give it to a part with create_part or add_part_footprint (by its name).',
+    inputSchema: {
+      type: 'object', additionalProperties: false, required: ['kind'],
+      properties: {
+        library: str('One of the user\'s libraries (default: their first; a new name makes one)'),
+        name: str('Footprint name, e.g. SOIC-8_3.9x4.9mm_P1.27mm (default: one from the package)'),
+        kind: { type: 'string', enum: ['pads', 'chip', 'soic', 'dip', 'header', 'qfn', 'qfp'] },
+        n: { type: 'integer', minimum: 1, maximum: 256, description: 'soic, dip, qfn, qfp: pin count; header: pins per row' },
+        pitch: { type: 'number', exclusiveMinimum: 0, description: 'mm between pad centres along a row' },
+        span: { type: 'number', exclusiveMinimum: 0, description: 'soic, dip: mm between the two rows\' pad centres' },
+        pad_size: { type: 'array', items: { type: 'number', exclusiveMinimum: 0 }, minItems: 2, maxItems: 2, description: 'chip, soic: pad [length across the row, width] mm; dip, header: [d, d]' },
+        drill: { type: 'number', exclusiveMinimum: 0, description: 'dip, header: hole mm' },
+        rows: { type: 'integer', enum: [1, 2], description: 'header: 1 or 2 rows' },
+        size: { type: 'string', description: 'chip: imperial size code, 0402, 0603, 0805, 1206…' },
+        body: { type: 'array', items: { type: 'number', exclusiveMinimum: 0 }, minItems: 1, maxItems: 2, description: 'The body [width, length] mm (qfn, qfp: [side]); pads: drawn on fab and silk (default: round the pads)' },
+        pads: {
+          type: 'array', minItems: 1, maxItems: 400, description: 'kind pads: the pads, origin at the package centre, +Y down',
+          items: {
+            type: 'object', additionalProperties: false, required: ['number', 'at', 'size'],
+            properties: {
+              number: str('Pad number as the datasheet has it: 1, 2, A1, EP…'),
+              at: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: 'Centre [x, y] mm' },
+              size: { type: 'array', items: { type: 'number', exclusiveMinimum: 0 }, minItems: 2, maxItems: 2, description: '[w, h] mm' },
+              shape: { type: 'string', enum: ['rect', 'roundrect', 'circle', 'oval'], description: 'Default roundrect (SMD), circle (through-hole)' },
+              drill: { type: 'number', exclusiveMinimum: 0, description: 'Hole mm: a through-hole pad' },
+              rot: { type: 'number', description: 'Degrees' },
+            },
+          },
+        },
+      },
+    },
+    async run(ctx, i) {
+      const need = (...keys) => { const miss = keys.filter((k) => i[k] == null); if (miss.length) throw new ToolError(`A ${i.kind} footprint needs ${miss.join(', ')}.`); };
+      let fp;
+      if (i.kind === 'pads') {
+        need('pads');
+        const seen = new Map();
+        const pads = i.pads.map((p) => {
+          const k = `${p.at[0]},${p.at[1]}`;
+          if (seen.has(k)) throw new ToolError(`Pads ${seen.get(k)} and ${p.number} are both at [${p.at.join(', ')}].`);
+          seen.set(k, p.number);
+          return { number: String(p.number), at: p.at.map(mm), shape: p.shape || (p.drill ? 'circle' : 'roundrect'), size: p.size.map(mm), ...(p.drill ? { drill: mm(p.drill) } : {}), ...(p.rot ? { rot: p.rot } : {}), layers: p.drill ? ['*.Cu', '*.Mask'] : ['F.Cu', 'F.Paste', 'F.Mask'] };
+        });
+        const xs = i.pads.flatMap((p) => [p.at[0] - p.size[0] / 2, p.at[0] + p.size[0] / 2]), ys = i.pads.flatMap((p) => [p.at[1] - p.size[1] / 2, p.at[1] + p.size[1] / 2]);
+        const body = i.body ? (i.body.length === 1 ? [i.body[0], i.body[0]] : i.body) : [Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
+        if (!i.name) throw new ToolError('Give the footprint a name.');
+        fp = withBody(i.name, pads, body);
+      } else if (i.kind === 'qfn' || i.kind === 'qfp') {
+        need('n', 'pitch', 'body');
+        if (i.n % 4) throw new ToolError(`A ${i.kind} has pins on four sides: n must be a multiple of 4.`);
+        fp = i.kind === 'qfn' ? qfn(i.n, i.body[0], i.pitch) : qfp(i.n > 64 ? 'LQFP' : 'TQFP', i.n, i.body[0], i.pitch);
+      } else {
+        const gen = GENERATORS.find((g) => g.id === i.kind), p = generatorDefaults(gen);
+        if (i.kind === 'chip') {
+          if (i.size) p.size = i.size;
+          Object.assign(p, gen.presets(p));
+          if (i.pad_size) [p.padW, p.padH] = i.pad_size;
+          if (i.pitch) p.pitch = i.pitch;
+        } else {
+          if (i.n != null) p.n = i.n;
+          if (i.pitch) p.pitch = i.pitch;
+          if (i.span) p.span = i.span;
+          if (i.drill) p.drill = i.drill;
+          if (i.rows) p.rows = String(i.rows);
+          if (i.pad_size) { if ('padW' in p) [p.padW, p.padH] = i.pad_size; else p.pad = i.pad_size[0]; }
+          if (i.body && 'bodyW' in p) p.bodyW = i.body[0];
+        }
+        try { fp = gen.make(p); } catch (e) { throw new ToolError(`That ${i.kind} can't be made: ${e.message}`); }
+      }
+      if (i.name) fp.name = i.name.trim();
+      const taken = ctx.libraries().find((l) => Object.values(l.footprints || {}).some((f) => f.name.toLowerCase() === fp.name.toLowerCase()));
+      if (taken) throw new ToolError(`${taken.name} already has a footprint ${fp.name}: use it (by that name), or give this one another name.`);
+      const lib = await writableLib(ctx, i.library);
+      const id = addLibraryFootprint(lib, fp);
+      await ctx.saveLibrary?.(lib);
+      const f = lib.footprints[id], um = (v) => Math.round(v / 1000) / 1000;
+      return {
+        library: lib.id, id, name: f.name,
+        pads: f.pads.map((p) => `${p.number} [${p.at.map(um).join(', ')}] ${p.size.map(um).join('×')}${p.drill ? ` drill ${um(p.drill)}` : ''}`),
+        note: `Give it to a part: create_part or add_part_footprint with footprint "${f.name}". ${NOT_UNDONE}`,
+      };
     },
   },
   {

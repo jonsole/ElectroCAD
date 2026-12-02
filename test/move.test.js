@@ -215,3 +215,26 @@ test('a locked part stays put: it does not move, rotate or mirror, and unlocking
   rotateSymbols(p, [r2.id]);
   assert.equal(r2.rot, 90);
 });
+
+test('a stretched stub never reaches over another label: the nets stay apart', async () => {
+  const { addLabel } = await import('../src/renderer/core/schematic.js');
+  const p = newProject();
+  const s = p.schematic.sheets[0];
+  const r1 = placeSymbol(p, s, RESISTOR, [G * 40, G * 40]).sym;
+  const d1 = placeSymbol(p, s, RESISTOR, [G * 80, G * 40]).sym;
+  // each pin: a 2-grid stub out from its tip, then a label (as the AI's connect_pins draws them)
+  const stub = (sym, n, net) => {
+    const pins = pinPositions(p, sym), at = pins.find((x) => x.pin.number === n).at;
+    const mid = (pins[0].at[0] + pins[1].at[0]) / 2, out = at[0] < mid ? -1 : 1, end = [at[0] + out * 2 * G, at[1]];
+    addWire(p, s, [at, end]);
+    addLabel(p, s, { at: end, net });
+  };
+  stub(r1, '2', 'LED_A'); stub(d1, '1', 'LED_A'); stub(d1, '2', 'GND'); stub(r1, '1', 'GND');
+  const names = () => buildNetlist(p).nets.map((n) => [n.name, n.conflict || null]);
+  const before = sig(p);
+  assert.ok(names().every(([, c]) => !c));
+  moveSelection(p, s, [d1.id], [G * 10, G * 20]);
+  assert.ok(names().every(([, c]) => !c), `no short: ${JSON.stringify(names())}`);
+  assert.equal(sig(p), before);
+  assert.ok(orthogonal(s) && noZero(s), JSON.stringify(s.wires));
+});
