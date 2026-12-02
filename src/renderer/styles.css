@@ -1100,6 +1100,9 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .ai-ask { display: flex; align-items: center; gap: calc(4px * var(--d)); font-size: 11px; color: var(--muted); cursor: pointer; white-space: nowrap; }
 .ai-list { flex: 1; overflow-y: auto; padding: calc(10px * var(--d)); display: flex; flex-direction: column; gap: calc(10px * var(--d)); }
 .ai-msg { max-width: 100%; font-size: 13px; line-height: 1.45; }
+/* the chat's words can be selected and copied (the app is otherwise unselectable, like a toolbar); buttons stay unselectable */
+.ai-msg, .ai-chip-io, .ai-links { user-select: text; -webkit-user-select: text; cursor: auto; }
+.ai-msg .btn, .ai-msg button, .ai-chip summary { user-select: none; -webkit-user-select: none; }
 .ai-user { align-self: flex-end; background: var(--accent-soft); border-radius: 10px 10px 2px 10px; padding: calc(7px * var(--d)) calc(10px * var(--d)); max-width: 88%; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ai-shot { display: block; max-width: 160px; border-radius: 6px; margin-bottom: calc(6px * var(--d)); border: 1px solid var(--border); }
 .ai-bot { align-self: stretch; }

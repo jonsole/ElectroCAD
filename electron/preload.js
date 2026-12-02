@@ -23,6 +23,8 @@ contextBridge.exposeInMainWorld('electroNative', {
   importFiles: call('file:importMany'),
   importBytes: call('file:importBytes'),
   exportFile: call('file:export'),
+  copyText: call('clipboard:write'),
+  readClipboard: call('clipboard:read'),
   onBeforeClose: (fn) => ipcRenderer.on('app:before-close', () => fn()),
   closeReady: () => ipcRenderer.send('app:close-ready'),
   // AI chat (#129): keys stay in the main process, which makes the provider requests

@@ -856,16 +856,41 @@
           "type": "object",
           "required": [
             "source",
-            "meshKey"
+            "parts"
           ],
           "additionalProperties": false,
+          "description": "An imported model (a DabbleCAD design, 3MF, GLB or STL), kept in the Footprint so the file carries it.",
           "properties": {
             "source": {
               "const": "mesh"
             },
-            "meshKey": {
-              "type": "string",
-              "description": "Key in a models table (#57)."
+            "parts": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": [
+                  "data"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "color": {
+                    "type": "string",
+                    "pattern": "^#[0-9a-fA-F]{6}$"
+                  },
+                  "clear": {
+                    "type": "boolean",
+                    "description": "See-through (glass, a clear lens)."
+                  },
+                  "data": {
+                    "type": "string",
+                    "description": "The part's triangles: little-endian float32 [x, y, z, ...] in mm (x right, y up, z up from the board's top: the Footprint's y flipped), base64."
+                  }
+                }
+              }
             },
             "placement": {
               "$ref": "#/$defs/modelPlacement"

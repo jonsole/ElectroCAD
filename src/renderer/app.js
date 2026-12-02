@@ -732,10 +732,16 @@ export class App {
 
   _keys() {
     const order = ['schematic', 'board', 'gerber', 'library'];
+    const chatSelection = () => { const sel = window.getSelection?.(); return !!(sel && !sel.isCollapsed && String(sel).trim() && sel.anchorNode?.parentElement?.closest('.ai-win')); };
+    // a click outside the chat drops text chosen in it, so Ctrl+C there copies the editor's selection again
+    document.addEventListener('pointerdown', (e) => { if (!e.target.closest?.('.ai-win') && chatSelection()) window.getSelection().removeAllRanges(); }, true);
     document.addEventListener('keydown', (e) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || document.querySelector('.modal-backdrop') || this.projects?.isOpen) return;
       const mod = e.ctrlKey || e.metaKey;
       const k = e.key.toLowerCase();
+      // Ctrl+C / Ctrl+X with text selected (the AI chat's words): the browser copies it, not the editor
+      // (copied here: the desktop app has no Edit menu, so on a Mac Cmd+C wouldn't reach the clipboard on its own)
+      if (mod && (k === 'c' || k === 'x') && !e.shiftKey && chatSelection()) { e.preventDefault(); platform.copyText(String(window.getSelection())).catch(() => toast('Couldn\'t reach the clipboard.', 'error', 3000)); return; }
       if (mod && /^[1-4]$/.test(e.key)) { this.setWorkspace(order[+e.key - 1]); e.preventDefault(); }
       else if (mod && k === 'z') { e.preventDefault(); if (e.shiftKey) this.redo(); else this.undo(); }
       else if (mod && k === 'y') { e.preventDefault(); this.redo(); }

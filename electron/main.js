@@ -1,5 +1,5 @@
 // ElectroCAD - Electron main process (modelled on DabbleCAD's main process).
-const { app, BrowserWindow, ipcMain, shell, Menu, nativeTheme, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, Menu, nativeTheme, dialog, clipboard } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -158,6 +158,8 @@ const FILE_KINDS = {
   svg: { ext: 'svg', filters: [{ name: 'SVG image', extensions: ['svg'] }], save: 'Export sheet as SVG' },
   zip: { ext: 'zip', filters: [{ name: 'Zip archive', extensions: ['zip'] }], save: 'Save the fab zip' },
   fab: { ext: 'zip', filters: [{ name: 'Fab files (zip, Gerber, drill)', extensions: ['zip', 'gbr', 'ger', 'gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gtp', 'gbp', 'gko', 'gml', 'g1', 'g2', 'g2l', 'g3l', 'drl', 'xln', 'txt', 'exc'] }, { name: 'All files', extensions: ['*'] }], open: 'Open fab files: a zip, or Gerber and drill files' },
+  model3d: { ext: 'dabble', filters: [{ name: '3D models (DabbleCAD, 3MF, GLB, STL)', extensions: ['dabble', '3mf', 'glb', 'stl'] }, { name: 'All files', extensions: ['*'] }], open: 'Import a 3D model' },
+  dabble: { ext: 'dabble', filters: [{ name: 'DabbleCAD design', extensions: ['dabble'] }], save: 'Export to DabbleCAD' },
   log: { ext: 'txt', filters: [{ name: 'Text', extensions: ['txt'] }], save: 'Save the import log' },
   csv: { ext: 'csv', filters: [{ name: 'CSV', extensions: ['csv'] }], save: 'Save the CSV file' },
   library: { ext: 'ecadlib', filters: [{ name: 'ElectroCAD library', extensions: ['ecadlib'] }, { name: 'All files', extensions: ['*'] }], open: 'Open ElectroCAD libraries', save: 'Export the library' },
@@ -216,6 +218,9 @@ ipcMain.handle('file:export', async (_e, suggestedName, text, kind) => {
   fs.writeFileSync(file, text);
   return { name: path.basename(file) };
 });
+// the clipboard, from the main process: it works whether or not the window has focus (the renderer's Clipboard API doesn't)
+ipcMain.handle('clipboard:write', (_e, text) => { clipboard.writeText(String(text ?? '')); return true; });
+ipcMain.handle('clipboard:read', () => (SMOKE ? clipboard.readText() : null)); // only the smoke tests read it back
 ipcMain.handle('smoke:dialog', (_e, answer) => { if (SMOKE) smokeDialogs.push(answer); return !!SMOKE; });
 
 // ---------------------------------------------------------------- window
