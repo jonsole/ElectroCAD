@@ -4,7 +4,7 @@
 import { h, icon, button, popupMenu, toast, modal } from '../ui/dom.js';
 import { allFieldStyles, fieldStyleById } from '../ui/fieldStyles.js';
 
-import { STARTER_LIBRARY, CATEGORIES, searchParts, groupParts } from '../library/starter.js';
+import { BUILTIN_LIBRARIES, libraryParts, CATEGORIES, searchParts, groupParts } from '../library/starter.js';
 import { allFootprints } from '../library/footprints.js';
 import { addDrawing, toggleNoConnect, hitNoConnect, placedUnits, unitSuggestion, nextUnplacedUnit, unitLetter, placeSymbol, rotateSymbols, mirrorSymbols, setSymbolsLocked, deleteItems, symbolBounds, hitSymbol, addWire, addBus, addLabel, addSheet, renameSheet, moveSheet, deleteSheet, validateSheetName, hitWire, preferredAxis, routeWire, moveSelection, copySelection, pasteClip, itemsInRect, itemsBounds, cleanupWires } from '../core/schematic.js';
 import { buildNetlist, netPinText, netPinTitle } from '../core/netlist.js';
@@ -132,7 +132,7 @@ export class SchematicEditor {
   /** The Parts the picker offers: those of the Libraries this Project uses (#111). */
   get parts() {
     const use = new Set(this.project.libraries || []);
-    return [...(use.has('builtin') ? STARTER_LIBRARY : []), ...(this.app.libraries || []).filter((l) => use.has(l.id)).flatMap((l) => Object.values(l.parts).filter((p) => !isInline(p)))];
+    return [...BUILTIN_LIBRARIES, ...(this.app.libraries || [])].filter((l) => use.has(l.id)).flatMap((l) => libraryParts(l).filter((p) => !isInline(p)));
   }
 
   /** A user Library was saved, renamed or deleted: refresh the categories and tiles. */
@@ -141,7 +141,7 @@ export class SchematicEditor {
   /** The picker's Libraries… menu: tick the Libraries this Project uses (#111). */
   librariesMenu(anchor) {
     const lt = this.app.libraryTab;
-    const all = [{ id: 'builtin', name: 'Built-in' }, ...(this.app.libraries || [])];
+    const all = [...BUILTIN_LIBRARIES, ...(this.app.libraries || [])];
     const uses = (id) => (this.project.libraries || []).includes(id);
     const toggle = (id) => {
       this.app.edit(uses(id) ? 'Stop using a library' : 'Use a library', (p) => { const l = (p.libraries || []).filter((x) => x !== id); if (!uses(id)) l.push(id); p.libraries = l; });
@@ -156,7 +156,7 @@ export class SchematicEditor {
     const sel = this.catSel;
     if (!sel) return;
     const use = new Set(this.project.libraries || []);
-    const libs = [...(use.has('builtin') ? [{ id: 'builtin', name: 'Built-in' }] : []), ...(this.app.libraries || []).filter((l) => use.has(l.id))];
+    const libs = [...BUILTIN_LIBRARIES, ...(this.app.libraries || [])].filter((l) => use.has(l.id));
     sel.replaceChildren(h('option', { value: 'All' }, 'All parts'), ...CATEGORIES.map((c) => h('option', { value: c }, c)),
       libs.length ? h('optgroup', { label: 'Libraries in this project' }, ...libs.map((l) => h('option', { value: `lib:${l.id}` }, l.name))) : '');
     if (![...sel.options].some((o) => o.value === this.category)) this.category = 'All';

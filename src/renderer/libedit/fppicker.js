@@ -5,7 +5,7 @@
 // selects; double-click, Enter or Add picks it.
 import { h, icon, button, modal } from '../ui/dom.js';
 import { addResizer } from '../ui/resizer.js';
-import { BUILTIN_LIBRARY, CATEGORIES } from '../library/starter.js';
+import { BUILTIN_LIBRARIES, isBuiltinLibrary, CATEGORIES } from '../library/starter.js';
 import { FOOTPRINT_GROUPS, footprintGroup } from '../library/footprints.js';
 import { symbolUsers } from '../core/library.js';
 import { drawFootprintPreview, unitThumbnail } from '../schematic/render.js';
@@ -34,7 +34,7 @@ export function fitsPins(fp, pins) {
  */
 function openPicker(lt, cfg) {
   const app = lt.app, lib = cfg.lib;
-  const libs = [lib, ...app.libraries.filter((l) => l !== lib && l !== BUILTIN_LIBRARY), ...(lib === BUILTIN_LIBRARY ? [] : [BUILTIN_LIBRARY])].filter(Boolean);
+  const libs = [lib, ...app.libraries.filter((l) => l !== lib && !isBuiltinLibrary(l)), ...BUILTIN_LIBRARIES.filter((l) => l !== lib)].filter(Boolean);
   let preview = null;
   const m = modal({ title: cfg.title, width: 860, cls: `fp-picker picker-${cfg.kind}`, sizeKey: `picker-${cfg.kind}`, onClose: () => { preview?.close?.(); ro?.disconnect(); } });
   let ro = null;

@@ -9,7 +9,7 @@ import { newLibrary, newSymbol, newLibraryPart, newFootprint, addLibraryFootprin
 import { platform } from '../platform.js';
 import { importEagleLbr } from '../io/eagle/lbr.js';
 import { isInline, bindLibrary } from '../core/parts.js';
-import { BUILTIN_LIBRARY } from '../library/starter.js';
+import { BUILTIN_LIBRARY, BUILTIN_LIBRARIES, isBuiltinLibrary } from '../library/starter.js';
 import { openFootprintPicker } from './fppicker.js';
 import { PartPage } from './partpage.js';
 import { SymbolEditor } from './symeditor.js';
@@ -41,9 +41,9 @@ export class LibraryTab {
     this.query = '';
   }
 
-  get libraries() { return [BUILTIN_LIBRARY, ...this.app.libraries]; }
+  get libraries() { return [...BUILTIN_LIBRARIES, ...this.app.libraries]; }
   get lib() { return this.libraries.find((l) => l.id === this.libId) || null; }
-  get readOnly() { return this.libId === BUILTIN_LIBRARY.id; }
+  get readOnly() { return isBuiltinLibrary(this.libId); }
   /** The editor the main area shows. */
   get editor() { return { part: this.page, symbol: this.sym, footprint: this.fpe, connect: this.connect }[this.app.libMode] || this.page; }
 
@@ -98,7 +98,7 @@ export class LibraryTab {
     if (!lib?.[t.kind === 'symbol' ? 'symbols' : 'footprints']?.[t.id]) { this.closeTab(t.key); return; }
     this.tab = t.key; this.libId = t.libId; this.from = t.from;
     ed.close();
-    ed.open(lib, t.id, lib === BUILTIN_LIBRARY);
+    ed.open(lib, t.id, isBuiltinLibrary(lib));
     if (t.saved) { ed.history.undoStack.splice(0, Infinity, ...t.saved.undo); ed.history.redoStack.splice(0, Infinity, ...t.saved.redo); }
     this.app.libMode = t.kind;
     this.setMode();
@@ -184,7 +184,7 @@ export class LibraryTab {
 
   /** Something in `lib` changed: raise the version of the Parts it touches (once a session), save soon. */
   changed(lib, what) {
-    if (lib === BUILTIN_LIBRARY) return;
+    if (isBuiltinLibrary(lib)) return;
     bindLibrary(lib); // its (new) Part objects know their Library at once, for placing
     const parts = what.part ? [lib.parts[what.part]] : what.symbol ? symbolUsers(lib, what.symbol) : what.footprint ? footprintUsers(lib, what.footprint) : [];
     for (const p of parts) if (p && !this.bumped.has(p.id)) { bumpPart(p); this.bumped.add(p.id); }

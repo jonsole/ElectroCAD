@@ -9,6 +9,7 @@
 import { mm } from '../core/units.js';
 import { upgradeLibrary } from '../core/library.js';
 import { bindLibrary } from '../core/parts.js';
+import { LOGIC74_ID, LOGIC74_PARTS } from './logic74.js';
 import { allFootprints, withModel, chip, AXIAL_RESISTOR, AXIAL_INDUCTOR, AXIAL_DIODE, DISC_CAPACITOR, RADIAL_ELECTROLYTIC, LED_5MM, pinHeader, soic, dip, sot23, sot223 } from './footprints.js';
 
 const G = mm(1.27); // one schematic grid step
@@ -279,7 +280,7 @@ const nandUnit = (name, a, b, y) => ({
 });
 
 export const HC00 = {
-  id: '74hc00', name: '74HC00', prefix: 'U', defaultValue: '74HC00', category: 'ICs', manufacturer: 'Nexperia', keywords: '74hc00 nand gate logic quad 7400 ic',
+  id: '74hc00', name: '74HC00', prefix: 'U', defaultValue: '74HC00', category: 'Logic', manufacturer: 'Nexperia', keywords: '74hc00 nand gate logic quad 7400 ic',
   origin: origin('74hc00'),
   units: [nandUnit('A', '1', '2', '3'), nandUnit('B', '4', '5', '6'), nandUnit('C', '9', '10', '8'), nandUnit('D', '12', '13', '11'), powerUnit('E', '14', '7', ['VCC', 'GND'])],
   footprints: { SOIC14: soic(14), DIP14: dip(14) },
@@ -306,7 +307,7 @@ export const AMS1117 = {
 
 // ---------------------------------------------------------------- the Library
 
-export const CATEGORIES = ['Passives', 'Semiconductors', 'Connectors', 'ICs', 'Power'];
+export const CATEGORIES = ['Passives', 'Semiconductors', 'Connectors', 'ICs', 'Logic', 'Power'];
 
 /** The starter Parts as written above (Units with their own drawings: the inline shape). */
 export const STARTER_PARTS = [
@@ -332,6 +333,18 @@ bindLibrary(BUILTIN_LIBRARY);
 
 /** The built-in Parts in the new shape, in the order above (each bound to BUILTIN_LIBRARY). */
 export const STARTER_LIBRARY = STARTER_PARTS.map((p) => BUILTIN_LIBRARY.parts[p.id]);
+
+/** The built-in 74 Series Library (./logic74.js): 74xx logic in SOIC, TSSOP and DIP. Read-only. */
+export const LOGIC74_LIBRARY = upgradeLibrary({ format: 'electrocad-library', version: 2, id: LOGIC74_ID, name: '74 Series', footprints: {}, parts: Object.fromEntries(LOGIC74_PARTS.map((p) => [p.id, p])) });
+for (const [id, f] of Object.entries(LOGIC74_LIBRARY.footprints)) LOGIC74_LIBRARY.footprints[id] = withModel(f);
+bindLibrary(LOGIC74_LIBRARY);
+
+/** Every built-in (read-only) Library, Built-in first. */
+export const BUILTIN_LIBRARIES = [BUILTIN_LIBRARY, LOGIC74_LIBRARY];
+/** Is `lib` (a Library or its id) one of the built-in, read-only Libraries? */
+export const isBuiltinLibrary = (lib) => BUILTIN_LIBRARIES.some((b) => b === lib || b.id === lib);
+/** A Library's Parts as the picker offers them (the built-in ones in their written order). */
+export const libraryParts = (lib) => (lib === BUILTIN_LIBRARY ? STARTER_LIBRARY : Object.values(lib.parts));
 
 /** The name a Part is grouped under for a grouping ('category' or 'manufacturer'). */
 export const groupOf = (part, by) => (by === 'manufacturer' ? part.manufacturer || 'Generic' : part.category || 'Other');

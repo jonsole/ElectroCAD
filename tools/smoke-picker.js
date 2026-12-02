@@ -11,7 +11,7 @@ const cat = document.querySelector('.side-filter select');
 const search = document.querySelector('.side-search input[aria-label="Search parts"]');
 check('all', tiles().length >= 30 && tiles().includes('Resistor') && tiles().includes('Conn_02x05') && tiles().includes('AMS1117-3.3'), tiles().length);
 cat.value = 'ICs'; cat.dispatchEvent(new Event('change'));
-check('ics', tiles().join() === 'LM324,LM358,NE555,74HC00', tiles());
+check('ics', tiles().join() === 'LM324,LM358,NE555', tiles());
 check('badge', document.querySelector('.part-tile[aria-label="LM324"] .unit-badge')?.textContent === '×5' && !document.querySelector('.part-tile[aria-label="NE555"] .unit-badge'));
 search.value = 'op-amp'; search.dispatchEvent(new Event('input'));
 check('search-in-category', tiles().join() === 'LM324,LM358', tiles());
@@ -77,7 +77,7 @@ check('icons-back', grid.classList.contains('view-icons'));
 ed.setPickerGroup('category');
 // the tree: grouped by category by default; fold a group; group by manufacturer; search opens groups
 const groups = () => [...grid.querySelectorAll('.pg-head')].map((x) => x.dataset.group);
-check('tree-category', groups().join() === 'Passives,Semiconductors,Connectors,ICs,Power', groups());
+check('tree-category', groups().join() === 'Passives,Semiconductors,Connectors,ICs,Logic,Power', groups());
 grid.querySelector('.pg-head[data-group="Connectors"]').click();
 check('folded', !tiles().some((t) => t.startsWith('Conn_')) && grid.querySelector('.pg-head[data-group="Connectors"]').getAttribute('aria-expanded') === 'false');
 check('folded-remembered', JSON.parse(localStorage.getItem('electrocad.pickerFolded')).includes('category:Connectors'));

@@ -3,15 +3,15 @@
 // ticked ones in one undo step and says how many wire ends were left where a Pin was.
 import { h, button, modal, toast } from '../ui/dom.js';
 import { libraryUpdates, applyUpdate } from '../core/update.js';
-import { BUILTIN_LIBRARY } from '../library/starter.js';
+import { BUILTIN_LIBRARIES } from '../library/starter.js';
 
 /** How many of the open Project's Parts have a newer Library version. */
 export function updateCount(app) {
-  return libraryUpdates(app.project, [BUILTIN_LIBRARY, ...app.libraries]).filter((u) => u.state === 'newer').length;
+  return libraryUpdates(app.project, [...BUILTIN_LIBRARIES, ...app.libraries]).filter((u) => u.state === 'newer').length;
 }
 
 export function openUpdates(app) {
-  const libs = [BUILTIN_LIBRARY, ...app.libraries];
+  const libs = [...BUILTIN_LIBRARIES, ...app.libraries];
   const list = libraryUpdates(app.project, libs).filter((u) => u.state !== 'current');
   const m = modal({ title: 'Update from Library', width: 620, cls: 'updates-modal' });
   if (!list.length) {

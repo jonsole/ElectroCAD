@@ -18,7 +18,7 @@ export const LIBRARY_FORMAT = 'electrocad-library';
 export const LIBRARY_VERSION = 3; // 2: Footprints (#19); 3: shared Symbols, Footprint variants (#111)
 export const LIBRARY_EXTENSION = 'ecadlib';
 export const PIN_TYPES = ['passive', 'input', 'output', 'bidirectional', 'tri_state', 'power_in', 'power_out', 'open_collector', 'open_emitter', 'unspecified', 'no_connect'];
-export const PART_CATEGORIES = ['Passives', 'Semiconductors', 'Connectors', 'ICs', 'Power', 'Other'];
+export const PART_CATEGORIES = ['Passives', 'Semiconductors', 'Connectors', 'ICs', 'Logic', 'Power', 'Other'];
 
 export class LibraryError extends Error {
   constructor(message) { super(message); this.name = 'LibraryError'; }
