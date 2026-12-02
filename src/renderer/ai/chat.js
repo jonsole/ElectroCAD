@@ -68,7 +68,8 @@ export function scopeFor(app) {
     // the autorouter in a worker, so the window stays live while it works (#137)
     autoroute: async (project, fills, opts) => (await import('../board/autorouteRun.js')).runAutoroute(project, fills, opts).done,
     workspace: () => app.active?.id || null,
-    saveLibrary: async (lib) => { await app.saveLibrary(lib); app.libraryTab?.refresh?.(); },
+    // the open Footprint editor shows what the AI changed (and won't write its old copy back)
+    saveLibrary: async (lib) => { await app.saveLibrary(lib); app.libraryTab?.fpe?.syncFromLibrary?.(lib); app.libraryTab?.refresh?.(); },
     history: { top: () => app.history.undoStack.at(-1)?.label || null, undo: () => app.history.undo() },
     ui: app.aiUi || null,
   };
