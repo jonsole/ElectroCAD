@@ -4,6 +4,7 @@
 //
 // Layer visibility and the corner radius for new rectangles are per-browser preferences, like the
 // picker's view; the stack and the Outline are saved in the Project.
+import { BoardView3d } from './view3d.js';
 import { h, button, icon, toast, popupMenu, modal } from '../ui/dom.js';
 import { section } from '../workspaces/workspace.js';
 import { mm, toMm } from '../core/units.js';
@@ -105,7 +106,8 @@ export class BoardEditor {
     this.drawWidth = null;      // pen width for new shapes (null: the layer's default)
     this.drawFill = false;      // new rectangles and circles filled
     // Zone fills, refilled in a Web Worker after each edit (only the Zones it touched)
-    this.zoneFiller = new ZoneFiller(() => { this._rats = ratsnest(this.project, this.board, this.zoneFiller.fills); this._liveDrcFills(); this.renderProps(); this.ws?.renderBar(); this.ws?.view.invalidate(); });
+    this.zoneFiller = new ZoneFiller(() => { this._rats = ratsnest(this.project, this.board, this.zoneFiller.fills); this._liveDrcFills(); this.renderProps(); this.ws?.renderBar(); this.ws?.view.invalidate(); this.view3d?.changed(); });
+    this.view3d = new BoardView3d(this); // the 2D | 3D switch's 3D preview (#40)
     this.pair = pref.get('boardLayerPair', null); // the layers V switches between while routing (4-layer boards)
     this.routeMode = pref.get('boardRouteMode', 'shove'); // 'shove' (#29, the default) | 'walkaround' | 'free'
     this.bend = bendFromPref(pref.get('boardBend', pref.get('boardCorner', 1))); // Eagle's bend style (#91, BENDS)
@@ -676,6 +678,7 @@ export class BoardEditor {
     this.zoneFiller.update(this.project);
     this._rats = ratsnest(this.project, this.board, this.zoneFiller.fills);
     this._liveDrc(); // re-check what the edit changed (#85)
+    this.view3d?.changed();
     if (!copperLayerNames(this.board.stack.copper).includes(this.activeLayer) && /^In\d/.test(this.activeLayer)) this.activeLayer = 'F.Cu';
     if (this.btn) {
       // while routing, undo takes back the route's last segment (undoStep) and redo waits
@@ -715,6 +718,7 @@ export class BoardEditor {
   }
 
   _hint() {
+    if (this.view3d?.on) { this.ws.hint.textContent = this.view3d.hint(); return; }
     if (!this.ws) return;
     const p = this.pts;
     let t;
@@ -753,8 +757,17 @@ export class BoardEditor {
     this.ws.hint.textContent = t;
   }
 
+  /** The 2D | 3D switch: 3D shows the board as the fab files make it, with the parts' bodies (#40). */
+  set3d(on) {
+    if (this.route) this.finishRoute();
+    this.view3d.show(on);
+    if (this.styleStrip) this.styleStrip.hidden = !!on; // track style is for drawing in 2D
+    if (this.viewSeg) for (const b of this.viewSeg.querySelectorAll('button')) b.classList.toggle('active', (b.dataset.id === '3d') === !!on);
+  }
+
   setTool(t) {
     if (!BOARD_TOOLS[t]) return;
+    if (t !== 'select' && this.view3d?.on) this.set3d(false); // the drawing and routing tools are 2D's
     if (this.route && t !== 'route') this.finishRoute();
     if (t === 'route' && !copperLayerNames(this.board.stack.copper).includes(this.activeLayer)) this.activeLayer = 'F.Cu';
     this.tool = t; this.pts = null; this.arcNext = false; this.measure = null; this.ripHover = null; this.marquee = null;
@@ -1005,6 +1018,7 @@ export class BoardEditor {
 
   attach(ws) {
     this.ws = ws;
+    this.view3d.attach(ws);
     const c = ws.view.canvas;
     const world = (e) => ws.view.view.toWorld(ws.view.local(e));
     c.addEventListener('pointerdown', (e) => {
@@ -2067,6 +2081,7 @@ export class BoardEditor {
   _updateStrip() {
     const s = this.strip, t = this.tool;
     if (!this.ws || t === 'route') { s.hide(); return; }
+    if (this.view3d?.on) { this.view3d.strip(s); return; }
     const copper = copperLayerNames(this.board.stack.copper);
     if (t === 'outline') {
       s.show(`outline|${this.chamfer}|${this.mitre}`, () => [stripLabel('Rectangle', 'outline'), stripSep(),
@@ -2657,6 +2672,7 @@ export class BoardEditor {
 
   onKey(e) {
     const k = e.key.toLowerCase();
+    if (this.view3d?.on) return this.view3d.onKey(e);
     if (e.key === 'Escape') {
       // R8: Esc ends a route in progress (its fixed corners kept) and stays in Route
       if (this.route) { this.finishRoute(); return true; }

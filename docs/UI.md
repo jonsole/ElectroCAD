@@ -811,7 +811,7 @@ The Schematic opens zoomed to what's drawn, clear of the cards on the right; the
 
 There are four workspace tabs: **Schematic · Board · Gerber · Library**. Each keeps its own pan/zoom and selection when you switch away and back.
 
-- **Board** has a segmented **2D | 3D** control at the right of its toolbar (like the fork's segmented control in the top bar). 3D swaps the canvas for the three.js board preview. The side panel and tabs stay.
+- **Board** has a segmented **2D | 3D** control at the right of its toolbar (like the fork's segmented control in the top bar). 3D swaps the canvas for the three.js board preview (#40): the board as the fab files make it (board body less its holes, copper under the mask or exposed at mask openings, silk, plated holes) and every Footprint's 3D model on its side of the board, or a grey courtyard box. It rebuilds a moment after each edit or Zone refill. Drag turns, right or middle drag pans, the wheel zooms; the context strip has the Iso, Top, Bottom, Front and Side views and Frame (Home). A click on a body selects its Footprint. The track style toolbar hides; choosing a drawing tool, or 2D, goes back to the 2D view as it was. The side panel and tabs stay.
 - **Gerber** is the Fab output workspace. It generates and views the files in one place:
   - **Toolbar:** Generate, Download zip, Open Gerber files…, Top/Bottom view.
   - **Tool palette:** Pan, Measure.

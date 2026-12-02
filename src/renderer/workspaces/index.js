@@ -50,7 +50,7 @@ function board(app) {
       button({ icon: 'settings', title: 'Board setup: Fab preset, Design rules, Fab output settings and Net classes', onClick: () => editor.setup() }),
       button({ icon: 'erc', title: 'DRC (design rule check): clearance, track width, annular ring, holes, edge clearance, courtyards, unrouted nets and Schematic changes (waits for zone fills); click a result to go there', onClick: () => editor.runDrc() }), spacer(),
       editor.modeGroup(later),
-      sep(), segmented([['2d', '', 'twoD', '2D board view'], ['3d', '', 'cube', '3D board preview', 40]], '2d')],
+      sep(), (editor.viewSeg = segmented([['2d', '', 'twoD', '2D: draw, place and route'], ['3d', '', 'cube', '3D preview: the board as the fab files make it, with the parts\' 3D models (Home frames it)']], '2d', (id) => editor.set3d(id === '3d')))],
     hint: '',
     tools: editor.tools(later),
     side: '', // Layers and Properties are cards over the canvas

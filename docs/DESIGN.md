@@ -48,7 +48,8 @@ src/renderer/
   workers/             zonefill.worker.js (M4)
   io/                  importers/exporters — kicad/, eagle/, gerber/, excellon/, bom/  (M5, M7)
   ui/                  DOM helpers, panels, dialogs (ported from DabbleCAD's ui/ where it fits)
-  view3d/              three.js board preview                         (M8)
+  view/viewer3d.js     three.js viewer (Footprint editor and Board 3D preview)
+  view/board3d.js      the Board's 3D meshes, from the fab files (#40)
 electron/              main.js + preload.js exposing window.electroNative
 tools/                 run.js (launch Electron), smoke tests
 ```

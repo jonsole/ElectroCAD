@@ -62,6 +62,13 @@ Settings → AI:
   pad a pin goes to, and choose which libraries the project uses. **Library changes are saved with
   the library and aren't undone by Undo this reply**: change or delete the part or footprint in the
   Library tab.
+- **3D models:** a footprint the AI makes gets a generated 3D model. It can read a footprint's model
+  (pads, body outline, the model's size and height, problems such as leads off their pads, and the
+  model families that fit) and, from the datasheet's package drawing, change the generator's numbers
+  and colours or build the model from shapes: boxes, cylinders, extruded outlines and leads (a body,
+  leads onto their pads, a pin-1 mark, a lens…). Like other library changes these are saved with the
+  library and aren't undone by Undo this reply. Placed components keep their copy until the AI (or
+  you) updates them from the library, which is one undo step.
 - **Board:** update the board from the schematic, set a rectangular outline (rounded corners if you
   like), place a footprint (position, rotation, side, lock), and arrange footprints inside the
   outline or along one of its edges.
@@ -90,7 +97,7 @@ Settings → AI:
 
 - `src/renderer/agent/`: the tool layer. `core.js` (what a tool is, running one, mm), `read.js`
   (read tools and the summary), `sheet.js` (layout and problems), `schematic.js`, `library.js`,
-  `board.js`, `copper.js` (pads, tracks, vias, zones), `notes.js`, `undo.js`, `schema.js` (input checks).
+  `models.js` (3D models), `board.js`, `copper.js` (pads, tracks, vias, zones), `notes.js`, `undo.js`, `schema.js` (input checks).
 - `src/renderer/ai/`: `chat.js` (the loop and the system prompt), `history.js` (saved chats), `providers.js` (Anthropic and
   OpenAI-compatible adapters), `config.js` (settings, keys, the desktop request bridge), `window.js`,
   `settings.js`, `webtool.js` (`fetch_page`).
