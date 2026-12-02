@@ -32,7 +32,7 @@ const footprint = (name, pads) => ({ name, pads, graphics: [courtyard(pads)] });
  * A Footprint with its package's body on the fab layer: `body` is [w, h] mm centred on `at` (mm),
  * or { circle: d } round `at`. The courtyard takes in the pads and the body.
  */
-function withBody(name, pads, body, at = [0, 0]) {
+function withBody(name, pads, body, at = [0, 0], { silk = 'outline' } = {}) {
   const [cx, cy] = at.map(r);
   if (body.circle) {
     const rad = r(body.circle / 2), box = { x0: cx - rad, y0: cy - rad, x1: cx + rad, y1: cy + rad };
@@ -40,10 +40,80 @@ function withBody(name, pads, body, at = [0, 0]) {
     return { name, pads, graphics: [
       roundYard ? { type: 'circle', layer: 'F.CrtYd', c: [cx, cy], r: q10(rad + r(0.25)) } : courtyard(pads, 0.25, [box]),
       { type: 'circle', layer: 'F.Fab', c: [cx, cy], r: rad, width: r(0.1) },
+      ...silkCircle(pads, [cx, cy], rad), ...pin1Dot(name, pads, box),
     ] };
   }
   const [w, h] = body.map(r), box = { x0: cx - w / 2, y0: cy - h / 2, x1: cx + w / 2, y1: cy + h / 2 };
-  return { name, pads, graphics: [courtyard(pads, 0.25, [box]), { type: 'rect', layer: 'F.Fab', a: [box.x0, box.y0], b: [box.x1, box.y1], width: r(0.1) }] };
+  return { name, pads, graphics: [courtyard(pads, 0.25, [box]), { type: 'rect', layer: 'F.Fab', a: [box.x0, box.y0], b: [box.x1, box.y1], width: r(0.1) },
+    ...(silk === 'dip' ? silkDip(pads, box) : [...silkRect(pads, box), ...pin1Dot(name, pads, box)])] };
+}
+
+// ---------------------------------------------------------------- silkscreen (#117)
+
+const SILK_OUT = r(0.11), SILK_CLEAR = r(0.2) + r(0.06), SILK_MIN = r(0.2);
+/** Pads as boxes grown by the silk's clearance (to its centre line). */
+const keepOuts = (pads) => pads.map((p) => ({ x0: p.at[0] - p.size[0] / 2 - SILK_CLEAR, x1: p.at[0] + p.size[0] / 2 + SILK_CLEAR, y0: p.at[1] - p.size[1] / 2 - SILK_CLEAR, y1: p.at[1] + p.size[1] / 2 + SILK_CLEAR }));
+const inBox = ([x, y], b) => x > b.x0 && x < b.x1 && y > b.y0 && y < b.y1;
+/** A straight run from a to b (axis-aligned), less the stretches over pads: [[a', b']] pieces. */
+function clipRun(a, b, boxes) {
+  const k = a[0] === b[0] ? 1 : 0, j = 1 - k, lo = Math.min(a[k], b[k]), hi = Math.max(a[k], b[k]);
+  const cuts = boxes.filter((q) => (j === 0 ? a[0] > q.x0 && a[0] < q.x1 : a[1] > q.y0 && a[1] < q.y1)).map((q) => (k === 0 ? [q.x0, q.x1] : [q.y0, q.y1])).sort((u, v) => u[0] - v[0]);
+  const out = [];
+  let at = lo;
+  for (const [c0, c1] of cuts) { if (c0 > at) out.push([at, Math.min(c0, hi)]); at = Math.max(at, c1); if (at >= hi) break; }
+  if (at < hi) out.push([at, hi]);
+  const pt = (v) => (k === 0 ? [Math.round(v), a[1]] : [a[0], Math.round(v)]);
+  return out.filter(([u, v]) => v - u >= SILK_MIN).map(([u, v]) => [pt(u), pt(v)]);
+}
+const silkLine = (pts) => ({ type: 'line', layer: 'F.SilkS', pts });
+/** The body's outline just outside it, broken clear of the pads (chips: lines between the pads; QFP: corners). */
+function silkRect(pads, box) {
+  const x0 = box.x0 - SILK_OUT, x1 = box.x1 + SILK_OUT, y0 = box.y0 - SILK_OUT, y1 = box.y1 + SILK_OUT, ko = keepOuts(pads);
+  const pieces = [[[x0, y0], [x1, y0]], [[x1, y0], [x1, y1]], [[x1, y1], [x0, y1]], [[x0, y1], [x0, y0]]].flatMap(([a, b]) => clipRun(a, b, ko));
+  // pieces meeting at a corner become one line
+  const lines = [];
+  for (const [a, b] of pieces) {
+    const prev = lines.find((l) => { const e = l[l.length - 1]; return (e[0] === a[0] && e[1] === a[1]) || (e[0] === b[0] && e[1] === b[1]); });
+    if (prev) prev.push(prev[prev.length - 1][0] === a[0] && prev[prev.length - 1][1] === a[1] ? b : a);
+    else lines.push([a, b]);
+  }
+  return lines.map(silkLine);
+}
+/** A round body's circle, broken clear of the pads. */
+function silkCircle(pads, c, rad) {
+  const R = rad + SILK_OUT, n = 72, ko = keepOuts(pads), out = [];
+  let run = [];
+  const at = (i) => [Math.round(c[0] + R * Math.cos((2 * Math.PI * i) / n)), Math.round(c[1] + R * Math.sin((2 * Math.PI * i) / n))];
+  const free = (i) => ![at(i), at(i + 1), at(i + 0.5)].some((p) => ko.some((b) => inBox(p, b)));
+  if (Array.from({ length: n }, (_, i) => free(i)).every(Boolean)) return [{ type: 'circle', layer: 'F.SilkS', c, r: R }];
+  for (let i = 0; i < n; i++) {
+    if (free(i)) { if (!run.length) run.push(at(i)); run.push(at(i + 1)); } else if (run.length) { out.push(run); run = []; }
+  }
+  if (run.length) out.push(run);
+  return out.filter((l) => l.length > 2).map(silkLine);
+}
+/** A DIP's silk: a box between the rows of pads, past the end pins, with a half-round notch at pin 1's end. */
+function silkDip(pads, box) {
+  const xs = pads.map((p) => p.at[0]), ys = pads.map((p) => p.at[1]), padW = Math.max(...pads.map((p) => p.size[0]));
+  const pitch = Math.min(...[...new Set(ys)].sort((a, b) => a - b).slice(1).map((v, i, a) => v - [...new Set(ys)].sort((u, w) => u - w)[i]));
+  const xh = Math.max(...xs) - padW / 2 - SILK_CLEAR, yh = Math.max(...ys) + Math.round(pitch * 0.52), nr = Math.min(r(1), xh * 0.4);
+  return [
+    silkLine([[-nr, -yh], [-xh, -yh], [-xh, yh], [xh, yh], [xh, -yh], [nr, -yh]]),
+    { type: 'arc', layer: 'F.SilkS', start: [-nr, -yh], mid: [0, -yh + nr], end: [nr, -yh] },
+  ];
+}
+/** Parts that mark pin 1 (or a polarity) with a dot: ICs and transistors, diodes, LEDs, polarised capacitors; not those whose pin 1 pad is square. */
+const marksPin1 = (name, pads) => !/^(PinHeader|JST|TerminalBlock|SW_|Crystal_HC49|TO-92|TO-220|MountingHole|Fiducial)/.test(name)
+  && (/^(D_|LED_|CP_)/.test(name) || new Set(pads.map((p) => p.number)).size >= 3);
+/** A dot just outside pin 1's pad, on its side away from the body. */
+function pin1Dot(name, pads, box) {
+  const p1 = pads.find((p) => p.number === '1');
+  if (!p1 || !marksPin1(name, pads)) return [];
+  const c = [(box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2], half = [(box.x1 - box.x0) / 2 || 1, (box.y1 - box.y0) / 2 || 1];
+  const d = [p1.at[0] - c[0], p1.at[1] - c[1]], k = Math.abs(d[0]) / half[0] >= Math.abs(d[1]) / half[1] ? 0 : 1;
+  const at = [...p1.at];
+  at[k] = Math.round(p1.at[k] + Math.sign(d[k] || -1) * (p1.size[k] / 2 + r(0.45)));
+  return [{ type: 'circle', layer: 'F.SilkS', c: at, r: r(0.15), fill: 'outline' }];
 }
 const smdPad = (n, x, y, w, h, shape = 'roundrect') => ({ number: n, at: [r(x), r(y)], shape, size: [r(w), r(h)], layers: SMD });
 
@@ -77,7 +147,9 @@ const CHIP_KINDS = {
 export function chip(prefix, size) {
   const s = CHIP_SIZES[size];
   const pad = (n, sign) => ({ number: n, at: [sign * r(s.x), 0], shape: 'roundrect', size: [r(s.pad[0]), r(s.pad[1])], layers: SMD });
-  return footprint(`${prefix}_${size}_${s.metric}Metric`, [pad('1', -1), pad('2', 1)]);
+  // the body from its metric size: 1608 is 1.6 × 0.8 mm
+  const body = [Number(s.metric.slice(0, 2)) / 10, Number(s.metric.slice(2)) / 10];
+  return withBody(`${prefix}_${size}_${s.metric}Metric`, [pad('1', -1), pad('2', 1)], body);
 }
 
 /** Moulded tantalum capacitors, EIA case A–D (pad 1 is +). */
@@ -177,7 +249,7 @@ function dualRow(n, pitch, x, padSize, extra = {}) {
 const SOIC_LENGTH = { 8: 4.9, 14: 8.7, 16: 9.9 };
 /** SOIC-n, 3.9 mm body, 1.27 mm pitch. */
 export function soic(n) {
-  return footprint(`SOIC-${n}_3.9x${SOIC_LENGTH[n].toFixed(1)}mm_P1.27mm`, dualRow(n, 1.27, 2.475, [1.95, 0.6]));
+  return withBody(`SOIC-${n}_3.9x${SOIC_LENGTH[n].toFixed(1)}mm_P1.27mm`, dualRow(n, 1.27, 2.475, [1.95, 0.6]), [3.9, SOIC_LENGTH[n]]);
 }
 const SOICW_LENGTH = { 16: 10.3, 20: 12.8, 24: 15.4, 28: 17.9 };
 /** Wide SOIC-n: 7.5 mm body, 1.27 mm pitch. */
@@ -194,25 +266,25 @@ export const ssop = (n) => withBody(`SSOP-${n}_5.3x${SSOP_LENGTH[n].toFixed(1)}m
 /** DIP-n, row spacing `w` (7.62 or 15.24 mm), 2.54 mm pitch, pad 1 square. */
 export function dip(n, w = 7.62) {
   const pads = dualRow(n, 2.54, w / 2, [1.6, 1.6]).map((p) => ({ ...p, shape: p.number === '1' ? 'rect' : 'circle', drill: r(0.8), layers: THT }));
-  return footprint(`DIP-${n}_W${w.toFixed(2)}mm`, pads);
+  return withBody(`DIP-${n}_W${w.toFixed(2)}mm`, pads, [w - 1.27, (n / 2) * 2.54], [0, 0], { silk: 'dip' });
 }
 
 /** Shrink DIP (SDIP): 1.778 mm pitch, row spacing `w`; oval pads, narrow along the row so neighbours keep their clearance. */
 export function sdip(n, w) {
   const pads = dualRow(n, 1.778, w / 2, [1.6, 1.2]).map((p) => ({ ...p, shape: p.number === '1' ? 'rect' : 'oval', drill: r(0.8), layers: THT }));
-  return footprint(`SDIP-${n}_W${w.toFixed(2)}mm_P1.778mm`, pads);
+  return withBody(`SDIP-${n}_W${w.toFixed(2)}mm_P1.778mm`, pads, [w - 1.27, (n / 2) * 1.778 + 0.6], [0, 0], { silk: 'dip' });
 }
 
 /** SOT-23 (3 pins: 1 and 2 on the left, 3 on the right). */
 export function sot23() {
   const pad = (n, x, y) => ({ number: n, at: [r(x), r(y)], shape: 'roundrect', size: [r(1.475), r(0.6)], layers: SMD });
-  return footprint('SOT-23', [pad('1', -1.1375, -0.95), pad('2', -1.1375, 0.95), pad('3', 1.1375, 0)]);
+  return withBody('SOT-23', [pad('1', -1.1375, -0.95), pad('2', -1.1375, 0.95), pad('3', 1.1375, 0)], [1.3, 2.9]);
 }
 
 /** SOT-23-5 (1–3 down the left, 4–5 up the right). */
 export function sot23_5() {
   const pad = (n, x, y) => ({ number: n, at: [r(x), r(y)], shape: 'roundrect', size: [r(1.325), r(0.6)], layers: SMD });
-  return footprint('SOT-23-5', [pad('1', -1.1375, -0.95), pad('2', -1.1375, 0), pad('3', -1.1375, 0.95), pad('4', 1.1375, 0.95), pad('5', 1.1375, -0.95)]);
+  return withBody('SOT-23-5', [pad('1', -1.1375, -0.95), pad('2', -1.1375, 0), pad('3', -1.1375, 0.95), pad('4', 1.1375, 0.95), pad('5', 1.1375, -0.95)], [1.6, 2.9]);
 }
 /** SOT-23-6 (1–3 down the left, 4–6 up the right). */
 export const sot23_6 = () => withBody('SOT-23-6', dualRow(6, 0.95, 1.1375, [1.325, 0.6]), [1.6, 2.9]);
@@ -229,7 +301,7 @@ export function sc70(n) {
 /** SOT-223 with the tab joined to pin 2 (regulators). */
 export function sot223() {
   const pad = (n, x, y, w, h) => ({ number: n, at: [r(x), r(y)], shape: 'roundrect', size: [r(w), r(h)], layers: SMD });
-  return footprint('SOT-223-3_TabPin2', [pad('1', -3.15, -2.3, 2, 1.5), pad('2', -3.15, 0, 2, 1.5), pad('3', -3.15, 2.3, 2, 1.5), pad('2', 3.15, 0, 2, 3.8)]);
+  return withBody('SOT-223-3_TabPin2', [pad('1', -3.15, -2.3, 2, 1.5), pad('2', -3.15, 0, 2, 1.5), pad('3', -3.15, 2.3, 2, 1.5), pad('2', 3.15, 0, 2, 3.8)], [3.5, 6.5]);
 }
 /** SOT-89-3: pins 1–3 down the left, the tab (pin 2) under the body. */
 export const sot89 = () => withBody('SOT-89-3', [smdPad('1', -1.9, -1.5, 1.4, 0.9), smdPad('2', -1.9, 0, 1.4, 0.9), smdPad('3', -1.9, 1.5, 1.4, 0.9), smdPad('2', 0.65, 0, 2.2, 1.8)], [2.5, 4.5]);

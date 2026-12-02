@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { allFootprints } from '../src/renderer/library/footprints.js';
-import { fitFamilies, generatedModel, modelMesh, meshBounds, checkModel, shapeMesh, toShapesModel, newShape, leadPath, GENERATORS3D, modelShapes, triangulate, footprintBoardMesh, leadSection, filletPath, padOutline } from '../src/renderer/library/models.js';
+import { fitFamilies, generatedModel, modelMesh, meshBounds, checkModel, shapeMesh, toShapesModel, newShape, leadPath, GENERATORS3D, modelShapes, triangulate, footprintBoardMesh, leadSection, filletPath, padOutline, silkMesh } from '../src/renderer/library/models.js';
 import { newProject, addFootprint, serialize, deserialize } from '../src/renderer/core/project.js';
 
 const MM = 1e6;
@@ -116,7 +116,48 @@ test('the board under a Footprint: a 1.6 mm slab, its pads (both sides for throu
   assert.ok(smd.some((p) => p.outline), 'the courtyard');
   const dip = footprintBoardMesh(fp('DIP-8_W7.62mm'));
   assert.equal(dip.filter((p) => p.key?.startsWith('pad:')).length, 16, 'top and bottom copper');
-  assert.equal(dip.filter((p) => p.key === null && !p.outline).length, 8, 'a drill per pad');
+  assert.equal(dip.filter((p) => p.key === null && p.color === '#0a0a0a').length, 8, 'a drill per pad');
+  // its silkscreen, white, on the top: the DIP's box with its notch
+  const silk = dip.filter((p) => p.color === '#f2f2f2');
+  assert.equal(silk.length, 1);
+  const sb = meshBounds(silk);
+  assert.ok(sb.min[2] > 0 && sb.max[2] < 0.1, 'on the top of the board');
+  assert.ok(sb.max[0] - sb.min[0] > 4 && sb.max[0] - sb.min[0] < 6, 'between the rows of pads');
+});
+
+test('silkscreen in 3D: strokes, filled shapes and text, on the top or under the board', () => {
+  const g = (x) => ({ name: 'T', pads: [], graphics: [x] });
+  const line = silkMesh(g({ type: 'line', layer: 'F.SilkS', pts: [[0, 0], [MM, 0]] }), 'F.SilkS');
+  const b = meshBounds([{ positions: line }]);
+  assert.ok(Math.abs(b.max[0] - b.min[0] - 1.12) < 0.01 && Math.abs(b.max[1] - b.min[1] - 0.12) < 0.01, 'a 0.12 mm stroke with round ends');
+  const dotted = silkMesh(g({ type: 'circle', layer: 'F.SilkS', c: [0, 0], r: 0.15 * MM, fill: 'outline' }), 'F.SilkS');
+  assert.ok(meshBounds([{ positions: dotted }]).max[0] < 0.25, 'a filled dot');
+  const text = silkMesh(g({ type: 'text', layer: 'B.SilkS', at: [0, 0], text: '${REF}', size: MM }), 'B.SilkS');
+  assert.ok(text.length > 100 && meshBounds([{ positions: text }]).max[2] < -1.6, 'REF** under the board');
+  assert.deepEqual(silkMesh(g({ type: 'line', layer: 'F.Fab', pts: [[0, 0], [MM, 0]] }), 'F.SilkS'), [], 'other layers are not silk');
+});
+
+test('built-in footprints have silkscreen, clear of their pads', () => {
+  const near = (f, p) => f.pads.some((q) => Math.hypot(Math.max(0, Math.abs(p[0] - q.at[0]) - q.size[0] / 2), Math.max(0, Math.abs(p[1] - q.at[1]) - q.size[1] / 2)) < 0.26 * MM - 1000);
+  for (const f of allFootprints()) {
+    const silk = f.graphics.filter((x) => x.layer === 'F.SilkS');
+    if (/^(MountingHole|Fiducial)|_0(201|402)_/.test(f.name)) continue; // board-only, or no room (as in KiCad)
+    assert.ok(silk.length, `${f.name} has silk`);
+    for (const x of silk) {
+      const pts = x.type === 'line' ? x.pts.flatMap((p, i) => (i ? Array.from({ length: 11 }, (_, k) => [x.pts[i - 1][0] + ((p[0] - x.pts[i - 1][0]) * k) / 10, x.pts[i - 1][1] + ((p[1] - x.pts[i - 1][1]) * k) / 10]) : []))
+        : x.type === 'circle' && x.fill !== 'outline' ? Array.from({ length: 72 }, (_, i) => [x.c[0] + x.r * Math.cos(i / 11.46), x.c[1] + x.r * Math.sin(i / 11.46)]) : [];
+      assert.ok(!pts.some((p) => near(f, p)), `${f.name}: silk clear of the pads`);
+    }
+  }
+  // a DIP's notch is at pin 1's end; ICs and polarised parts mark pin 1 with a dot
+  assert.ok(fp('DIP-8_W7.62mm').graphics.some((x) => x.type === 'arc' && x.layer === 'F.SilkS' && x.mid[1] < 0));
+  for (const n of ['SOIC-8_3.9x4.9mm_P1.27mm', 'LQFP-64_10x10mm_P0.5mm', 'D_SOD-123', 'CP_Elec_6.3x5.4', 'SOT-23']) {
+    const f = fp(n), p1 = f.pads.find((p) => p.number === '1'), d = f.graphics.find((x) => x.layer === 'F.SilkS' && x.fill === 'outline');
+    assert.ok(d, `${n}: a pin 1 dot`);
+    const nearest = f.pads.reduce((a, b) => (Math.hypot(b.at[0] - d.c[0], b.at[1] - d.c[1]) < Math.hypot(a.at[0] - d.c[0], a.at[1] - d.c[1]) ? b : a));
+    assert.equal(nearest, p1, `${n}: by pin 1`);
+  }
+  assert.ok(!fp('R_0805_2012Metric').graphics.some((x) => x.fill === 'outline'), 'a resistor has no polarity');
 });
 
 test('a TQFP whose fab outline is drawn round its leads (as Eagle draws it) gets a body inside its pads, with gull-wing leads', () => {

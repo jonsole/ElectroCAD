@@ -9,6 +9,7 @@
 
 import { arcCircle } from '../core/geom.js';
 import { padShape } from '../core/collision.js';
+import { strokeText } from '../core/strokefont.js';
 
 const MM = 1e6;
 export const BOARD_THICKNESS = 1.6 * MM;
@@ -1013,6 +1014,54 @@ export function padOutline(p) {
   return sh.pts;
 }
 
+const SILK_W = 0.12 * MM;
+/**
+ * A Footprint's silkscreen on `layer` ('F.SilkS' on the top, 'B.SilkS' under the board) as triangles
+ * (mesh frame, mm): strokes 0.12 mm wide with round joins, filled shapes filled, text in the
+ * stroke font (${REF} as REF**, ${VALUE} as VAL**; mirrored underneath).
+ */
+export function silkMesh(fp, layer) {
+  const out = [], bottom = /^B\./.test(layer), T = 0.008 * MM;
+  const z0 = bottom ? -BOARD_THICKNESS - 0.036 * MM - T : 0.036 * MM, z1 = z0 + T;
+  const M = ([x, y]) => [x / MM, -y / MM];
+  const fill = (pts) => { if (pts.length >= 3) prism(out, pts.map(M), z0 / MM, z1 / MM); };
+  const dot = (c, w) => fill(Array.from({ length: 10 }, (_, i) => [c[0] + (w / 2) * Math.cos((i / 10) * 2 * Math.PI), c[1] + (w / 2) * Math.sin((i / 10) * 2 * Math.PI)]));
+  const stroke = (pts, w = SILK_W, closed = false) => {
+    const list = closed ? [...pts, pts[0]] : pts;
+    for (let i = 1; i < list.length; i++) {
+      const [a, b] = [list[i - 1], list[i]], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (L < 1) continue;
+      const nx = (-(b[1] - a[1]) / L) * (w / 2), ny = ((b[0] - a[0]) / L) * (w / 2);
+      fill([[a[0] + nx, a[1] + ny], [b[0] + nx, b[1] + ny], [b[0] - nx, b[1] - ny], [a[0] - nx, a[1] - ny]]);
+    }
+    for (const p of list) dot(p, w);
+  };
+  const ring = (c, rad, n = 48) => Array.from({ length: n }, (_, i) => [c[0] + rad * Math.cos((i / n) * 2 * Math.PI), c[1] + rad * Math.sin((i / n) * 2 * Math.PI)]);
+  for (const g of fp?.graphics || []) {
+    if (g.layer !== layer) continue;
+    const w = g.width || SILK_W, solid = g.fill === 'outline' || g.fill === true || g.fill === 'solid';
+    if (g.type === 'line') stroke(g.pts || [], w);
+    else if (g.type === 'rect') { const pts = [g.a, [g.b[0], g.a[1]], g.b, [g.a[0], g.b[1]]]; if (solid) fill(pts); stroke(pts, w, true); }
+    else if (g.type === 'poly' || g.type === 'polygon') { if (solid) fill(g.pts); stroke(g.pts || [], w, true); }
+    else if (g.type === 'circle') { if (solid) fill(ring(g.c, g.r + w / 2)); else stroke(ring(g.c, g.r), w, true); }
+    else if (g.type === 'arc') {
+      const k = arcCircle(g.start, g.mid, g.end);
+      if (!k) { stroke([g.start, g.end], w); continue; }
+      const ang = (q) => Math.atan2(q[1] - k.c[1], q[0] - k.c[0]), nrm = (x) => ((x % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+      const a0 = ang(g.start); let sw = nrm(ang(g.end) - a0);
+      if (nrm(ang(g.mid) - a0) > sw) sw -= 2 * Math.PI;
+      const n = Math.max(4, Math.ceil(Math.abs(sw) / (Math.PI / 24)));
+      stroke(Array.from({ length: n + 1 }, (_, i) => [k.c[0] + k.r * Math.cos(a0 + (sw * i) / n), k.c[1] + k.r * Math.sin(a0 + (sw * i) / n)]), w);
+    } else if (g.type === 'text' && g.text) {
+      const str = String(g.text).replace(/\$\{REF\}/g, 'REF**').replace(/\$\{VALUE\}/g, 'VAL**');
+      const size = g.size || 1 * MM, t = ((g.rot || 0) * Math.PI) / 180, cs = Math.cos(t), sn = Math.sin(t);
+      const turn = ([x, y]) => { const dx = x - g.at[0], dy = y - g.at[1]; return [g.at[0] + dx * cs + dy * sn, g.at[1] - dx * sn + dy * cs]; };
+      for (const pl of strokeText(str, { at: g.at, size, mirror: bottom })) stroke(pl.map(turn), Math.max(SILK_W, size * 0.15));
+    }
+  }
+  return out;
+}
+
 /**
  * The Footprint on a piece of board, for the 3D views: viewer parts [{ key, positions, color,
  * metal?, outline? }] for a 1.6 mm slab round the courtyard, the pads (top, and bottom for
@@ -1037,6 +1086,8 @@ export function footprintBoardMesh(fp, margin = 1.5 * MM) {
       out.push({ key: null, positions: shapeMesh(fp, { id: '', kind: 'cylinder', material: 'plastic-black', at: [p.at[0], p.at[1], -BOARD_THICKNESS - 2 * CU], r: p.drill / 2, h: BOARD_THICKNESS + 4 * CU, axis: 'z' }).positions, color: '#0a0a0a' });
     }
   });
+  // the silkscreen, white on the top and under the board
+  for (const layer of ['F.SilkS', 'B.SilkS']) { const silk = silkMesh(fp, layer); if (silk.length) out.push({ key: null, positions: silk, color: '#f2f2f2' }); }
   const court = courtyardBox(fp);
   if (court) {
     const ring = [];
