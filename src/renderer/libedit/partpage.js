@@ -192,6 +192,7 @@ export class PartPage {
     card.classList.toggle('sel', sel);
     card.addEventListener('click', (e) => { if (e.target.closest('input, button')) return; this.select(list, i); });
     card.addEventListener('dblclick', (e) => { if (e.target.closest('input, button')) return; this.select(list, i); this.editSelected(); });
+    card.addEventListener('contextmenu', (e) => { if (e.target.closest('input')) return; e.preventDefault(); this.select(list, i); this.cardMenu({ x: e.clientX, y: e.clientY }); });
     if (this.readOnly) return card;
     card.draggable = true;
     card.classList.add('pp-drag');
@@ -251,6 +252,64 @@ export class PartPage {
     this.select(s.list, s.i + 1);
   }
 
+  /** Right-click on a card (#124): what can be done with that Unit or footprint. */
+  cardMenu(at) {
+    const s = this.selected;
+    if (!s) return;
+    const unit = s.list === 'units', ro = this.readOnly;
+    popupMenu([
+      { label: unit ? 'Edit symbol' : 'Edit footprint', icon: 'external', shortcut: 'Enter', onClick: () => this.editSelected() },
+      ...(ro ? [] : [
+        { label: 'Rename', icon: 'ltext', onClick: () => this.renameSelected() },
+        { label: unit ? 'Replace symbol…' : 'Replace footprint…', icon: 'swapVert', onClick: () => this.replaceSelected() },
+        { label: 'Duplicate', icon: 'duplicate', shortcut: 'Ctrl+D', onClick: () => this.duplicateSelected() },
+        unit ? null : { label: 'Connect…', icon: 'wire', onClick: () => this.connectMenu(s.i, at) },
+        'sep',
+        { label: 'Delete', icon: 'trash', shortcut: 'Del', danger: true, onClick: () => this.deleteSelected() },
+      ]),
+    ].filter(Boolean), at);
+  }
+
+  /** Rename the selected card: its name field, with the name selected. */
+  renameSelected() {
+    const s = this.selected;
+    if (!s || this.readOnly) return;
+    const card = this.el.querySelector(s.list === 'units' ? `.pp-card[data-unit="${CSS.escape(s.item.name)}"]` : `.pp-card[data-variant="${CSS.escape(s.item.id)}"]`);
+    const input = card?.querySelector('input.pp-unit-name');
+    if (input) { input.focus(); input.select(); }
+  }
+
+  /** Replace the selected Unit's Symbol, or the selected variant's Footprint, from the pickers. */
+  replaceSelected() {
+    const s = this.selected;
+    if (!s || this.readOnly) return;
+    if (s.list === 'units') {
+      this.symbolMenu(null, (id) => this.edit('Replace symbol', (p) => {
+        p.units[s.i].symbol = id;
+        for (const v of p.footprints) autoConnect(this.src, p, v, 'name', { replace: false });
+      }), { title: `Replace unit ${s.item.name}'s symbol`, addLabel: 'Replace' });
+      return;
+    }
+    const n = partPins(this.src, this.draft).length;
+    openFootprintPicker(this.host, {
+      lib: this.lib, pins: n || null, title: `Replace footprint ${s.item.name}`,
+      onPick: (l, id, fp) => this.replaceFootprint(s.i, l === this.lib ? id : addLibraryFootprint(this.lib, fp)),
+    });
+  }
+
+  /** Variant `i` uses Footprint `fpId` instead: its connections kept where the new one has those pads, the rest by name. */
+  replaceFootprint(i, fpId) {
+    const fp = this.lib.footprints[fpId];
+    if (!fp) return;
+    const pads = new Set(fp.pads.map((q) => String(q.number)).filter(Boolean));
+    this.edit(`Replace with ${fp.name}`, (p) => {
+      const v = p.footprints[i];
+      v.footprint = fpId;
+      v.connect = v.connect.map((c) => ({ ...c, pads: c.pads.filter((x) => pads.has(String(x))) })).filter((c) => c.pads.length);
+      autoConnect(this.src, p, v, 'name', { replace: false });
+    });
+  }
+
   deleteSelected() {
     const s = this.selected;
     if (!s || this.readOnly) return;
@@ -270,8 +329,9 @@ export class PartPage {
       stripButton({ icon: 'pencil', label: 'Edit', title: unit ? 'Edit its Symbol (Enter, or double-click the card)' : 'Edit its Footprint (Enter, or double-click the card)', onClick: () => this.editSelected() }),
       ro ? null : stripButton({ icon: 'duplicate', label: 'Duplicate', title: unit ? 'Another Unit showing the same Symbol (Ctrl+D)' : 'A copy of the Footprint as another variant, its pins on the same pads (Ctrl+D)', onClick: () => this.duplicateSelected() }),
       ro ? null : unit
-        ? stripButton({ icon: 'swapVert', label: 'Symbol…', title: 'Show another Symbol', onClick: (e) => this.symbolMenu(e.currentTarget, (id) => this.edit('Unit symbol', (p) => { p.units[s.i].symbol = id; }), { title: `Another symbol for unit ${this.draft.units[s.i]?.name}` }) })
-        : stripButton({ icon: 'wire', label: 'Connect…', title: 'Which pad each pin goes to', onClick: (e) => this.connectMenu(s.i, e.currentTarget) }),
+        ? stripButton({ icon: 'swapVert', label: 'Replace…', title: 'Show another Symbol (right-click the card for more)', onClick: () => this.replaceSelected() })
+        : stripButton({ icon: 'swapVert', label: 'Replace…', title: 'Use another Footprint, keeping the connections it can (right-click the card for more)', onClick: () => this.replaceSelected() }),
+      ro || unit ? null : stripButton({ icon: 'wire', label: 'Connect…', title: 'Which pad each pin goes to', onClick: (e) => this.connectMenu(s.i, e.currentTarget) }),
       ro ? null : stripSep(),
       ro ? null : stripButton({ icon: 'trash', title: 'Delete (Del)', danger: true, onClick: () => this.deleteSelected() })]);
   }

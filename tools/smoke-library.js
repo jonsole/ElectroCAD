@@ -7,6 +7,7 @@ const fails = [];
 const check = (name, cond, info) => { if (!cond) fails.push(name + (info !== undefined ? ' -> ' + JSON.stringify(info) : '')); };
 const G = 1270000;
 const tick = () => new Promise((r) => setTimeout(r, 30));
+const connectStatus0 = () => (document.querySelector('.pp-card[data-variant] .pp-card-meta')?.textContent || '');
 const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 // answer the next prompt dialog
 const answer = async (text) => { await tick(); const m = [...document.querySelectorAll('.modal')].at(-1); const i = m.querySelector('input'); i.value = text; [...m.querySelectorAll('button')].find((b) => b.textContent === 'OK').click(); await tick(); };
@@ -191,6 +192,27 @@ lt.openLibrary('builtin'); lt.openItem('part', 'ne555');
 check('copy-menu', await menu('My parts'));
 await new Promise((r) => setTimeout(r, 100));
 check('copied', lt.libId === 'my-parts' && page.draft?.name === 'NE555' && Object.keys(lib.parts).length === 2, Object.keys(lib.parts));
+// right-click a card (#124): Replace footprint… keeps the connections; Rename puts the cursor in the name
+{
+  const rclick = (el) => { const r = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent('contextmenu', { clientX: r.left + 20, clientY: r.top + 20, bubbles: true, cancelable: true, button: 2 })); };
+  const vcard = page.el.querySelector('.pp-card[data-variant]');
+  const before = connectStatus0();
+  rclick(vcard); await tick();
+  const labels = [...document.querySelectorAll('.menu .menu-item')].map((b) => b.textContent);
+  check('card-menu', ['Edit footprint', 'Rename', 'Replace footprint…', 'Duplicate', 'Connect…', 'Delete'].every((l) => labels.some((x) => x.includes(l))), labels);
+  check('replace-item', await menu('Replace footprint'));
+  const rp = document.querySelector('.picker-footprint');
+  const rq = rp.querySelector('input[type=search]'); rq.value = 'TSSOP-8_'; rq.dispatchEvent(new Event('input'));
+  rp.querySelector('.lb-item[data-footprint]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); await tick();
+  const v0 = page.draft.footprints[0];
+  check('replaced', /^TSSOP-8/.test(lib.footprints[v0.footprint]?.name) && connectStatus0() === before && before.startsWith('8 / 8'), [lib.footprints[v0.footprint]?.name, before, connectStatus0()]);
+  rclick(page.el.querySelector('.pp-card[data-unit]')); await tick();
+  check('rename-item', await menu('Rename'));
+  const inp = document.activeElement;
+  check('rename-focus', inp?.classList.contains('pp-unit-name') && inp.selectionStart === 0 && inp.selectionEnd === inp.value.length);
+  inp.value = 'T'; inp.dispatchEvent(new Event('change')); await tick();
+  check('renamed', page.draft.units[0].name === 'T', page.draft.units.map((u) => u.name));
+}
 // Add unit from a built-in symbol: copied into the Library; the dialog moves by its title bar
 const unitsBefore = page.draft.units.length, symsBefore = Object.keys(lib.symbols).length;
 [...page.el.querySelectorAll('button')].find((b) => b.textContent === 'Add unit').click(); await tick();
