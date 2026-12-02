@@ -16,5 +16,6 @@ npm run test:smoke   # end-to-end smoke journeys in real Electron (Linux: uses x
 - Decisions: `docs/adr/`
 - Architecture and milestones: `docs/DESIGN.md`
 - Screen layout and DabbleCAD-style components: `docs/UI.md`
+- The AI chat (bring your own Anthropic key, or a local / OpenAI-compatible model): `docs/ai-chat.md`
 
 Licensed under Apache-2.0. Parts are ported from DabbleCAD; see `NOTICE`.

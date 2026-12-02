@@ -1,0 +1,73 @@
+# AI chat
+
+The **AI** button (sparkle) in the top bar, or **Ctrl+I**, opens a floating chat window in every
+workspace. Ask about your project ("what's on net VCC?", "why does ERC complain about U1?"), or say
+what to change ("add a 10k pull-up from U1's reset pin to 3V3", "make a part for an LM7805 in TO-220",
+"update the board and put the connectors on the left edge"). The AI changes the project with the same
+commands you use (#129, [ADR-0010](adr/0010-in-app-ai-chat-bring-your-own-key.md)).
+
+- Every change it makes to the project is one undo step named "AI: …", and **Undo this reply** takes
+  back a whole reply. If you changed the project since, it asks first, then puts the project back as
+  it was before the reply (one more undo step).
+- Tick **Ask before edits** to approve each change (Apply / Skip / Apply all).
+- Each tool call shows as a chip in the reply: open it to see what the AI read or changed.
+- **Attach view** sends a picture of the canvas with your next message. **Stop** ends a reply.
+
+## Setting up
+
+Settings → AI:
+
+- **Anthropic (Claude)**: paste an API key from console.anthropic.com, then **Test connection**.
+  The default model is `claude-opus-5-5`; **Effort** trades speed and cost against care. **Web
+  access** (on by default) lets the AI search the web and read pages, such as a part's datasheet;
+  Anthropic runs the searches ($10 per 1,000, plus the text read), and cited pages are listed as
+  Sources. An admin may need to turn web search on in the Claude Console.
+- **Local / OpenAI-compatible**: a server such as Ollama (`http://localhost:11434/v1`) or LM Studio
+  (`http://localhost:1234/v1`), or OpenAI itself (`https://api.openai.com/v1` with your key). Pick a
+  model from the list. In the browser a local server must be on this computer; the desktop app can
+  use one elsewhere. In the desktop app these models can read a public web page (`fetch_page`); it
+  refuses anything on this computer or the local network.
+
+## What it can do
+
+- **Read:** a summary of the project, components, nets, the parts and footprints in your libraries
+  (search with wildcards, `74HC*`), ERC and DRC, and the board.
+- **Schematic:** place parts (in free space when no position is given; every unit of a multi-unit
+  part), set values, footprints and fields (MPN…), move and delete components, and **connect pins by
+  net name**: each pin gets a short wire and a label (a power symbol for rails like VCC or +3V3, a
+  ground symbol for GND). Pins are named `REF.PIN`, by pin name or pad number (`R1.1`, `U1.VCC`), and
+  `U1A.OUT` or `U1.A.OUT` for one unit of several. No-connect marks and labels too.
+- **Library:** make a part in one of your libraries (a new "My parts" if you have none): its units
+  with generated symbols (an IC box with pins left and right, or a resistor, capacitor, diode, LED,
+  op-amp, power unit), a footprint from any library, and its pins on the datasheet's pads. It reports
+  the connect table so it can check itself. It can also add footprints to a part, fix which pad a pin
+  goes to, and choose which libraries the project uses. **Library changes are saved with the library
+  and aren't undone by Undo this reply**: change or delete the part in the Library tab.
+- **Board:** update the board from the schematic, set a rectangular outline (rounded corners if you
+  like), place a footprint (position, rotation, side, lock), and arrange footprints inside the
+  outline or along one of its edges.
+- Not yet: routing tracks, fab output, selecting and zooming to what it did, and the MCP server for
+  outside AI apps (ADR-0009), all on the same tools.
+
+## Privacy and safety
+
+- Each message sends a summary of the project (components, nets, libraries, the board, ERC counts)
+  and the results of the AI's tool calls to the provider. **Attach view** adds a picture. The
+  window's footer says where it goes.
+- Desktop: keys are encrypted with the system keychain and stay in the main process, which makes the
+  provider requests; the window never sees them. An Anthropic key can only go to api.anthropic.com,
+  and a local server's key only to the server it was saved for.
+- Browser: the key is kept for the open tab only, unless you tick **Remember on this device**.
+
+## Code
+
+- `src/renderer/agent/`: the tool layer. `core.js` (what a tool is, running one, mm), `read.js`
+  (read tools and the summary), `schematic.js`, `library.js`, `board.js`, `schema.js` (input checks).
+- `src/renderer/ai/`: `chat.js` (the loop and the system prompt), `providers.js` (Anthropic and
+  OpenAI-compatible adapters), `config.js` (settings, keys, the desktop request bridge), `window.js`,
+  `settings.js`, `webtool.js` (`fetch_page`).
+- `electron/ai.js`: keys and requests on the desktop.
+- Tests: `test/agent*.test.js`, `test/ai-chat.test.js`, `test/ai-providers.test.js`, and
+  `tools/smoke-ai.js` against `tools/fakeai.js`.
+
+Ported from DabbleCAD Plus's AI chat (see NOTICE).

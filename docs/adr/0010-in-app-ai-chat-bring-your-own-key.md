@@ -1,6 +1,8 @@
 # In-app AI chat: the user brings their own provider and key, and the chat uses the Agent tools
 
-ElectroCAD has an in-app AI chat in a floating window. The user chooses the provider and supplies their own API key. v1 supports four providers:
+> **Update (#129, as built):** v1 ships two providers, as DabbleCAD Plus does: **Anthropic** (the default) and **Local / OpenAI-compatible**. The second covers OpenAI itself (its API is OpenAI-compatible) and local servers; Gemini's OpenAI-compatible endpoint can be used the same way. A dedicated Gemini adapter isn't planned. The rest of this record stands.
+
+ElectroCAD has an in-app AI chat in a floating window. The user chooses the provider and supplies their own API key. v1 was planned with four providers:
 - Anthropic (the default; official SDK, default model `claude-opus-5-5`);
 - OpenAI (official SDK);
 - Google Gemini (official SDK);
@@ -14,7 +16,7 @@ Each request carries only a compact Project summary. The model reads more throug
 
 API keys:
 - **Desktop:** encrypted with the OS keychain (Electron `safeStorage`). Provider calls run in the main process, so the key never reaches the renderer.
-- **Browser:** the key stays in memory for the session. It is saved to IndexedDB only when the user ticks "Remember on this device", with a warning that browser storage is not encrypted.
+- **Browser:** the key stays in memory for the session. It is saved to the browser's storage (localStorage, as built) only when the user ticks "Remember on this device", with a warning that browser storage is not encrypted.
 
 ## Considered Options
 

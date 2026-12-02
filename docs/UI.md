@@ -898,17 +898,20 @@ There are four workspace tabs: **Schematic · Board · Gerber · Library**. Each
 
 ## AI chat
 
+The user guide, with what the AI can do, is [ai-chat.md](ai-chat.md) (#129).
+
 - **Opening it:** an **AI** button (sparkle icon) in the top bar toggles a **floating chat window**, styled like the fork's floating panels (`--panel`, `--border`, `--shadow`, radius 10). The window can be moved by its header and resized from its corners. Its position, size and open state are remembered, and it is available in every Workspace.
-- **Header:** the provider and model (a click opens a quick model switch), an **Ask before edits** toggle, New chat, and Close.
-- **Message list:** user messages and streamed replies. Each tool call shows as a compact chip such as "⚙ place_component R1 · Resistor 0805 ✓", which expands to show inputs and results. Edits made by a reply are grouped under it with an **Undo this reply** button. With Ask before edits on, proposed edits appear as **Edit cards** with Apply / Skip and an Apply all row.
+- **Header:** the model, an **Ask before edits** toggle, New chat, and Close. **Ctrl+I** opens and closes the window.
+- **Message list:** user messages and streamed replies (a little Markdown: paragraphs, lists, code, bold). Each tool call shows as a compact chip ("✓ place component"), which opens to show its input and result; web searches show what they found, and a reply lists the pages it cited as Sources. Edits made by a reply are grouped under it with an **Undo this reply** button. With Ask before edits on, proposed edits appear as **Edit cards** with Apply / Skip and an Apply all row.
 - **Input:** a multi-line box (Enter sends, Shift+Enter adds a new line), an **Attach view** button (adds a canvas screenshot thumbnail), and a Stop button while streaming.
 - **Footer:** a muted line, "Sends a Project summary and tool results to <provider>".
 - **Settings → AI:**
-  - a provider select (Anthropic, OpenAI, Google Gemini, Local / OpenAI-compatible);
-  - an API key field with show/hide and "Test connection";
+  - a provider select (Anthropic (Claude), Local / OpenAI-compatible: Ollama, LM Studio, or OpenAI itself);
+  - an API key field with show/hide, Save, Remove and "Test connection";
   - the model select, filled from the provider;
-  - effort (Anthropic) or temperature (others) where the provider supports it;
-  - the base URL for Local;
+  - **Web access** (Anthropic: web search and fetch, on by default);
+  - effort (Anthropic) or temperature (others);
+  - the server address for Local;
   - "Remember on this device" (browser only, with its warning).
   When no key is set, the chat window shows a one-click "Set up AI" prompt instead of the input.
 
