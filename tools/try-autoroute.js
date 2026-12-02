@@ -44,7 +44,7 @@ let copperIndexOf;
   const ripped = { wires: ratsnest(project, board, fills).wires.length, tracks: orig.tracks.length, vias: orig.vias.length };
   draw('ripped.svg');
   const len = (ts) => ts.reduce((s, t) => s + Math.hypot(t.b[0] - t.a[0], t.b[1] - t.a[1]), 0) / MM;
-  const res = autoroute(project, board, { log: (m) => console.log('  ' + m), passes: Number(opt('--passes', 12)), fills, style: opt('--style', 'clean'), weights: JSON.parse(opt('--weights', '{}')), timeLimit: Number(opt('--time', 60000)) });
+  const res = autoroute(project, board, { log: (m) => console.log('  ' + m), passes: Number(opt('--passes', 12)), fills, style: opt('--style', undefined), weights: JSON.parse(opt('--weights', '{}')), timeLimit: Number(opt('--time', 60000)) });
   applyAutoroute(board, res);
   fills = fillsOf();
   const after = { wires: ratsnest(project, board, fills).wires.length, drc: errors(fills) };

@@ -3,7 +3,7 @@
 // it all back), with a report of what it couldn't route and why.
 import { h, button, icon, modal, toast } from '../ui/dom.js';
 import { ratsnest } from '../core/ratsnest.js';
-import { applyAutoroute, ROUTE_STYLES, routingLayers } from '../core/autoroute.js';
+import { applyAutoroute, ROUTE_STYLES, DEFAULT_STYLE, routingLayers } from '../core/autoroute.js';
 import { runAutoroute } from './autorouteRun.js';
 
 const PREF = 'electrocad.autoroute';
@@ -25,7 +25,7 @@ export function openAutorouteDialog(editor) {
     ...(chosen.length ? [h('option', { value: 'sel' }, `The selected net${chosen.length === 1 ? '' : 's'} (${chosen.length})`)] : []));
   if (chosen.length) scope.value = 'sel';
   const style = h('select', { class: 'select', 'aria-label': 'Style' }, ...Object.entries(ROUTE_STYLES).map(([k, s]) => h('option', { value: k }, s.label)));
-  style.value = ROUTE_STYLES[pref.style] ? pref.style : 'clean';
+  style.value = ROUTE_STYLES[pref.style] ? pref.style : DEFAULT_STYLE;
   const time = h('input', { class: 'input', type: 'number', min: 5, max: 1800, step: 5, value: pref.time || 60, 'aria-label': 'Time limit, seconds' });
   const row = (label, el, tip) => h('label', { class: 'field', title: tip || '' }, h('span', {}, label), el);
   const status = h('div', { class: 'autoroute-status', role: 'status', 'aria-live': 'polite' });
@@ -43,7 +43,7 @@ export function openAutorouteDialog(editor) {
       : 'Everything is routed: there are no airwires.'),
     h('div', { class: 'autoroute-form' },
       row('Nets', scope),
-      row('Style', style, 'Clean: the top layer runs across and the bottom down, in straight runs with few bends. 45° runs: diagonal where that is shorter, with few bends and vias. Compact: the shortest way.'),
+      row('Style', style, '45° runs: diagonal where that is shorter, with few bends and vias, as most boards are routed by hand. Across and down: the top layer runs across and the bottom down, in straight runs. Compact: the shortest way. Nets that join the same parts (a bus) are routed side by side, in the order of their pins.'),
       row('Time limit (s)', time, 'The router keeps improving until everything fits or this time is up.')),
     status, report,
     h('div', { class: 'modal-actions' }, cancel, run));

@@ -10,7 +10,7 @@ import { ratsnest, netIslands } from '../src/renderer/core/ratsnest.js';
 import { rectOutline } from '../src/renderer/core/board.js';
 import { runDrc } from '../src/renderer/core/drc.js';
 import { History } from '../src/renderer/core/history.js';
-import { autoroute, applyAutoroute, routingLayers, ROUTE_STYLES, MAX_PITCH } from '../src/renderer/core/autoroute.js';
+import { autoroute, applyAutoroute, routingLayers, ROUTE_STYLES, MAX_PITCH, findBuses } from '../src/renderer/core/autoroute.js';
 import { runTool } from '../src/renderer/agent/core.js';
 import { AGENT_TOOLS } from '../src/renderer/agent/index.js';
 import { STARTER_LIBRARY, BUILTIN_LIBRARIES } from '../src/renderer/library/starter.js';
@@ -80,7 +80,7 @@ test('clean style: corners come out as few long runs, each layer its own way', (
     const cross = (a.b[0] - a.a[0]) * (b.b[1] - b.a[1]) - (a.b[1] - a.a[1]) * (b.b[0] - b.a[0]);
     assert.ok(a.layer !== b.layer || cross !== 0 || a.b[0] !== b.a[0] || a.b[1] !== b.a[1], 'collinear neighbours');
   }
-  assert.deepEqual(Object.keys(ROUTE_STYLES), ['clean', 'diagonal', 'compact']);
+  assert.deepEqual(Object.keys(ROUTE_STYLES), ['diagonal', 'clean', 'compact']);
 });
 
 test('a pad walled in by another net is reported, with nothing added for it', () => {
@@ -123,4 +123,42 @@ test('the AI\'s autoroute tool: one undo step, and what is left', async () => {
   assert.equal(project.board.tracks.length, 0);
   const again = await runTool(ctx, 'autoroute', { style: 'nope' }, AGENT_TOOLS);
   assert.ok(!again.ok);
+});
+
+test('a bus: nets that join the same parts are found in pin order and routed side by side, without crossing', async () => {
+  let project = newProject('Bus');
+  const history = new History(() => project, (q) => { project = q; });
+  const ctx = { project: () => project, edit: (l, fn) => history.transact(l, fn), libraries: () => BUILTIN_LIBRARIES };
+  const run = async (name, input) => { const r = await runTool(ctx, name, input, AGENT_TOOLS); if (!r.ok) throw new Error(r.error); return r.result; };
+  await run('place_component', { part: 'Conn_01x04' });
+  await run('place_component', { part: 'Conn_01x04' });
+  for (const k of [1, 2, 3, 4]) await run('connect_pins', { net: `D${k}`, pins: [`J1.${k}`, `J2.${k}`] });
+  await run('update_board');
+  await run('set_outline', { width: 40, height: 30, at: [0, 0] });
+  await run('place_footprint', { ref: 'J1', at: [6, 8] });
+  await run('place_footprint', { ref: 'J2', at: [32, 18] });
+  const isl = netIslands(project, project.board).map((n) => ({ name: n.name, islands: n.islands }));
+  const buses = findBuses(isl);
+  assert.equal(buses.length, 1);
+  assert.deepEqual(buses[0].map((n) => n.name), ['D1', 'D2', 'D3', 'D4']);      // pin order
+  assert.equal(findBuses(isl, 5).length, 0);
+  const res = autoroute(project, project.board, { passes: 4 });
+  assert.deepEqual(res.stats.buses, [['D1', 'D2', 'D3', 'D4']]);
+  assert.equal(res.routed.length, 4);
+  applyAutoroute(project.board, res);
+  assert.equal(ratsnest(project).wires.length, 0);
+  assert.deepEqual(errors(project), []);
+  assert.equal(res.vias.length, 0);                                           // in order: nothing crosses
+  // side by side: neighbours have a long stretch (over 5 mm) running parallel, one track pitch apart
+  const pitch = project.board.rules.trackWidth + project.board.rules.clearance;
+  const long = (net) => res.tracks.filter((t) => t.net === net && Math.hypot(t.b[0] - t.a[0], t.b[1] - t.a[1]) > 5e6);
+  const gapOf = (a, b) => {
+    const ux = a.b[0] - a.a[0], uy = a.b[1] - a.a[1], L = Math.hypot(ux, uy), vx = b.b[0] - b.a[0], vy = b.b[1] - b.a[1];
+    if (Math.abs(ux * vy - uy * vx) / L / Math.hypot(vx, vy) > 0.01) return Infinity; // not parallel
+    return Math.abs(((b.a[0] - a.a[0]) * uy - (b.a[1] - a.a[1]) * ux) / L);
+  };
+  for (let k = 1; k < 4; k++) {
+    const gap = Math.min(...long(`D${k}`).flatMap((a) => long(`D${k + 1}`).map((b) => gapOf(a, b))));
+    assert.ok(gap >= pitch - 1000 && gap <= pitch * 1.15, `D${k}–D${k + 1}: ${gap / 1e6} mm apart`);
+  }
 });

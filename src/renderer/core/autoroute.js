@@ -20,6 +20,12 @@
 // most-crowded first, and reported as failed. Last, every new Track and Via is checked exactly
 // against the copper (collision engine), and a Net that fails that is reported and not routed.
 //
+// Buses (findBuses): three or more Nets that join the same parts are routed as a bundle, one after
+// another in the order of their pins. Each is pulled onto the lane one track pitch beside the
+// route of the one before it (cheaper there, dearer the further away, its Vias cheaper in a row
+// beside that one's), so the bus runs side by side, turns together and doesn't cross itself, as
+// a bus is routed by hand. The clean-up keeps to the same pull.
+//
 // The result is a proposal ({ tracks, vias, routed, failed, stats }); applyAutoroute adds it.
 
 import { copperIndex, shapeDistance, pointSeg2, netRules, clearanceBetween, PAIR_KINDS, padShape } from './collision.js';
@@ -47,17 +53,20 @@ export const DEFAULT_WEIGHTS = {
   present: 1.5,       // congestion: per other Net crowding a node, grows each pass
   presentGrowth: 1.8,
   history: 1,         // congestion remembered from earlier passes
+  hug: 0.6,           // buses: a step one track pitch beside the previous net of the bus costs this much less
+  stray: 1.5,         // buses: up to this much more per step the further from it (to a few mm), and per Via away from its Vias
   greed: 1.15,        // weighted A*: the distance estimate counts this much more (faster, a little less short)
 };
 
 /**
- * Styles: weights over the defaults. "clean" runs each layer one way (top across, bottom down) in
- * straight runs with few bends; "diagonal" runs at 45° where that's shorter, as many hand-routed
- * boards do, with few bends and Vias; "compact" takes the shortest way, bends and Vias and all.
+ * Styles: weights over the defaults. "diagonal" (the default) runs at 45° where that's shorter, as
+ * hand-routed boards do, with few bends and Vias; "clean" runs each layer one way (top across,
+ * bottom down) in straight runs; "compact" takes the shortest way, bends and Vias and all.
  */
+export const DEFAULT_STYLE = 'diagonal';
 export const ROUTE_STYLES = {
-  clean: { label: 'Clean (across and down)', weights: {} },
-  diagonal: { label: '45° runs', weights: { diagonal: 0.1, wrongWay: 0.6, via: 35, bend45: 1.5 } },
+  diagonal: { label: '45° runs (as by hand)', weights: { diagonal: 0.1, wrongWay: 0.6, via: 35, bend45: 1.5 } },
+  clean: { label: 'Across and down', weights: {} },
   compact: { label: 'Compact (shortest)', weights: { via: 10, bend45: 0.2, bend90: 1, wrongWay: 0, diagonal: 0 } },
 };
 
@@ -175,7 +184,8 @@ const foreign = (g, li, c, net) => (g.n1[li][c] === net ? g.d2[li][c] : g.d1[li]
 /**
  * Route the Board's unrouted connections. Options:
  *   nets: Net names to route (default: every Net with unrouted connections)
- *   layers: routing layers (default routingLayers(board)); style: 'clean' | 'compact'; weights
+ *   layers: routing layers (default routingLayers(board)); style: ROUTE_STYLES key; weights
+ *   buses: false to route every net on its own (default: buses as bundles, findBuses)
  *   pitch: lattice pitch, nm (default half of track width + clearance)
  *   passes: congestion passes (default 12); timeLimit: ms (default 30 000)
  *   fills: Zone fills, so a plane joins what it reaches (as the ratsnest)
@@ -185,7 +195,7 @@ const foreign = (g, li, c, net) => (g.n1[li][c] === net ? g.d2[li][c] : g.d1[li]
 export function autoroute(project, board = project.board, opts = {}) {
   const now = opts.now || (() => (typeof performance !== 'undefined' ? performance.now() : Date.now()));
   const t0 = now();
-  const W = { ...DEFAULT_WEIGHTS, ...(ROUTE_STYLES[opts.style || 'clean']?.weights || {}), ...(opts.weights || {}) };
+  const W = { ...DEFAULT_WEIGHTS, ...(ROUTE_STYLES[opts.style || DEFAULT_STYLE]?.weights || {}), ...(opts.weights || {}) };
   const layers = opts.layers || routingLayers(board);
   const rules = board.rules;
   const only = opts.nets ? new Set(opts.nets.map(low)) : null;
@@ -207,7 +217,10 @@ export function autoroute(project, board = project.board, opts = {}) {
   // the lattice: the finest whole fraction of the track pitch (width + clearance) at or under
   // MAX_PITCH, so parallel tracks pack at exactly their pitch and every pad has nodes on it
   const tp = all[0].width + all[0].clear;
-  const pitch = opts.pitch || Math.round(tp / Math.ceil(tp / MAX_PITCH));
+  // (and not a fraction where a track pitch of k steps needs the safety margin: see latticeR)
+  let div = Math.ceil(tp / MAX_PITCH);
+  while (marginBand(div)) div++;
+  const pitch = opts.pitch || Math.round(tp / div);
   const reach = dMax / 2 + cMax + 2 * pitch;
   const g = buildGrid(project, board, { pitch, layers, reach });
   const { nx, ny, N } = g;
@@ -222,6 +235,8 @@ export function autoroute(project, board = project.board, opts = {}) {
   const occT = layers.map(() => new Uint16Array(N)), occV = layers.map(() => new Uint16Array(N));
   const hist = layers.map(() => new Float32Array(N));
   const nets = todo.map((n, i) => ({ i, name: n.name, id: g.netId(n.name), islands: n.islands, spec: specs.get(n.name), held: new Map(), paths: [], conflicts: 0, failed: null }));
+  const buses = opts.buses === false ? [] : findBuses(nets, opts.minBus ?? 3);
+  for (const bus of buses) bus.forEach((n, k) => { n.bus = bus; n.prev = k ? bus[k - 1] : null; });
 
   // ---- legality (existing copper and the edge), per Net spec
   const legalT = (n, l, c) => {
@@ -260,11 +275,7 @@ export function autoroute(project, board = project.board, opts = {}) {
   // New copper against new copper, both on the lattice: a node's check is exact unless the radius
   // is in a band where a lattice node can sit beside a diagonal step's middle, nearer than r, with
   // both of the step's ends at least r away: k = r / pitch in ((2j+1)/√2, √((j+1)² + j²)].
-  const latticeR = (r) => {
-    const k = r / pitch;
-    for (let j = 0; (2 * j + 1) / SQ2 < k; j++) if (k <= Math.hypot(j + 1, j)) return grow2(r);
-    return r;
-  };
+  const latticeR = (r) => (marginBand(r / pitch) ? grow2(r) : r);
   const holdPath = (n, path, sign) => {
     const s = n.spec;
     for (const run of path.runs) {
@@ -333,6 +344,46 @@ export function autoroute(project, board = project.board, opts = {}) {
   const tgt = new Uint32Array(S);
   let gen = 0;
   let pf = W.present;
+  // ---- a bus net's guide: how far each node is from the route of the net before it in the bus
+  // (breadth-first, in lattice steps, on the same layer, out to GR), so it can run alongside it
+  const GR = Math.round(3e6 / pitch);
+  const gStamp = new Uint32Array(L * N), gD = new Uint8Array(L * N), gSeed = new Int32Array(L * N), gq = new Int32Array(L * N);
+  let gGen = 0;
+  // each node carries its nearest guide node (breadth-first, a close approximation) and the
+  // straight-line distance to it, in lattice steps (beside a 45° run as much as beside a straight one)
+  function guide(n) {
+    n.guide = false;
+    let g0 = n.prev;
+    while (g0 && !g0.paths.length) g0 = g0.prev; // the nearest routed one before it
+    if (!g0) return;
+    gGen++;
+    let qh = 0, qt = 0;
+    for (const p of g0.paths) for (const st of p.states) if (gStamp[st] !== gGen) { gStamp[st] = gGen; gD[st] = 0; gSeed[st] = st % N; gq[qt++] = st; }
+    while (qh < qt) {
+      const st = gq[qh++];
+      if (gD[st] >= GR) continue;
+      const l = (st / N) | 0, c = st % N, x = c % nx, y = (c / nx) | 0, seed = gSeed[st], sx = seed % nx, sy = (seed / nx) | 0;
+      for (let k = 0; k < 8; k++) {
+        const xx = x + DX[k], yy = y + DY[k];
+        if (xx < 0 || yy < 0 || xx >= nx || yy >= ny) continue;
+        const ss = l * N + yy * nx + xx;
+        const d = Math.min(255, Math.round(Math.hypot(xx - sx, yy - sy)));
+        if (gStamp[ss] === gGen) { if (d < gD[ss]) { gD[ss] = d; gSeed[ss] = seed; } continue; }
+        gStamp[ss] = gGen; gD[ss] = d; gSeed[ss] = seed; gq[qt++] = ss;
+      }
+    }
+    // the band one track pitch out from its centre line (Chebyshev steps)
+    n.hugK = Math.max(1, Math.ceil(latticeR(n.spec.width / 2 + n.spec.clear + wMax / 2) / pitch - 1e-9)); // the first lane it may take
+    // its Vias too: a Via beside one of them (a row of Vias, the bus changing layer together) costs less
+    n.guideVias = g0.paths.flatMap((p) => p.vias.map((v) => g.cellOf(v.at)));
+    n.viaBand = [Math.round((n.spec.dia + n.spec.viaClear) / pitch), Math.round((2 * n.spec.dia + 2 * n.spec.viaClear) / pitch)];
+    n.guide = true;
+  }
+  // a bus net's step: cheaper one track pitch beside its guide, dearer the further away
+  const guideFactor = (n, l, c) => {
+    const gs = l * N + c, dd = gStamp[gs] === gGen ? gD[gs] : GR;
+    return dd === n.hugK ? 1 - W.hug : dd > n.hugK ? 1 + W.stray * Math.min(1, (dd - n.hugK) / GR) : 1;
+  };
   const stepCost = (n, l, c, d, prevDir, len) => {
     let k = len;
     if (W.wrongWay || W.diagonal) {
@@ -343,6 +394,7 @@ export function autoroute(project, board = project.board, opts = {}) {
       const turn = Math.min((d - prevDir + 8) % 8, (prevDir - d + 8) % 8);
       if (turn === 1) k += W.bend45; else if (turn === 2) k += W.bend90; else return Infinity; // no acute turns
     }
+    if (n.guide) k *= guideFactor(n, l, c);
     const o = othersT(n, l, c);
     if (o > 0 && pf === Infinity) return Infinity;
     return k * (1 + W.history * hist[l][c]) * (1 + (o > 0 ? pf * o : 0));
@@ -355,10 +407,12 @@ export function autoroute(project, board = project.board, opts = {}) {
     let tx0 = Infinity, ty0 = Infinity, tx1 = -Infinity, ty1 = -Infinity;
     const tl = new Set();
     for (const t of targets) { const c = t.s % N, x = c % nx, y = (c / nx) | 0; tx0 = Math.min(tx0, x); tx1 = Math.max(tx1, x); ty0 = Math.min(ty0, y); ty1 = Math.max(ty1, y); tl.add((t.s / N) | 0); }
+    // a bus net's steps beside its guide cost less: the estimate must not count more than that
+    const hs = W.greed * (n.guide ? 1 - W.hug : 1);
     const h = (s) => {
       const c = s % N, x = c % nx, y = (c / nx) | 0;
       const dx = x < tx0 ? tx0 - x : x > tx1 ? x - tx1 : 0, dy = y < ty0 ? ty0 - y : y > ty1 ? y - ty1 : 0;
-      return W.greed * (Math.max(dx, dy) + (SQ2 - 1) * Math.min(dx, dy)) + (tl.has((s / N) | 0) ? 0 : W.via);
+      return hs * (Math.max(dx, dy) + (SQ2 - 1) * Math.min(dx, dy)) + (tl.has((s / N) | 0) ? 0 : W.via * (n.guide ? 1 - W.hug : 1));
     };
     for (const src of sources) {
       if (seen[src.s] === gen && gc[src.s] <= 0) continue;
@@ -388,7 +442,12 @@ export function autoroute(project, board = project.board, opts = {}) {
         let o = 0;
         for (let k = 0; k < L; k++) o += othersV(n, k, c);
         if (o > 0 && pf === Infinity) continue;
-        const vc = W.via * (1 + (o > 0 ? pf * o : 0));
+        let vc = W.via * (1 + (o > 0 ? pf * o : 0));
+        if (n.guide) {
+          let best = Infinity;
+          for (const gv of n.guideVias) best = Math.min(best, Math.max(Math.abs((gv % nx) - x), Math.abs(((gv / nx) | 0) - y)));
+          vc *= best >= n.viaBand[0] - 1 && best <= n.viaBand[1] ? 1 - W.hug : 1 + W.stray;
+        }
         for (let k = 0; k < L; k++) {
           if (k === l) continue;
           const ss = k * N + c;
@@ -480,12 +539,13 @@ export function autoroute(project, board = project.board, opts = {}) {
     return null;
   }
   // what a stretch of a run costs by the weights alone (no congestion)
-  function runCost(l, c0, cs, dIn, dOut) {
+  function runCost(n, l, c0, cs, dIn, dOut) {
     let k = 0, prev = c0, pd = dIn;
     for (const c of cs) {
       const d = dirOfStep(prev, c), len = d % 2 ? SQ2 : 1;
-      k += len;
-      if (d % 2) k += W.diagonal * len; else if ((d % 4 === 0 ? 0 : 1) !== pref[l]) k += W.wrongWay * len;
+      let step = len;
+      if (d % 2) step += W.diagonal * len; else if ((d % 4 === 0 ? 0 : 1) !== pref[l]) step += W.wrongWay * len;
+      k += n.guide ? step * guideFactor(n, l, c) : step;
       const t = turnOf(pd, d);
       if (t === 1) k += W.bend45; else if (t === 2) k += W.bend90;
       pd = d; prev = c;
@@ -507,7 +567,7 @@ export function autoroute(project, board = project.board, opts = {}) {
         const cj = corner[j], dOut = cj + 1 < cells.length ? dirOfStep(cells[cj], cells[cj + 1]) : -1;
         const cs = link(n, r.l, cells[corner[i]], cells[cj], dIn, dOut);
         // only when it costs no more by the style's weights (direction, diagonals, bends)
-        if (cs && runCost(r.l, cells[corner[i]], cs, dIn, dOut) <= runCost(r.l, cells[corner[i]], cells.slice(corner[i] + 1, cj + 1), dIn, dOut) + 1e-6) { next = j; via = cs; break; }
+        if (cs && runCost(n, r.l, cells[corner[i]], cs, dIn, dOut) <= runCost(n, r.l, cells[corner[i]], cells.slice(corner[i] + 1, cj + 1), dIn, dOut) + 1e-6) { next = j; via = cs; break; }
       }
       out.push(...via);
       dIn = dirOfStep(out[out.length - 2], out[out.length - 1]);
@@ -516,17 +576,20 @@ export function autoroute(project, board = project.board, opts = {}) {
     r.cells = out;
   }
   function tidy(n) {
+    guide(n); // a bus net stays beside the one before it
     for (const p of n.paths) {
       holdPath(n, p, -1);
       for (const r of p.runs) { tidyRun(n, r); tidyRun(n, r); shapeRun(n, r); }
       p.states = p.runs.flatMap((r) => r.cells.map((c) => r.l * N + c));
       holdPath(n, p, +1);
     }
+    n.guide = false;
   }
 
   // ---- route one Net: grow its tree island by island
   function routeNet(n, maxNodes) {
     n.paths = []; n.failed = null;
+    guide(n);
     const islands = n.islands.map((isl) => terminals(n, isl));
     const empty = islands.findIndex((t) => !t.length);
     if (empty >= 0) { n.failed = `no room to start from ${describe(n.islands[empty])}`; return; }
@@ -571,12 +634,16 @@ export function autoroute(project, board = project.board, opts = {}) {
   const timeLimit = opts.timeLimit ?? 30_000, passes = opts.passes ?? 12;
   const maxNodes = opts.maxNodes ?? Math.round(400_000 * (152_400 / pitch) ** 2);
   const span = (n) => { const ps = n.islands.flat().flatMap((x) => x.pts); const xs = ps.map((p) => p[0]), ys = ps.map((p) => p[1]); return Math.max(...xs) - Math.min(...xs) + Math.max(...ys) - Math.min(...ys); };
-  const order = nets.slice().sort((a, b) => span(a) - span(b));
+  // the order: each bus as one unit, in its pins' order, buses first (they need the most room
+  // together), then the other nets shortest first
+  const units = [...buses, ...nets.filter((n) => !n.bus).sort((a, b) => span(a) - span(b)).map((n) => [n])];
   const log = opts.log || (() => {});
+  if (buses.length) log(`buses: ${buses.map((b) => `${b.length} (${b[0].name}…${b[b.length - 1].name})`).join(', ')}`);
   let pass = 0, best = Infinity;
   for (; pass < passes; pass++) {
     // every Net again (those not in the way can move aside too), the crowded ones first
-    const list = pass ? order.slice().sort((a, b) => (b.conflicts > 0) - (a.conflicts > 0)) : order;
+    const crowd = (u) => u.some((n) => n.conflicts > 0);
+    const list = (pass ? units.slice().sort((a, b) => crowd(b) - crowd(a)) : units).flat();
     for (const n of list) { unroute(n); routeNet(n, maxNodes); if (now() - t0 > timeLimit) break; }
     const crowded = nets.filter((n) => (n.conflicts = conflicts(n)) > 0);
     const total = crowded.reduce((s, n) => s + n.conflicts, 0);
@@ -591,6 +658,7 @@ export function autoroute(project, board = project.board, opts = {}) {
   pf = Infinity;
   const crowdedNow = (n) => conflicts(n, false) > 0;
   for (const n of nets.filter((m) => m.paths.length && crowdedNow(m)).sort((a, b) => b.conflicts - a.conflicts)) {
+    n.guide = false;
     if (!crowdedNow(n)) continue;
     unroute(n);
     routeNet(n, maxNodes);
@@ -626,8 +694,42 @@ export function autoroute(project, board = project.board, opts = {}) {
     if (n.failed) out.failed.push({ net: n.name, reason: n.failed, partial: n.copper.tracks.length > 0 });
     else out.routed.push(n.name);
   }
-  Object.assign(out.stats, { pitch, layers, ms: Math.round(now() - t0), tracks: out.tracks.length, vias: out.vias.length });
+  Object.assign(out.stats, { buses: buses.map((b) => b.map((n) => n.name)), pitch, layers, ms: Math.round(now() - t0), tracks: out.tracks.length, vias: out.vias.length });
   return out;
+}
+
+/**
+ * Buses: three or more Nets that join the same parts (the same set of footprints), each in the
+ * order of its pins along the first part's row of them (the longer way of their spread), so the
+ * bus can be routed side by side without crossing.
+ */
+export function findBuses(nets, min = 3) {
+  const groups = new Map();
+  for (const n of nets) {
+    const pads = n.islands.flat().filter((x) => x.kind === 'pad');
+    const parts = [...new Set(pads.map((x) => x.bf?.componentId || x.bf?.id))].filter(Boolean).sort();
+    if (parts.length < 2) continue;
+    const key = parts.join('|');
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push({ n, at: pads.find((x) => (x.bf?.componentId || x.bf?.id) === parts[0]).pad.at });
+  }
+  const out = [];
+  for (const list of groups.values()) {
+    if (list.length < min) continue;
+    const xs = list.map((m) => m.at[0]), ys = list.map((m) => m.at[1]);
+    const ax = Math.max(...xs) - Math.min(...xs) >= Math.max(...ys) - Math.min(...ys) ? 0 : 1;
+    out.push(list.sort((a, b) => a.at[ax] - b.at[ax] || a.at[1 - ax] - b.at[1 - ax]).map((m) => m.n));
+  }
+  return out.sort((a, b) => b.length - a.length);
+}
+
+/**
+ * Whether a radius of k lattice steps needs the safety margin: a node can sit beside a diagonal
+ * step's middle nearer than k with both of the step's ends k or more away, k in ((2j+1)/√2, √((j+1)² + j²)].
+ */
+function marginBand(k) {
+  for (let j = 0; (2 * j + 1) / SQ2 < k; j++) if (k <= Math.hypot(j + 1, j) + 1e-9) return true;
+  return false;
 }
 
 /** Points with the collinear middles taken out. */
