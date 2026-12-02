@@ -57,6 +57,26 @@ await tick(200);
 const seen2 = await (await fetch(fakeUrl + '/seen')).json();
 check('key not sent to another address', seen2.path === '/elsewhere/models' && !seen2.authorization, seen2);
 
+// an edit, with Ask before edits on: it waits as a card until Apply; then Undo this reply takes it back
+app.ai.askBox.checked = true; app.ai.askBox.dispatchEvent(new Event('change'));
+const n0 = Object.keys(app.project.components).length;
+app.ai.input.value = 'Please place a 10k resistor';
+const sent = app.ai.sendFromInput();
+let card = null;
+for (let i = 0; i < 100 && !(card = win.querySelector('.ai-card.waiting')); i++) await tick();
+check('card waits', !!card && /Place Resistor \(10k\)/.test(card.textContent) && Object.keys(app.project.components).length === n0, card?.textContent);
+[...card.querySelectorAll('button')].find((b) => b.textContent === 'Apply').click();
+await sent;
+const r3 = Object.values(app.project.components).find((c) => c.ref === `R${n0 + 1}`);
+check('applied', !!r3 && r3.value === '10k' && win.querySelector('.ai-card.applied'));
+check('one AI undo step', app.history.undoStack.at(-1)?.label === 'AI: place Resistor', app.history.undoStack.at(-1)?.label);
+check('reply says so', new RegExp(`Placed R${n0 + 1}, a 10k resistor`).test(win.textContent));
+const undoBtn = [...win.querySelectorAll('.ai-undo')].at(-1);
+check('undo this reply offered', !!undoBtn);
+undoBtn?.click(); await tick(100);
+check('reply undone', Object.keys(app.project.components).length === n0 && /Undone\./.test(win.textContent));
+app.ai.askBox.checked = false; app.ai.askBox.dispatchEvent(new Event('change'));
+
 // a new chat clears the window and the conversation
 app.ai.newChat();
 check('new chat', !win.querySelector('.ai-msg') && app.ai.session.messages.length === 0);

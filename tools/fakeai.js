@@ -23,15 +23,29 @@ const server = http.createServer((req, res) => {
     if (req.url.endsWith('/chat/completions')) {
       calls++;
       const body = JSON.parse(raw || '{}');
-      const answered = (body.messages || []).some((m) => m.role === 'tool');
+      // this turn's tool has answered when the last message is its result (earlier turns don't count)
+      const answered = (body.messages || []).at(-1)?.role === 'tool';
+      // "place …" asks for an edit (a 10k resistor); anything else reads the summary
+      const lastUser = [...(body.messages || [])].reverse().find((m) => m.role === 'user');
+      const asked = typeof lastUser?.content === 'string' ? lastUser.content : (lastUser?.content || []).map((c) => c.text || '').join(' ');
+      const edit = /\bplace\b/i.test(asked);
       res.writeHead(200, { 'Content-Type': 'text/event-stream', ...cors });
       if (!answered) {
-        chunk(res, { ...base, choices: [{ index: 0, delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: 'get_summary', arguments: '{' } }] } }] });
-        chunk(res, { ...base, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: '}' } }] } }] });
+        const [name, args] = edit ? ['place_component', ['{"part":"Resistor",', '"value":"10k"}']] : ['get_summary', ['{', '}']];
+        chunk(res, { ...base, choices: [{ index: 0, delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name, arguments: args[0] } }] } }] });
+        chunk(res, { ...base, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: args[1] } }] } }] });
         chunk(res, { ...base, choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] });
       } else {
-        // quote the summary back, so the test sees the tool really ran on the open Project
         const result = (body.messages || []).filter((m) => m.role === 'tool').pop();
+        if (edit) {
+          // say what the tool did (it was skipped in Ask mode, or placed a part)
+          const placed = /"ref":"(\w+)"/.exec(result?.content || '');
+          chunk(res, { ...base, choices: [{ index: 0, delta: { role: 'assistant', content: placed ? `Placed ${placed[1]}, a 10k resistor.` : 'I left it.' } }] });
+          chunk(res, { ...base, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
+          res.end('data: [DONE]\n\n');
+          return;
+        }
+        // quote the summary back, so the test sees the tool really ran on the open Project
         let n = '?';
         try { const s = JSON.parse(result.content); n = Array.isArray(s.components) ? s.components.length : s.components.count; } catch { /* left as ? */ }
         chunk(res, { ...base, choices: [{ index: 0, delta: { role: 'assistant', content: 'The project has ' } }] });
