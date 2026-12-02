@@ -32,6 +32,7 @@ function keepTurn(t) {
     sources: t.sources || [],
     error: t.error ? { kind: t.error.kind || 'other', message: t.error.message || String(t.error) } : null,
     refusal: t.refusal || null,
+    ...(t.usage ? { usage: t.usage, model: t.model } : {}),
   };
 }
 

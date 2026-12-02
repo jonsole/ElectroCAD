@@ -474,7 +474,11 @@ export const GENERATORS3D = {
         // a disc standing on its edge across the line of its leads
         const across = Math.abs(a.ux) >= Math.abs(a.uy) ? 'y' : 'x', zc = r6(p.standoff + p.diameter / 2);
         const at = across === 'y' ? [r6(a.mid[0]), r6(a.mid[1] - p.height / 2), zc] : [r6(a.mid[0] - p.height / 2), r6(a.mid[1]), zc];
-        return [{ id: 'body', name: 'Body', kind: 'cylinder', material: p.body, at, r: r6(p.diameter / 2), h: p.height, axis: across }, ...leadsDown(fp, p.standoff + p.diameter * 0.15)];
+        return [{ id: 'body', name: 'Body', kind: 'cylinder', material: p.body, at, r: r6(p.diameter / 2), h: p.height, axis: across }, ...leadsDown(fp, 0, LEAD_D, 'tin', (pad) => {
+          // into the disc's lower edge, kinked out to the pad when it's wider than the disc
+          const r = p.diameter / 2, dx = pad.at[0] - a.mid[0], dy = pad.at[1] - a.mid[1], d = Math.hypot(dx, dy) || 1, k = Math.min(d, 0.7 * r);
+          return [r6(a.mid[0] + (dx / d) * k), r6(a.mid[1] + (dy / d) * k), r6(zc - Math.sqrt(r * r - k * k) + 0.2 * MM)];
+        })];
       }
       return [{ id: 'body', name: 'Body', kind: 'cylinder', material: p.body, at: [r6(a.mid[0]), r6(a.mid[1]), p.standoff], r: r6(p.diameter / 2), h: p.height, axis: 'z' }, ...leadsDown(fp, p.standoff)];
     },
@@ -982,8 +986,79 @@ export function checkModel(fp, model) {
     const x0 = bb.min[0] * MM, x1 = bb.max[0] * MM, y0 = -bb.max[1] * MM, y1 = -bb.min[1] * MM;
     if (x0 < court.x0 - SMALL || x1 > court.x1 + SMALL || y0 < court.y0 - SMALL || y1 > court.y1 + SMALL) out.push({ shapeId: s.id, text: `${name}: reaches outside the courtyard` });
   }
-  out.push(...hiddenProblems(fp, model));
+  out.push(...hiddenProblems(fp, model), ...joinProblems(fp, model));
   return out;
+}
+
+const NEAR = 0.05; // mm: shapes this close touch
+const OFFS = [[0, 0, 0], [NEAR, 0, 0], [-NEAR, 0, 0], [0, NEAR, 0], [0, -NEAR, 0], [0, 0, NEAR], [0, 0, -NEAR]];
+/** Points spread over a mesh's faces (mm). */
+function facePoints(tris) {
+  const pts = [];
+  for (let i = 0; i < tris.length; i += 9) {
+    const a = [tris[i], tris[i + 1], tris[i + 2]], b = [tris[i + 3], tris[i + 4], tris[i + 5]], c = [tris[i + 6], tris[i + 7], tris[i + 8]];
+    for (let u = 0; u <= 4; u++) for (let v = 0; v <= 4 - u; v++) { const w = 4 - u - v; pts.push([(a[0] * u + b[0] * v + c[0] * w) / 4, (a[1] * u + b[1] * v + c[1] * w) / 4, (a[2] * u + b[2] * v + c[2] * w) / 4]); }
+  }
+  return pts;
+}
+const grown = (b, e) => ({ min: b.min.map((v) => v - e), max: b.max.map((v) => v + e) });
+const boxesMeet = (a, b, e) => a.min.every((v, i) => v <= b.max[i] + e && b.min[i] <= a.max[i] + e);
+/** `p` inside or within NEAR of the closed mesh `o` ({ tris, box }). */
+const near = (o, p) => boxContains(grown(o.box, NEAR), p) && OFFS.some((d) => { const q = add(p, d); return boxContains(o.box, q) && inside(o.tris, q); });
+const touch = (a, b) => boxesMeet(a.box, b.box, NEAR) && (a.pts.some((p) => near(b, p)) || b.pts.some((p) => near(a, p)));
+
+/**
+ * Problems with how the shapes join up (#155): a shape that nothing joins to the board (it touches no
+ * shape that does, nor the board, nor a lead), a lead that doesn't start on a body, and a body (the
+ * biggest shape seen from above) more than 0.2 mm off the fab outline on a side.
+ */
+function joinProblems(fp, model) {
+  const out = [], shapes = modelShapes(fp, model);
+  const bodies = shapes.filter((s) => s.kind !== 'lead').map((s) => { const m = shapeMesh(fp, s); return { s, tris: m.positions, box: meshBounds([m]) }; }).filter((x) => x.box);
+  for (const o of bodies) o.pts = facePoints(o.tris);
+  const leads = shapes.filter((s) => s.kind === 'lead').map((s) => ({ s, path: leadPath(fp, s) })).filter((x) => x.path);
+  // on the board, or held by a lead, then whatever touches those
+  const held = new Set(bodies.filter((o) => o.box.min[2] <= NEAR || leads.some((l) => along(l.path).some((p) => near(o, p)))));
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const o of bodies) if (!held.has(o) && [...held].some((h) => touch(o, h))) { held.add(o); grew = true; }
+  }
+  for (const o of bodies) if (!held.has(o)) out.push({ shapeId: o.s.id, text: `${o.s.name || o.s.kind}: floating: it touches nothing that reaches the board` });
+  for (const l of leads) if (bodies.length && !bodies.some((o) => near(o, l.path[0]))) out.push({ shapeId: l.s.id, text: `${l.s.name || 'Lead'}: its start (from) isn't on a body` });
+  // the body against the fab outline
+  const fab = fabBody(fp), solids = bodies.filter((o) => o.box.max[2] - o.box.min[2] > NEAR);
+  if (fab && solids.length) {
+    // all of them seen from above. A metal terminal on a pad may reach past the outline (an SMD
+    // can's terminals), but counts towards filling it (a chip's end caps).
+    const pads = padsOf(fp).map((pd) => { const [w, h] = padExt(pd); return { x0: (pd.at[0] - w / 2) / MM, x1: (pd.at[0] + w / 2) / MM, y0: -(pd.at[1] + h / 2) / MM, y1: -(pd.at[1] - h / 2) / MM }; });
+    const terminal = (o) => isMetal(o.s.material) && o.box.min[2] <= NEAR && pads.some((q) => o.box.min[0] < q.x1 && q.x0 < o.box.max[0] && o.box.min[1] < q.y1 && q.y0 < o.box.max[1]);
+    const body = solids.filter((o) => !terminal(o));
+    const sides = [['on the left', (o) => fab.x0 / MM - o.box.min[0]], ['on the right', (o) => o.box.max[0] - fab.x1 / MM], ['at the top', (o) => o.box.max[1] + fab.y0 / MM], ['at the bottom', (o) => -fab.y1 / MM - o.box.min[1]]];
+    const furthest = (list, gap) => list.reduce((a, b) => (gap(b) > gap(a) ? b : a), list[0]);
+    for (const [where, gap] of sides) {
+      const past = body.length && furthest(body, gap), all = furthest(solids, gap);
+      const mm = (d) => Math.round(Math.abs(d) * 100) / 100;
+      if (past && gap(past) > 0.2 + 1e-6) out.push({ shapeId: past.s.id, text: `${past.s.name || past.s.kind} reaches ${mm(gap(past))} mm past the body outline ${where}` });
+      else if (gap(all) < -0.2 - 1e-6) out.push({ shapeId: all.s.id, text: `The model stops ${mm(gap(all))} mm short of the body outline ${where} (${all.s.name || all.s.kind} reaches furthest)` });
+    }
+  }
+  return out;
+}
+
+/**
+ * Fit box `s` (a shape, nm) to the fab outline seen from above: its x/y size and centre (#155). Throws
+ * an Error with the reason when it can't.
+ */
+export function fitBodyShape(fp, s) {
+  if (s.kind !== 'box') throw new Error(`${s.name || s.kind} is a ${s.kind}: only a box can be fitted to the body outline.`);
+  const r = s.rot || [0, 0, 0], q = (((r[2] || 0) % 180) + 180) % 180;
+  if (r[0] || r[1] || (q !== 0 && q !== 90)) throw new Error(`${s.name || 'The box'} is tilted: only a box square to the board can be fitted.`);
+  const fab = fabBody(fp);
+  if (!fab) throw new Error(`${fp.name} has no body outline on the fab layer to fit to (set one with set_footprint_outline).`);
+  const w = fab.x1 - fab.x0, l = fab.y1 - fab.y0;
+  s.at = [Math.round((fab.x0 + fab.x1) / 2), Math.round((fab.y0 + fab.y1) / 2), s.at?.[2] ?? 0];
+  s.size = q === 90 ? [l, w, s.size[2]] : [w, l, s.size[2]];
+  return s;
 }
 
 // A point inside a closed mesh: count the crossings of a ray (Möller–Trumbore). The ray leans a little

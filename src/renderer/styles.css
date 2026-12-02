@@ -1181,6 +1181,7 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .ai-links a { color: var(--accent); text-decoration: none; }
 .ai-links a:hover { text-decoration: underline; }
 .ai-host { color: var(--muted); font-size: 10.5px; }
+.ai-usage { width: 100%; font-size: 11px; opacity: 0.65; }
 .ai-sources { width: 100%; border-top: 1px solid var(--border); padding-top: calc(4px * var(--d)); }
 .ai-chip.web summary { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .switch { position: relative; width: 38px; height: 22px; flex: none; }

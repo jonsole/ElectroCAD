@@ -9,7 +9,7 @@
 
 import { AGENT_TOOLS, runTool, toolByName, projectSummary } from '../agent/index.js';
 import { FETCH_PAGE, pageFetchAvailable } from './webtool.js';
-import { AiError } from './providers.js';
+import { AiError, addUsage } from './providers.js';
 import { BUILTIN_LIBRARIES } from '../library/starter.js';
 
 export const SYSTEM_PROMPT = `You are the electronics design assistant inside ElectroCAD, a schematic capture and 2/4-layer PCB layout app. You help the user by answering questions about their design and by changing it with the tools you have, which use the same commands as the user.
@@ -177,6 +177,7 @@ export class ChatSession {
             }
           },
         });
+        if (res.usage) { reply.usage = addUsage(reply.usage, res.usage); reply.model = provider.model || reply.model; }
         if (res.stopReason === 'refusal') {
           reply.refusal = res.refusal || 'The model declined this request.';
           // the turn that was declined leaves the conversation, so the next message starts clean

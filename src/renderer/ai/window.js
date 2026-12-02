@@ -6,7 +6,7 @@
 import { h, button, icon, clear, toast, confirmDialog, promptDialog, popupMenu, modal } from '../ui/dom.js';
 import { ChatSession, scopeFor } from './chat.js';
 import { currentProvider, aiSettings, hasKey } from './config.js';
-import { providerInfo } from './providers.js';
+import { providerInfo, usageCost } from './providers.js';
 import { platform } from '../platform.js';
 import { chatRecord, hasTurns, newChatId, when } from './history.js';
 
@@ -70,6 +70,18 @@ function link({ url, title }) {
 }
 
 const pretty = (v) => { try { return typeof v === 'string' ? (() => { try { return JSON.stringify(JSON.parse(v), null, 2); } catch { return v; } })() : JSON.stringify(v, null, 2); } catch { return String(v); } };
+
+/** What a reply used: "about $0.12 . 3 requests . 85k tokens in (92% from the cache) . 2.1k out". */
+export function usageText(r) {
+  const u = r.usage, k = (n) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n));
+  const read = u.input + u.cacheRead + u.cacheWrite + u.cacheWrite1h, cost = usageCost(r.model, u);
+  return [cost != null ? `\u2248 $${cost < 0.01 ? cost.toFixed(3) : cost.toFixed(2)}` : null, `${u.requests} request${u.requests === 1 ? '' : 's'}`,
+    `${k(read)} tokens in${read ? ` (${Math.round((100 * u.cacheRead) / read)}% from the cache)` : ''}`, `${k(u.output)} out`].filter(Boolean).join(' \u00b7 ');
+}
+function usageLine(r) {
+  const u = r.usage, cost = usageCost(r.model, u);
+  return h('div', { class: 'ai-usage', title: `Input ${u.input}, cache read ${u.cacheRead}, cache written ${u.cacheWrite + u.cacheWrite1h}, output ${u.output} tokens${cost != null ? ', at list prices' : ''}. Output includes the model's thinking.` }, usageText(r));
+}
 
 export class AiWindow {
   constructor(app) {
@@ -479,6 +491,7 @@ export class AiWindow {
       v.tail.append(h('div', { class: 'ai-sources' }, h('span', { class: 'ai-io-h' }, 'Sources'), h('ul', { class: 'ai-links' }, r.sources.slice(0, 12).map((x) => h('li', {}, link(x))))));
     }
     if (r.refusal) v.tail.append(h('div', { class: 'ai-refusal' }, r.refusal));
+    if (r.done && r.usage) v.tail.append(usageLine(r));
     if (r.error) {
       const cancelled = r.error.kind === 'cancelled';
       const webOff = /web (search|fetch)[^.]*not enabled|not enabled[^.]*web (search|fetch)/i.test(r.error.message || '');

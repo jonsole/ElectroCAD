@@ -142,6 +142,16 @@ document.querySelector('.modal-backdrop .modal-head .btn')?.click();
 await tick();
 app.ai.newChat();
 
+// a reply's usage shows under it: requests, tokens, the share from the cache, and the cost at list prices
+{
+  const r = { id: 'usage1', kind: 'reply', text: 'Done.', chips: [], cards: [], sources: [], error: null, refusal: null, done: true, edits: 0, restored: true,
+    usage: { input: 1200, cacheRead: 40000, cacheWrite: 3000, cacheWrite1h: 0, output: 2100, requests: 3 }, model: 'claude-opus-5-5' };
+  app.ai._event({ type: 'reply', reply: r });
+  app.ai._event({ type: 'done', reply: r });
+  const line = [...win.querySelectorAll('.ai-usage')].at(-1)?.textContent || '';
+  check('usage line', /^≈ \$0\.07 · 3 requests · 44k tokens in \(90% from the cache\) · 2\.1k out$/.test(line), line);
+}
+
 // Settings has an AI section; Ctrl+I closes the window
 await app.openAiSettings();
 const sec = document.querySelector('.modal .set-group[data-sec="ai"]');

@@ -103,6 +103,7 @@ test('render_footprint_model: the picture comes from the app\'s renderer, with t
 test('a shell drawn over the leads: each lead is reported hidden inside it', async () => {
   const f = setup();
   await f.run('create_footprint', { kind: 'soic', n: 8, name: 'SOIC8_shell' });
+  await f.run('set_footprint_outline', { footprint: 'SOIC8_shell', body: { size: [3.9, 4.9] } }); // as the model below
   const fp = f.mine[0] && Object.values(f.mine[0].footprints).find((x) => x.name === 'SOIC8_shell');
   const leads = fp.pads.map((p) => ({ kind: 'lead', pad: p.number, from: [Math.sign(p.at[0]) * 1.95, p.at[1] / 1e6, 0.9], style: 'gullwing' }));
   const ok = await f.run('set_footprint_model', { footprint: 'SOIC8_shell', shapes: [{ kind: 'box', name: 'Body', at: [0, 0, 0.1], size: [3.9, 4.9, 1.5] }, ...leads] });
@@ -196,4 +197,31 @@ test('lead snap: from outside to the nearest side, from inside out towards the p
   assert.match(r.snapped[0], /^L1 from \[-1, -1.905, 0.5\]/);
   // a lead snapped with no body
   assert.match((await f.tryRun('set_footprint_model', { footprint: 'SOIC8_shapes', shapes: [{ kind: 'lead', pad: '1', snap: true }] })).error, /no body to snap it to/);
+});
+
+// #155: shapes that float, leads that don't start on a body, a body off its outline, and fit_body
+test('model checks: a floating box, a lead off the body, a shell past the fab; fit_body fixes it', async () => {
+  const f = setup();
+  const fp = await shapesFp(f);
+  await f.run('set_footprint_outline', { footprint: 'SOIC8_shapes', body: { size: [3.9, 4.9] } });
+  const pad = (n) => fp.pads.find((p) => p.number === n).at.map(toMm);
+  const body = { kind: 'box', name: 'Body', at: [0, 0, 0], size: [3.9, 4.9, 1.5] };
+  const lead = (n, from) => ({ kind: 'lead', name: `L${n}`, pad: n, from });
+  let r = await f.run('set_footprint_model', { footprint: 'SOIC8_shapes', shapes: [body, { kind: 'box', name: 'Stake', at: [0, 0, 3], size: [0.5, 0.5, 0.5] }, { kind: 'box', name: 'Cap', at: [0, 0, 1.5], size: [1, 1, 0.3] }, lead('1', [-1.95, pad('1')[1], 0.6]), lead('2', [-2.3, pad('2')[1], 0.6])] });
+  assert.deepEqual(r.problems.filter((t) => /floating|start/.test(t)), ['Stake: floating: it touches nothing that reaches the board', 'L2: its start (from) isn\'t on a body'], 'the cap sits on the body; lead 1 starts on it');
+  assert.deepEqual(r.problems.filter((t) => /outline/.test(t)), []);
+  // a shell 0.6 mm too wide on the right
+  r = await f.run('set_footprint_model', { footprint: 'SOIC8_shapes', shapes: [{ ...body, name: 'Shell', at: [0.3, 0, 0], size: [4.5, 4.9, 1.5] }] });
+  assert.ok(r.problems.includes('Shell reaches 0.6 mm past the body outline on the right'), JSON.stringify(r.problems));
+  r = await f.run('set_footprint_model', { footprint: 'SOIC8_shapes', shapes: [{ ...body, at: [0, 0, 0], size: [3, 4, 1.5] }] });
+  assert.ok(r.problems.some((t) => /The model stops 0\.45 mm short of the body outline on the left \(Body reaches furthest\)/.test(t)), JSON.stringify(r.problems));
+  // fit_body: the box takes the outline's size and centre, its height stays
+  r = await f.run('edit_model_shapes', { footprint: 'SOIC8_shapes', fit_body: 'Body' });
+  const b = fp.model.shapes[0];
+  assert.deepEqual([b.at, b.size].map((v) => v.map(toMm)), [[0, 0, 0], [3.9, 4.9, 1.5]]);
+  assert.deepEqual(r.problems.filter((t) => /outline/.test(t)), []);
+  r = await f.run('set_footprint_model', { footprint: 'SOIC8_shapes', shapes: [{ ...body, size: [9, 9, 1], rot: [0, 0, 90] }], fit_body: 'body' });
+  assert.deepEqual(fp.model.shapes[0].size.map(toMm), [4.9, 3.9, 1], 'a box turned 90° gets the sizes the other way round');
+  assert.match((await f.tryRun('set_footprint_model', { footprint: 'SOIC8_shapes', shapes: [{ kind: 'cylinder', name: 'Can', at: [0, 0, 0], r: 1, h: 1 }], fit_body: 'Can' })).error, /Can is a cylinder: only a box/);
+  assert.match((await f.tryRun('set_footprint_model', { footprint: 'SOIC8_shapes', shapes: [body], fit_body: 'Lid' })).error, /no shape Lid\. The shapes: Body/);
 });

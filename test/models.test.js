@@ -280,11 +280,11 @@ test('the 3D board draws each pad in its true shape', () => {
   assert.ok(Math.abs(top(1).w - 1.6) < 1e-3 && top(1).tris > 60, 'pin 2: a round one');
 });
 
-test('no built-in model hides a lead in its body or sits on a bare pad (#147)', () => {
+test('no built-in model hides a lead, sits on a bare pad (#147), floats, or misses its body outline (#155)', () => {
   const bad = [];
   for (const l of BUILTIN_LIBRARIES) for (const f of Object.values(l.footprints || {})) {
     if (!f.model) continue;
-    const pr = checkModel(f, f.model).filter((p) => /hidden inside|under .*no lead/.test(p.text));
+    const pr = checkModel(f, f.model).filter((p) => /hidden inside|under .*no lead|floating|start \(from\)|body outline/.test(p.text));
     if (pr.length) bad.push(`${f.name}: ${pr.map((p) => p.text).join('; ')}`);
   }
   assert.deepEqual(bad, []);
