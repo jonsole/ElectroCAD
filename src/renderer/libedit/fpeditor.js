@@ -42,6 +42,9 @@ const GRID_KEY = 'electrocad.fpGrid';
 const fmt = (nm) => String(+(nm / 1e6).toFixed(4));
 const loadGrid = () => { try { const g = JSON.parse(localStorage.getItem(GRID_KEY)); if (g?.main > 0 && g?.alt > 0) return g; } catch { /* none */ } return { main: mm(0.05), alt: mm(0.01) }; };
 
+
+/** What the editor keeps of a Footprint. */
+const draftOf = (fp) => ({ name: fp.name, pads: fp.pads, graphics: fp.graphics || [], ...(fp.model ? { model: fp.model } : {}) });
 export class FootprintEditor {
   constructor(app) {
     this.app = app;
@@ -117,7 +120,7 @@ export class FootprintEditor {
     this.cards = new CardSet('library-footprint');
     this.cards.add({ id: 'fp', title: 'Footprint', icon: 'pad', cls: 'lib-side', tip: 'Footprint: name, Library and problems', body: [this.fpEl] });
     this.modelEl = h('div', { class: 'lib-props model-card' });
-    this.cards.add({ id: 'model', title: 'Model', icon: 'cube', cls: 'lib-side', tip: 'Model: the footprint\'s 3D model (Generated or Shapes), shown in the 3D view', body: [this.modelEl], open: false });
+    this.cards.add({ id: 'model', title: 'Model', icon: 'cube', cls: 'lib-side', tip: 'Model: the footprint\'s 3D model (Generated, Shapes or Imported), shown in the 3D view', body: [this.modelEl], open: false });
     this.cards.add({ id: 'props', title: 'Properties', icon: 'sliders', cls: 'lib-side', tip: 'Properties: the selected pad or graphic, or the next pad', body: [this.propsEl], open: false, toolbar: false, onClose: () => { this._propsFor = null; this._propsClosed = this._selSig(); } }).toggle(false); // opens with a selection (#123)
     return this.cards;
   }
@@ -283,8 +286,24 @@ export class FootprintEditor {
 
 
 
+  /**
+   * The open Footprint was changed outside the editor (the AI's set_footprint_model, #129): show
+   * the change now, as an undo step here, so the editor's next edit doesn't write its old copy back
+   * over it (and Undo here takes it back). Returns whether the draft changed.
+   */
+  syncFromLibrary(lib, label = 'AI: change the footprint') {
+    if (!this.draft || !lib || this.lib?.id !== lib.id) return false;
+    this.lib = lib;
+    const fp = lib.footprints?.[this.fpId];
+    if (!fp) { this.close(); return true; }
+    const next = draftOf(structuredClone(fp));
+    if (JSON.stringify(next) === JSON.stringify(draftOf(this.draft))) return false;
+    this.history.transact(label, (d) => { for (const k of Object.keys(d)) delete d[k]; Object.assign(d, next); });
+    return true;
+  }
+
   load(fp, lib, fpId) {
-    this.draft = { name: fp.name, pads: fp.pads, graphics: fp.graphics || [], ...(fp.model ? { model: fp.model } : {}) };
+    this.draft = draftOf(fp);
     this.lib = lib; this.fpId = fpId;
     this.history.clear();
     this.selection.clear(); this.tool = 'select';

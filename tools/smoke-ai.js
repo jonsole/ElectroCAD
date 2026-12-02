@@ -94,6 +94,28 @@ row?.querySelector('.ai-chat-open').click();
 for (let i = 0; i < 50 && !win.querySelector('.ai-resumed'); i++) await tick();
 check('chat reopened', [...win.querySelectorAll('.ai-user')].length === 2 && new RegExp(`The project has ${n} components`).test(win.textContent) && !win.querySelector('.ai-undo'), win.querySelector('.ai-list')?.textContent.slice(0, 300));
 check('conversation back', app.ai.session.messages.length > 2 && app.ai.chat?.id === mine[0].id);
+
+// the chat's words can be selected and copied: Ctrl+C copies them, not the Schematic's selection
+const lastCopy = async () => { await tick(100); const t = await native.readClipboard(); await native.copyText(''); return t; };
+await native.copyText('');
+const said = win.querySelector('.ai-bot .ai-body');
+check('selectable', getComputedStyle(said).userSelect === 'text' && getComputedStyle(win.querySelector('.ai-head')).userSelect === 'none', getComputedStyle(said).userSelect);
+const range = document.createRange(); range.selectNodeContents(said);
+getSelection().removeAllRanges(); getSelection().addRange(range);
+const schClip = app.workspace('schematic').editor.clipboard;
+document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true }));
+const clip = await lastCopy();
+check('ctrl+c copies the chat', new RegExp(`The project has ${n} components`).test(clip) && app.workspace('schematic').editor.clipboard === schClip, clip);
+check('selection kept', !getSelection().isCollapsed && said.contains(getSelection().anchorNode));
+// right-click a message: Copy (the selection) and Copy message
+said.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }));
+const menu = document.querySelector('.menu');
+check('copy menu', !!menu && /Copy message/.test(menu.textContent), menu?.textContent);
+[...(menu?.querySelectorAll('.menu-item') || [])].find((b) => /Copy message/.test(b.textContent))?.click();
+check('copy message', new RegExp(`The project has ${n} components`).test(await lastCopy()));
+// a click outside the chat lets go of the text, so Ctrl+C belongs to the editor again
+document.querySelector('[data-ws="schematic"] canvas')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+check('click outside drops it', getSelection().isCollapsed);
 app.ai.newChat();
 
 // project notes: edited in the window, kept in the project (one undo step)

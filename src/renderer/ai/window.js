@@ -3,7 +3,7 @@
 // Available in every workspace. Chats are saved on this computer as they go (history.js); History
 // lists the open project's chats to carry on, rename or delete, and Notes shows the project's notes.
 
-import { h, button, icon, clear, toast, confirmDialog, promptDialog } from '../ui/dom.js';
+import { h, button, icon, clear, toast, confirmDialog, promptDialog, popupMenu } from '../ui/dom.js';
 import { ChatSession, scopeFor } from './chat.js';
 import { currentProvider, aiSettings, hasKey } from './config.js';
 import { providerInfo } from './providers.js';
@@ -98,6 +98,7 @@ export class AiWindow {
       button({ icon: 'newchat', title: 'New chat (this one stays in Chats)', size: 16, onClick: () => this.newChat() }),
       button({ icon: 'close', title: 'Close', size: 16, onClick: () => this.toggle(false) }));
     this.list = h('div', { class: 'ai-list', role: 'log', 'aria-live': 'polite' });
+    this.list.addEventListener('contextmenu', (e) => this.copyMenu(e));
     this.panelEl = h('div', { class: 'ai-panel' });
     this.panelEl.style.display = 'none';
     this.input = h('textarea', { class: 'ai-input', rows: 2, placeholder: 'Ask about your design, or say what to change…', 'aria-label': 'Message to the AI' });
@@ -136,6 +137,19 @@ export class AiWindow {
     const x = Math.min(Math.max(8, s.x ?? W - w - 24), W - w - 8);
     const y = Math.min(Math.max(8, s.y ?? 110), H - hh - 8);
     Object.assign(this.el.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${hh}px` });
+  }
+
+  /** Right-click in the chat: copy the text chosen, or the whole message under the pointer. */
+  copyMenu(e) {
+    const msg = e.target.closest('.ai-msg'), text = msg?.querySelector('.ai-text, .ai-body');
+    const sel = String(window.getSelection?.() || '').trim();
+    if (!msg && !sel) return;
+    e.preventDefault();
+    const copy = (t, what) => platform.copyText(t).then(() => toast(`${what} copied`, 'info', 1500), () => toast('Couldn\'t reach the clipboard.', 'error', 3000));
+    popupMenu([
+      { label: 'Copy', icon: 'copy', shortcut: 'Ctrl+C', disabled: !sel, onClick: () => copy(sel, 'Text') },
+      text ? { label: 'Copy message', icon: 'copy', onClick: () => copy(text.innerText.trim(), 'Message') } : null,
+    ], { x: e.clientX, y: e.clientY });
   }
 
   _setRect(p) { this.save(p); this._place(); }

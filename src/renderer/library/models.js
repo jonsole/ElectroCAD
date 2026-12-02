@@ -933,7 +933,7 @@ function placeFn(pl) {
 
 /** The model as mesh parts (its placement applied). A Footprint with no model: [] (the viewer shows its box). */
 export function modelMesh(fp, model) {
-  const parts = modelShapes(fp, model).map((s) => shapeMesh(fp, s));
+  const parts = model?.source === 'mesh' ? meshParts(model) : modelShapes(fp, model).map((s) => shapeMesh(fp, s));
   const f = placeFn(model?.placement);
   if (f) for (const p of parts) for (let i = 0; i < p.positions.length; i += 3) { const v = f([p.positions[i], p.positions[i + 1], p.positions[i + 2]]); p.positions[i] = v[0]; p.positions[i + 1] = v[1]; p.positions[i + 2] = v[2]; }
   const rot = model?.placement?.rotate;
@@ -982,6 +982,60 @@ export function checkModel(fp, model) {
     if (x0 < court.x0 - SMALL || x1 > court.x1 + SMALL || y0 < court.y0 - SMALL || y1 > court.y1 + SMALL) out.push({ shapeId: s.id, text: `${name}: reaches outside the courtyard` });
   }
   return out;
+}
+
+// ---------------------------------------------------------------- imported meshes
+
+// An imported model (a DabbleCAD design, 3MF, GLB or STL) is kept in the Footprint as its parts:
+// { source: 'mesh', parts: [{ name, color, clear?, data }], placement? }, where data is the part's
+// triangles as little-endian float32 [x, y, z, …] in the mesh frame (mm), in base64. So a Project
+// or Library carries its models with it (ADR-0016).
+
+/** Float32 triangles -> base64. */
+export function encodeTriangles(positions) {
+  const f = positions instanceof Float32Array ? positions : Float32Array.from(positions);
+  const bytes = new Uint8Array(f.buffer, f.byteOffset, f.byteLength);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+/** base64 -> Float32 triangles. */
+export function decodeTriangles(data) {
+  const bin = atob(data || ''), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Float32Array(bytes.buffer, 0, Math.floor(bytes.length / 4));
+}
+
+const decoded = new Map(); // data -> Float32Array (the last few, so redraws don't decode again)
+function triangles(data) {
+  let f = decoded.get(data);
+  if (!f) {
+    f = decodeTriangles(data);
+    decoded.set(data, f);
+    if (decoded.size > 64) decoded.delete(decoded.keys().next().value);
+  }
+  return f;
+}
+
+/** A mesh model from parts [{ name, color, clear?, positions (mm, mesh frame) }]. */
+export function meshModel(parts, placement = null) {
+  return {
+    source: 'mesh',
+    parts: parts.filter((p) => p.positions?.length >= 9).map((p) => ({ name: p.name || 'Part', color: /^#[0-9a-f]{6}$/i.test(p.color || '') ? p.color.toLowerCase() : '#8a8f98', ...(p.clear ? { clear: true } : {}), data: encodeTriangles(p.positions) })),
+    ...(placement ? { placement } : {}),
+  };
+}
+
+/** A mesh model's parts as viewer parts (copies: the caller may move them). */
+function meshParts(model) {
+  return (model.parts || []).map((p, i) => ({ shapeId: null, partIndex: i, name: p.name, material: null, color: p.color || '#8a8f98', clear: !!p.clear, positions: Array.from(triangles(p.data)) }));
+}
+
+/** An imported model's size: { parts, triangles, bytes } (bytes as stored). */
+export function meshStats(model) {
+  const parts = model?.parts || [];
+  const bytes = parts.reduce((a, p) => a + (p.data?.length || 0), 0);
+  return { parts: parts.length, triangles: Math.round((bytes * 3) / 4 / 36), bytes };
 }
 
 // ---------------------------------------------------------------- the board it sits on (M2)

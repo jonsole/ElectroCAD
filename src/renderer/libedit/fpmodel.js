@@ -3,10 +3,15 @@
 // card picks how the model is made: Generated (a package family and its numbers) or Shapes (boxes,
 // cylinders, extrusions and leads, each with its own numbers), its placement, and its problems.
 // Every change goes through the editor's undo history, and is saved with the Footprint.
-import { h, button, popupMenu } from '../ui/dom.js';
+// Import model… takes a DabbleCAD design, 3MF, GLB or STL as an Imported mesh; Export to DabbleCAD…
+// writes the model (with the board and pads for reference) as a .dabble design.
+import { h, button, popupMenu, toast } from '../ui/dom.js';
+import { platform } from '../platform.js';
+import { readModelFile } from '../io/mesh3d.js';
+import { footprintDabble } from '../io/dabble.js';
 import { mm } from '../core/units.js';
 import { createViewer3d } from '../view/viewer3d.js';
-import { GENERATORS3D, MATERIALS, fitFamilies, generatedModel, modelShapes, toShapesModel, newShape, modelMesh, meshBounds, placeholderMesh, footprintBoardMesh, checkModel, isMetal, leadSection } from '../library/models.js';
+import { GENERATORS3D, MATERIALS, fitFamilies, generatedModel, modelShapes, toShapesModel, newShape, modelMesh, meshBounds, placeholderMesh, footprintBoardMesh, checkModel, isMetal, leadSection, meshModel, meshStats, courtyardBox, padsBox } from '../library/models.js';
 import { stripLabel, stripSep, stripButton } from '../ui/contextStrip.js';
 
 const fmt = (nm) => String(+((nm || 0) / 1e6).toFixed(4));
@@ -171,7 +176,11 @@ export class FootprintModel {
     if (!m) rows.push(h('p', { class: 'side-note' }, 'No 3D model: the Board\'s 3D view shows a grey box the size of the courtyard. Generated fits a standard package to the pads; Shapes builds one from boxes, cylinders, extrusions and leads.'));
     if (m?.source === 'generated') rows.push(...this._generated(d, m));
     if (m?.source === 'shapes') rows.push(...this._shapes(d, m));
+    if (m?.source === 'mesh') rows.push(...this._mesh(d, m));
     if (m) rows.push(...this._placement(m));
+    rows.push(h('div', { class: 'model-actions model-files' },
+      button({ label: 'Import model…', icon: 'import', cls: 'btn-outline btn-xs', title: 'Use a 3D model from a file as this footprint\'s model: a DabbleCAD design (.dabble), 3MF, GLB or STL', disabled: !!this.ed.readOnly, onClick: () => this.importModel() }),
+      button({ label: 'Export to DabbleCAD…', icon: 'export', cls: 'btn-outline btn-xs', title: 'Save this model as a DabbleCAD design (.dabble), with the board and pads under it for reference, to change it in DabbleCAD and import it back', onClick: () => this.exportDabble() })));
     const problems = checkModel(d, m);
     if (problems.length) rows.push(h('div', { class: 'lib-warnings model-problems' }, ...problems.map((p) => h('div', { class: p.shapeId ? 'model-problem' : '', title: 'Select the shape', onClick: () => p.shapeId && this.select(p.shapeId) }, p.text))));
     el.replaceChildren(...rows);
@@ -241,6 +250,65 @@ export class FootprintModel {
         h('p', { class: 'side-note' }, 'A lead runs from its start on the body to its pad, and follows the pad when it moves.'));
     }
     return rows;
+  }
+
+  /** An imported mesh: its size, and moving it onto the footprint. */
+  _mesh(d, m) {
+    const st = meshStats(m), b = meshBounds(modelMesh(d, m));
+    const size = b ? b.max.map((v, i) => +(v - b.min[i]).toFixed(2)).join(' × ') + ' mm' : '';
+    return [
+      h('p', { class: 'side-note' }, `Imported: ${st.parts} part${st.parts === 1 ? '' : 's'}, ${st.triangles.toLocaleString()} triangles, ${size}. Import model… again to replace it.`),
+      h('div', { class: 'model-actions' },
+        button({ label: 'Centre on the footprint', icon: 'fit', cls: 'btn-outline btn-xs', title: 'Move the model so it is centred over the courtyard (else the pads)', onClick: () => this.moveMesh('centre') }),
+        button({ label: 'Sit on the board', icon: 'arrowDown', cls: 'btn-outline btn-xs', title: 'Move the model up or down so its lowest point is on the board\'s top', onClick: () => this.moveMesh('sit') })),
+    ];
+  }
+
+  /** Centre the model over the footprint, or sit it on the board, by its placement's offset. */
+  moveMesh(how) {
+    const d = this.draft, m = this.model;
+    if (!d || !m) return;
+    const pl = structuredClone(m.placement || { offset: [0, 0, 0], rotate: [0, 0, 0], scale: 1 });
+    const b = meshBounds(modelMesh(d, { ...m, placement: { ...pl, offset: [0, 0, 0] } }));
+    if (!b) return;
+    if (how === 'sit') pl.offset[2] = Math.round(-b.min[2] * 1e6);
+    else {
+      const t = courtyardBox(d) || padsBox(d) || { x0: 0, y0: 0, x1: 0, y1: 0 };
+      pl.offset[0] = Math.round(((t.x0 + t.x1) / 2) - ((b.min[0] + b.max[0]) / 2) * 1e6);
+      pl.offset[1] = Math.round(((t.y0 + t.y1) / 2) + ((b.min[1] + b.max[1]) / 2) * 1e6);
+    }
+    this.setModel(how === 'sit' ? 'Sit model on the board' : 'Centre model', (x) => { x.placement = pl; return x; });
+  }
+
+  /** Import model…: a DabbleCAD design, 3MF, GLB or STL becomes the footprint's model (one undo step). */
+  async importModel() {
+    if (!this.draft || this.ed.readOnly) return;
+    const f = await platform.importModel3d();
+    if (!f) return;
+    let r;
+    try { r = await readModelFile(f.name, f.bytes); } catch (e) { toast(String(e.message || e), 'error', 9000); return; }
+    const model = meshModel(r.parts);
+    const st = meshStats(model);
+    if (st.bytes > 30e6) { toast(`${f.name} is too big to keep in the footprint (${Math.round(st.triangles / 1000)}k triangles): simplify it first.`, 'error', 9000); return; }
+    this.setModel(`Import ${f.name}`, () => model);
+    const d = this.draft, b = meshBounds(modelMesh(d, model)), fpBox = courtyardBox(d) || padsBox(d);
+    const notes = [...r.notes];
+    if (b && fpBox) {
+      const big = Math.max(...b.max.map((v, i) => v - b.min[i])), fpSize = Math.max(fpBox.x1 - fpBox.x0, fpBox.y1 - fpBox.y0) / 1e6;
+      if (big > fpSize * 8) notes.push(`it is ${+big.toFixed(1)} mm across and the footprint ${+fpSize.toFixed(1)} mm: was it made in another unit? Set Scale in Placement`);
+      else if (big * 8 < fpSize) notes.push(`it is only ${+big.toFixed(2)} mm across: was it made in inches? Set Scale in Placement (25.4)`);
+    }
+    if (st.bytes > 5e6) notes.push(`it is large (${Math.round(st.triangles / 1000)}k triangles), and is kept in every project that uses it`);
+    toast(`Imported ${f.name}: ${st.parts} part${st.parts === 1 ? '' : 's'}${notes.length ? ` · ${notes.join(' · ')}` : ''}`, notes.length ? 'warn' : 'success', notes.length ? 9000 : 3000);
+  }
+
+  /** Export to DabbleCAD…: the model as a .dabble design. */
+  async exportDabble() {
+    const d = this.draft;
+    if (!d) return;
+    const name = String(d.name || 'footprint').replace(/[^A-Za-z0-9._-]+/g, '_');
+    const r = await platform.exportFile(`${name}.dabble`, footprintDabble(d), 'dabble');
+    if (r) toast(`Saved ${r.name}: open it in DabbleCAD. The board and pads under it are for reference, and are left out when you import it back.`, 'success', 5000);
   }
 
   _placement(m) {
