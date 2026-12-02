@@ -160,6 +160,26 @@ function compare(project, hand, auto, file, box) {
   };
   console.log(`bus spacing: hand ${spacing(hand.tracks)}; auto ${spacing(auto.tracks)}`);
   console.log(`any two nets side by side: hand ${spacing(hand.tracks, true)}; auto ${spacing(auto.tracks, true)}`);
+  if (process.argv.includes('--gaps')) {
+    // the side-by-side pairs off the most common spacing, for a look
+    const ts = auto.tracks;
+    for (let i = 0; i < ts.length; i++) for (let j = i + 1; j < ts.length; j++) {
+      const a = ts[i], b = ts[j];
+      if (low(a.net) === low(b.net) || a.layer !== b.layer) continue;
+      const ux = a.b[0] - a.a[0], uy = a.b[1] - a.a[1], L = Math.hypot(ux, uy), vx = b.b[0] - b.a[0], vy = b.b[1] - b.a[1], M = Math.hypot(vx, vy);
+      if (L < 1e5 || M < 1e5 || Math.abs(ux * vy - uy * vx) / L / M > 0.001) continue;
+      const p0 = ((b.a[0] - a.a[0]) * ux + (b.a[1] - a.a[1]) * uy) / L, p1 = ((b.b[0] - a.a[0]) * ux + (b.b[1] - a.a[1]) * uy) / L;
+      const over = Math.min(L, Math.max(p0, p1)) - Math.max(0, Math.min(p0, p1));
+      const gap = Math.abs(((b.a[0] - a.a[0]) * uy - (b.a[1] - a.a[1]) * ux) / L);
+      if (!(over >= 3e6 && gap > 0.4e6 && gap < 0.6e6)) continue;
+      console.log(`  gap ${(gap / MM).toFixed(3)} over ${(over / MM).toFixed(1)} mm: ${a.net} ${a.layer} ${a.a.map((v) => (v / MM).toFixed(2))}→${a.b.map((v) => (v / MM).toFixed(2))} | ${b.net} ${b.a.map((v) => (v / MM).toFixed(2))}→${b.b.map((v) => (v / MM).toFixed(2))}`);
+      // what's near the two: vias and pads within 0.6 mm of either, and copper ends on them
+      const seg2 = (q, s0, s1) => { const dx = s1[0] - s0[0], dy = s1[1] - s0[1], LL = dx * dx + dy * dy; const t = LL ? Math.max(0, Math.min(1, ((q[0] - s0[0]) * dx + (q[1] - s0[1]) * dy) / LL)) : 0; return Math.hypot(q[0] - s0[0] - t * dx, q[1] - s0[1] - t * dy); };
+      const vs = project.board.vias.filter((v) => [a, b].some((t) => seg2(v.at, t.a, t.b) < 0.6e6)).map((v) => `via ${v.net} ${v.at.map((x) => (x / MM).toFixed(2))} (${[a, b].map((t) => (seg2(v.at, t.a, t.b) / MM).toFixed(2)).join('/')})`);
+      const ends = auto.tracks.filter((t) => t !== a && t !== b && t.layer === a.layer && [t.a, t.b].some((q) => [a, b].some((u) => seg2(q, u.a, u.b) < 0.45e6))).map((t) => `${t.net} end`);
+      console.log('     near: ' + [...new Set([...vs, ...ends])].slice(0, 6).join('; '));
+    }
+  }
   // where they part: the tiles with the most autorouted copper away from the hand route, by nearest parts
   const fps = project.board.footprints.map((f) => ({ ref: project.components[f.componentId]?.ref || '?', at: f.at }));
   const nearest = (q) => fps.map((f) => [f.ref, Math.hypot(f.at[0] - q[0], f.at[1] - q[1])]).sort((x, y) => x[1] - y[1]).slice(0, 2).map((x) => x[0]).join(', ');

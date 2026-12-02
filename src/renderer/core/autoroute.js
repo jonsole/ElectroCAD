@@ -28,7 +28,7 @@
 //
 // The result is a proposal ({ tracks, vias, routed, failed, stats }); applyAutoroute adds it.
 
-import { copperIndex, shapeDistance, pointSeg2, netRules, clearanceBetween, PAIR_KINDS, padShape } from './collision.js';
+import { copperIndex, CopperIndex, shapeDistance, pointSeg2, netRules, clearanceBetween, PAIR_KINDS, padShape } from './collision.js';
 import { copperLayerNames, outlineBounds } from './board.js';
 import { outlineSegments } from './walkaround.js';
 import { netIslands } from './ratsnest.js';
@@ -678,7 +678,7 @@ export function autoroute(project, board = project.board, opts = {}) {
   // a capsule's clearance from the board edge (the lattice kept it, a move must too)
   const edgeSegs = outlineSegments(board.outline);
   const edgeOk = (p, q, w) => edgeSegs.every(([a, b]) => segDist(p, q, a, b) >= w + edgeClear);
-  const SQUEEZE = opts.squeeze ?? 1_500_000, JOG_MIN = 2_000_000;
+  const SQUEEZE = opts.squeeze ?? 1_500_000, JOG_MIN = 2_000_000, NECK_MAX = 300_000; // necking round an obstacle: small closings only
   // where a branch of the net starts or ends on a path (a joint): segments through one stay put
   const joints = (n) => n.paths.flatMap((p) => [p.runs[0].pts[0], p.runs[p.runs.length - 1].pts.at(-1)]);
   const near = (q, a, b, r) => pointSeg2(q, a, b) <= r * r;
@@ -690,21 +690,24 @@ export function autoroute(project, board = project.board, opts = {}) {
   const DIRS = [[1, 0], [0, 1], [SQ2 / 2, SQ2 / 2], [SQ2 / 2, -SQ2 / 2]];
   const octi = (p, q) => { const dx = q[0] - p[0], dy = q[1] - p[1], L = Math.hypot(dx, dy); return L > 0 && DIRS.some(([x, y]) => Math.abs(dx * y - dy * x) <= 2); };
   const turnOk = (p, q, r2) => (q[0] - p[0]) * (r2[0] - q[0]) + (q[1] - p[1]) * (r2[1] - q[1]) >= -1; // no sharper than 90°
-  if (opts.even !== false) evenAll();
 
   // ---- even spacing (in exact coordinates, off the lattice: on the lattice a straight run and a
   // 45° one beside the same neighbour can't both be at exactly one pitch). Segments that run
   // alongside a neighbour move to exactly one track pitch from it, on the side they are, their
   // corners re-made where the lines now meet; a move that would come too close to any copper, or
   // turn a segment round, isn't made
+  // the board's own copper (it doesn't change here) and the new copper (rebuilt: it's small), as one
+  let fixedIdx = null;
   function exactIndex() {
-    const idx = copperIndex(project, board);
+    fixedIdx ||= copperIndex(project, board);
+    const idx = new CopperIndex();
     for (const m of nets) for (const p of m.paths) {
       for (const r of p.runs) for (let k = 1; k < r.pts.length; k++) idx.add({ kind: 'track', id: `${m.name}:${k}`, net: m.name, layers: new Set([layers[r.l]]), shape: { type: 'capsule', a: r.pts[k - 1], b: r.pts[k], r: m.spec.width / 2 } });
       for (const v of p.vias) idx.add({ kind: 'via', id: `${m.name}:v`, net: m.name, layers: new Set(g.copper), shape: { type: 'capsule', a: v.at, b: v.at, r: m.spec.dia / 2 } });
     }
-    return idx;
+    return { collisions: (...a) => [...fixedIdx.collisions(...a), ...idx.collisions(...a)] };
   }
+
   // every routed net in turn (the buses first, each in its order), against those done before it:
   // a bus net's run beside its neighbour moves to exactly one pitch from it; any other run that
   // is nearer than two pitches (too near for a track between) does too, so side-by-side tracks are evenly spaced everywhere
@@ -759,7 +762,7 @@ export function autoroute(project, board = project.board, opts = {}) {
         const p0 = (gs.a[0] - a[0]) * tx + (gs.a[1] - a[1]) * ty, p1 = (gs.b[0] - a[0]) * tx + (gs.b[1] - a[1]) * ty;
         const overlap = Math.min(len, Math.max(p0, p1)) - Math.max(0, Math.min(p0, p1));
         if (overlap < Math.min(len, gl) * 0.5) continue;
-        if (!best || Math.abs(d) < Math.abs(best.d)) best = { d, gap: gs.gap };
+        if (!best || Math.abs(d) < Math.abs(best.d)) best = { d, gap: gs.gap, u0: Math.max(0, Math.min(p0, p1)), u1: Math.min(len, Math.max(p0, p1)) };
       }
       if (!best || Math.abs(Math.abs(best.d) - best.gap) < 10) continue;
       const shift = Math.sign(best.d) * best.gap - best.d, sh = Math.abs(shift);
@@ -806,9 +809,40 @@ export function autoroute(project, board = project.board, opts = {}) {
         }
         if (done) break;
       }
+      // blocked somewhere along it (a Via in the bundle, a pad): move the rest, and neck back out
+      // round what's in the way with 45° jogs, as a bus goes round a Via by hand
+      if (!done && sh <= NECK_MAX) done = evenAround(n, r, k, pts, a, b, a2, b2, tx, ty, sh, w, len, idx, best);
       if (done) moved++;
     }
     return moved;
+  }
+  function evenAround(n, r, k, pts, a, b, a2, b2, tx, ty, sh, w, len, idx, guide) {
+    const hits = idx.collisions(board, { type: 'capsule', a: a2, b: b2, r: w }, layers[r.l], n.name);
+    if (!hits.length || hits.length > 8) return false;
+    // each obstacle's stretch along the segment, with room for the jogs and clearance either side
+    const margin = sh + w + n.spec.clear + 50_000;
+    const spans = hits.map((it) => {
+      const sp = it.shape, ps = sp.type === 'capsule' ? [sp.a, sp.b] : sp.pts, rr = sp.r || 0;
+      const us = ps.map((q) => (q[0] - a[0]) * tx + (q[1] - a[1]) * ty);
+      return [Math.min(...us) - rr - margin, Math.max(...us) + rr + margin];
+    }).sort((x, y) => x[0] - y[0]);
+    const blocked = [];
+    for (const sp of spans) { const last = blocked.at(-1); if (last && sp[0] <= last[1]) last[1] = Math.max(last[1], sp[1]); else blocked.push([...sp]); }
+    // the free stretches long enough to be worth two jogs
+    const free = [];
+    let u = 0;
+    // (only where the neighbour runs alongside: that's what it closes up to)
+    for (const [b0, b1] of [...blocked, [len, len]]) {
+      const f0 = Math.max(0, u, guide.u0), f1 = Math.min(len, b0, guide.u1);
+      if (f1 - f0 >= Math.max(JOG_MIN, 6 * sh)) free.push([f0, f1]);
+      u = Math.max(u, b1);
+    }
+    if (!free.length) return false;
+    const on = (uu, off) => [Math.round(a[0] + uu * tx + (off ? a2[0] - a[0] : 0)), Math.round(a[1] + uu * ty + (off ? a2[1] - a[1] : 0))];
+    const inner = [];
+    for (const [f0, f1] of free) inner.push(on(f0, false), on(f0 + sh, true), on(f1 - sh, true), on(f1, false));
+    const np = [...pts.slice(0, k + 1), ...inner, ...pts.slice(k + 1)].filter((q, i, all) => !i || q[0] !== all[i - 1][0] || q[1] !== all[i - 1][1]);
+    return tryEdit(n, r, np, [], idx, a2, b2, w);
   }
   // a candidate change: every new segment straight or 45° with some length, turns no sharper than
   // 90°, the moved line the same way round, all clear of other copper and the edge, a moved Via fits
@@ -838,6 +872,133 @@ export function autoroute(project, board = project.board, opts = {}) {
     if (vEdit) vEdit.v.at = vEdit.at;
     return true;
   }
+
+  // ---- staggered Vias: a Via in a bundle keeps its neighbours a Via's clearance away (wider than
+  // the bus spacing). Each Via whose surroundings are uneven slides along one of its two segments
+  // (0.4 to 3.2 mm either way; the runs on both layers follow) to where, with the tracks round it
+  // squeezed again, the spacing round it is most even, as a bus's Vias are staggered by hand
+  const EVEN_ENOUGH = 50_000 * 1e6, SLIDE_COST = 20_000; // 0.05 mm off over 1 mm; 0.02 mm·mm per mm slid
+  const STAGGER = [400_000, 800_000, 1_200_000, 1_600_000, 2_400_000, 3_200_000];
+  const segsOf = (m) => m.paths.flatMap((p) => p.runs.flatMap((r) => r.pts.slice(1).map((b, k) => ({ l: r.l, a: r.pts[k], b, m }))));
+  // how uneven the spacing is round point c (radius rho): each new segment's distance from its
+  // nearest parallel neighbour of another net, off the spacing, times the length side by side
+  function unevenness(cs, rho) {
+    const all = nets.flatMap(segsOf).filter((x) => cs.some((c) => Math.sqrt(pointSeg2(c, x.a, x.b)) < rho));
+    let bad = 0;
+    for (const x of all) {
+      const ux = x.b[0] - x.a[0], uy = x.b[1] - x.a[1], L = Math.hypot(ux, uy);
+      if (L < 1) continue;
+      let best = null;
+      for (const y of all) {
+        if (y.m === x.m || y.l !== x.l) continue;
+        const vx = y.b[0] - y.a[0], vy = y.b[1] - y.a[1], M = Math.hypot(vx, vy);
+        if (M < 1 || Math.abs(ux * vy - uy * vx) / L / M > 1e-3) continue;
+        const d = Math.abs(((y.a[0] - x.a[0]) * uy - (y.a[1] - x.a[1]) * ux) / L);
+        const gap = Math.max(x.m.spec.width / 2 + x.m.spec.clear + y.m.spec.width / 2, busSpacing);
+        if (d > SQUEEZE || d < gap * 0.5) continue;
+        const p0 = ((y.a[0] - x.a[0]) * ux + (y.a[1] - x.a[1]) * uy) / L, p1 = ((y.b[0] - x.a[0]) * ux + (y.b[1] - x.a[1]) * uy) / L;
+        const over = Math.min(L, Math.max(p0, p1)) - Math.max(0, Math.min(p0, p1));
+        if (over <= 0) continue;
+        if (!best || d < best.d) best = { d, over, gap };
+      }
+      if (best) bad += Math.abs(best.d - best.gap) * best.over;
+    }
+    return bad;
+  }
+  function staggerVias() {
+    const t1 = now(), budget = opts.staggerTime ?? 20_000, rho = 2_500_000;
+    let slid = 0;
+    for (const n of nets) {
+      // each place the net changes layer: every run end there (the run on each layer, and any
+      // branch that starts there) and the Vias there
+      const places = [...new Map(n.paths.flatMap((p) => p.vias.map((v) => [v.at.join(), v.at]))).values()];
+      for (const P0 of places) {
+        if (now() - t1 > budget) { log(`staggered ${slid} vias (time up)`); return; }
+        let P = P0;
+        const same = (q) => q[0] === P[0] && q[1] === P[1];
+        const vias = n.paths.flatMap((p) => p.vias.filter((v) => same(v.at)));
+        const ends = n.paths.flatMap((p) => p.runs.flatMap((r) => [...(same(r.pts[0]) ? [{ r, atEnd: false }] : []), ...(r.pts.length > 1 && same(r.pts.at(-1)) ? [{ r, atEnd: true }] : [])]));
+        // a run going through it (a branch joined part-way along a segment): not this way
+        if (n.paths.some((p) => p.runs.some((r) => r.pts.slice(1).some((b, k) => !same(r.pts[k]) && !same(b) && near(P, r.pts[k], b, 1))))) continue;
+        if (unevenness([P], rho) < EVEN_ENOUGH) continue; // even round it already
+        // the ways it can slide: along any of its runs' end segments
+        const dirs = ends.filter((e) => e.r.pts.length > 1).map(({ r, atEnd }) => unit(atEnd ? r.pts.at(-2) : r.pts[1], P)).filter(Boolean);
+        let done = false;
+        for (const dist of STAGGER) {
+          for (const t of dirs) for (const sg of [1, -1]) {
+            if (done) continue;
+            const at = [Math.round(P[0] + sg * dist * t[0]), Math.round(P[1] + sg * dist * t[1])];
+            const moved = ends.map(({ r, atEnd }) => {
+              if (r.pts.length === 1) return [r, [at]];
+              const e = atEnd ? r.pts.at(-2) : r.pts[1], own = Math.abs((P[0] - e[0]) * (at[1] - P[1]) - (P[1] - e[1]) * (at[0] - P[0])) <= 1e-3 * Math.hypot(P[0] - e[0], P[1] - e[1]) * dist;
+              return [r, slideEnd(r.pts, at, own, atEnd)];
+            });
+            if (moved.some(([, q]) => !q)) continue;
+            const before = unevenness([P, at], rho);
+            const near2 = nets.filter((m) => m.paths.length && segsOf(m).some((x) => Math.sqrt(pointSeg2(at, x.a, x.b)) < rho || Math.sqrt(pointSeg2(P, x.a, x.b)) < rho));
+            const keep = near2.map((m) => m.paths.map((q) => ({ runs: q.runs.map((r) => r.pts), vias: q.vias.map((v) => v.at) })));
+            const restore = () => near2.forEach((m, i) => m.paths.forEach((q, j) => { q.runs.forEach((r, k) => { r.pts = keep[i][j].runs[k]; }); q.vias.forEach((v, k) => { v.at = keep[i][j].vias[k]; }); }));
+            const olds = moved.map(([r]) => [r, r.pts]);
+            for (const [r, q] of moved) r.pts = q;
+            for (const v of vias) v.at = at;
+            if (!slideOk(n, at, olds)) { for (const [r, q] of olds) r.pts = q; for (const v of vias) v.at = P; continue; }
+            for (const m of near2) {
+              const guides = nets.filter((o) => o !== m).flatMap((o) => { const min = m.spec.width / 2 + m.spec.clear + o.spec.width / 2, gap = Math.max(min, busSpacing) + 5; return segsOf(o).map((x) => ({ l: x.l, a: x.a, b: x.b, gap, far: Math.max(SQUEEZE, m.bus ? gap * 3 : 0) })); });
+              const idx = exactIndex();
+              for (const q of m.paths) for (let ri = 0; ri < q.runs.length; ri++) evenRun(m, q, ri, guides, idx);
+            }
+            // more even round the old place and the new, by more than a little per mm slid
+            if (unevenness([P, at], rho) + SLIDE_COST * dist < before) { done = true; slid++; P = at; } else restore();
+          }
+          if (done) break;
+        }
+      }
+    }
+    log(`staggered ${slid} vias`);
+  }
+  const unit = (p, q) => { const dx = q[0] - p[0], dy = q[1] - p[1], L = Math.hypot(dx, dy); return L ? [dx / L, dy / L] : null; };
+  // a run's end at a moved Via: slid along its own end segment, or that segment moved alongside
+  // (parallel, through the Via) with its other corner re-made; null where it can't
+  function slideEnd(pts, at, own, atEnd) {
+    const q = pts.slice(), e = atEnd ? q.length - 1 : 0, f = atEnd ? q.length - 2 : 1;
+    if (own) { q[e] = at; return q; }
+    const dir = [q[e][0] - q[f][0], q[e][1] - q[f][1]];
+    if (q.length === 2) {
+      // one segment to a fixed end: only along it
+      const mv = [at[0] - q[e][0], at[1] - q[e][1]];
+      if (Math.abs(mv[0] * dir[1] - mv[1] * dir[0]) > 1e-3 * Math.hypot(...dir) * Math.hypot(...mv)) return null;
+      q[e] = at; return q;
+    }
+    const g2 = atEnd ? q[f - 1] : q[f + 1];
+    const c = meet(g2, q[f], at, [at[0] + dir[0], at[1] + dir[1]]);
+    if (!c) return null;
+    q[f] = c.map(Math.round); q[e] = at;
+    return q;
+  }
+  // a slid Via and its runs: changed segments straight or 45°, the same way round as before, with
+  // length, no sharp turns, clear of all copper and the edge; the Via fits on every layer
+  function slideOk(n, at, olds) {
+    const idx = exactIndex(), w = n.spec.width / 2;
+    for (const [r, old] of olds) {
+      const q = r.pts;
+      for (let i = 1; i < q.length; i++) {
+        if (old[i - 1] === q[i - 1] && old[i] === q[i]) continue;
+        if (Math.hypot(q[i][0] - q[i - 1][0], q[i][1] - q[i - 1][1]) < 1000 || !octi(q[i - 1], q[i])) return false;
+        if ((q[i][0] - q[i - 1][0]) * (old[i][0] - old[i - 1][0]) + (q[i][1] - q[i - 1][1]) * (old[i][1] - old[i - 1][1]) <= 0) return false;
+        if (i > 1 && !turnOk(q[i - 2], q[i - 1], q[i])) return false;
+        if (i + 1 < q.length && !turnOk(q[i - 1], q[i], q[i + 1])) return false;
+        if (idx.collisions(board, { type: 'capsule', a: q[i - 1], b: q[i], r: w }, layers[r.l], n.name).length || !edgeOk(q[i - 1], q[i], w)) return false;
+      }
+    }
+    const sh = { type: 'capsule', a: at, b: at, r: n.spec.dia / 2 }, c = g.cellOf(at);
+    if (c < 0 || !g.inside[c]) return false;
+    if (!g.copper.every((l) => !idx.collisions(board, sh, l, n.name, new Set(), 'via').length)) return false;
+    return edgeSegs.every(([ea, eb]) => Math.sqrt(pointSeg2(at, ea, eb)) >= n.spec.dia / 2 + edgeClear);
+  }
+
+
+  if (opts.even !== false) evenAll();
+  if (opts.even !== false && opts.stagger !== false) staggerVias();
 
   // ---- the copper, checked exactly against the board and each other
   const tw = (n, l, a, b) => ({ id: uid('t'), a, b, width: n.spec.width, layer: layers[l], net: n.name });
