@@ -65,5 +65,17 @@ check('footprint undo steps', fe.history.undoStack.slice(-2).every((s) => s.labe
 fe.undo(); fe.undo();
 await lt.flush?.();
 check('footprint undone', fe.draft.pads[0].at[0] === x0 && JSON.stringify(fe.draft.graphics.filter((g) => g.layer === 'F.Fab')) === fab0 && lib.footprints[fe.fpId].pads[0].at[0] === x0);
+
+// #156: the AI moves one shape of the open footprint's model by name: the generated model becomes
+// shapes, the editor shows the move, and Undo there takes it back
+const ms = scope.tools.find((t) => t.name === 'edit_model_shapes');
+const before3d = fe.draft.model;
+const mr = await ms.run(scope.ctx, { footprint: 'SOIC8_AI_model', library: lib.name, change: [{ shape: 'Body', move: [0, 0, 1] }] });
+await tick(100);
+check('shapes in the editor', fe.draft.model?.source === 'shapes' && /now its/.test(mr.converted || '') && fe.draft.model.shapes.find((x) => x.name === 'Body')?.at[2] > 900000, [mr.converted, fe.draft.model?.source]);
+check('shapes undo step', fe.history.undoStack.at(-1)?.label === 'AI: change the footprint');
+fe.undo();
+await lt.flush?.();
+check('shapes undone', JSON.stringify(fe.draft.model) === JSON.stringify(before3d) && lib.footprints[fe.fpId].model?.source !== 'shapes', fe.draft.model?.source);
 await app.toggleAi();
 return { fails };
