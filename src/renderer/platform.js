@@ -25,12 +25,14 @@ export const storageEvents = { onBlocked: null, onReplaced: null };
 function db() {
   if (!dbPromise) {
     dbPromise = new Promise((resolve, reject) => {
-      const req = indexedDB.open('electrocad', 2); // 2: user Libraries
+      const req = indexedDB.open('electrocad', 3); // 2: user Libraries, 3: AI chats
       req.onupgradeneeded = () => {
         const d = req.result;
         if (!d.objectStoreNames.contains('projects')) d.createObjectStore('projects');
         if (!d.objectStoreNames.contains('meta')) d.createObjectStore('meta');
         if (!d.objectStoreNames.contains('libraries')) d.createObjectStore('libraries');
+        if (!d.objectStoreNames.contains('chats')) d.createObjectStore('chats');
+        if (!d.objectStoreNames.contains('chatMeta')) d.createObjectStore('chatMeta');
       };
       req.onsuccess = () => {
         const d = req.result;
@@ -145,6 +147,18 @@ export const platform = {
     list: () => (native ? native.listLibraries() : tx(['libraries'], 'readonly', (l) => l.getAll()).then((x) => x || [])),
     save: (id, text) => (native ? native.saveLibrary(id, text) : tx(['libraries'], 'readwrite', (l) => { l.put(text, id); })),
     delete: (id) => (native ? native.deleteLibrary(id) : tx(['libraries'], 'readwrite', (l) => { l.delete(id); })),
+  },
+
+  // saved AI chats (#129), on this computer only: list gives cards { id, projectId, projectName,
+  // title, created, modified, count } newest first; load and save whole chats
+  chats: {
+    list: async () => ((native ? await native.listChats() : await tx(['chatMeta'], 'readonly', (m) => m.getAll())) || []).sort((a, b) => (b.modified || 0) - (a.modified || 0)),
+    load: (id) => (native ? native.loadChat(id) : tx(['chats'], 'readonly', (c) => c.get(id))),
+    save: (chat) => (native ? native.saveChat(chat) : tx(['chats', 'chatMeta'], 'readwrite', (c, m) => {
+      c.put(chat, chat.id);
+      m.put({ id: chat.id, projectId: chat.projectId, projectName: chat.projectName, title: chat.title, created: chat.created, modified: chat.modified, count: (chat.turns || []).filter((t) => t.kind === 'user').length }, chat.id);
+    })),
+    delete: (id) => (native ? native.deleteChat(id) : tx(['chats', 'chatMeta'], 'readwrite', (c, m) => { c.delete(id); m.delete(id); })),
   },
 
   /** Pick an .ecad file to bring into the store. Resolves to { name, text } or null if cancelled. */

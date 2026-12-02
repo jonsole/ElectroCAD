@@ -257,6 +257,7 @@ export class App {
     this.setWorkspace(active);
     this._rememberLast();
     this._showFileState();
+    this.ai?.projectChanged();
   }
 
   async newProject() {

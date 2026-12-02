@@ -77,9 +77,34 @@ undoBtn?.click(); await tick(100);
 check('reply undone', Object.keys(app.project.components).length === n0 && /Undone\./.test(win.textContent));
 app.ai.askBox.checked = false; app.ai.askBox.dispatchEvent(new Event('change'));
 
-// a new chat clears the window and the conversation
+// a new chat clears the window and the conversation; the old one is saved on this computer
+await tick(400); // the save after each reply waits a moment
 app.ai.newChat();
 check('new chat', !win.querySelector('.ai-msg') && app.ai.session.messages.length === 0);
+const saved = await native.listChats();
+const mine = saved.filter((c) => c.projectId === app.project.id);
+check('chat saved', mine.length === 1 && /How many components/.test(mine[0].title) && mine[0].count === 2, saved);
+
+// Chats lists it; opening it shows the conversation again, ready to carry on
+app.ai.historyBtn.click();
+let row = null;
+for (let i = 0; i < 50 && !(row = win.querySelector('.ai-chat-row')); i++) await tick();
+check('chats list', !!row && /How many components/.test(row.textContent) && /2 messages/.test(row.textContent), win.querySelector('.ai-panel')?.textContent);
+row?.querySelector('.ai-chat-open').click();
+for (let i = 0; i < 50 && !win.querySelector('.ai-resumed'); i++) await tick();
+check('chat reopened', [...win.querySelectorAll('.ai-user')].length === 2 && new RegExp(`The project has ${n} components`).test(win.textContent) && !win.querySelector('.ai-undo'), win.querySelector('.ai-list')?.textContent.slice(0, 300));
+check('conversation back', app.ai.session.messages.length > 2 && app.ai.chat?.id === mine[0].id);
+app.ai.newChat();
+
+// project notes: edited in the window, kept in the project (one undo step)
+app.ai.notesBtn.click();
+const notes = win.querySelector('.ai-notes');
+check('notes panel', !!notes && notes.value === '');
+notes.value = 'Use an LDO for 3V3.';
+[...win.querySelectorAll('.ai-panel button')].find((b) => b.textContent === 'Save').click();
+check('notes saved', app.project.notes === 'Use an LDO for 3V3.' && app.history.undoStack.at(-1)?.label === 'Project notes', app.project.notes);
+app.history.undo();
+check('notes undone', !app.project.notes);
 
 // Settings has an AI section; Ctrl+I closes the window
 await app.openAiSettings();

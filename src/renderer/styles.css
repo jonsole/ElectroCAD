@@ -1145,6 +1145,21 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .ai-compose-btns .btn { height: calc(34px * var(--dh)); min-width: calc(34px * var(--dh)); padding: 0 calc(8px * var(--d)); }
 .ai-attach.active { color: var(--accent); background: var(--accent-soft); }
 .ai-send.disabled { opacity: .4; pointer-events: none; }
+.ai-panel { flex: 1; overflow-y: auto; padding: calc(10px * var(--d)); display: flex; flex-direction: column; gap: calc(8px * var(--d)); font-size: 13px; }
+.ai-panel-head, .ai-panel-foot { display: flex; align-items: center; gap: calc(6px * var(--d)); }
+.ai-panel-head .spacer, .ai-panel-foot .spacer { flex: 1; }
+.ai-panel-foot .btn, .ai-panel-head .btn { height: calc(28px * var(--dh)); font-size: 12px; }
+.ai-chats { display: flex; flex-direction: column; gap: calc(4px * var(--d)); }
+.ai-chat-row { display: flex; align-items: center; gap: calc(2px * var(--d)); border: 1px solid var(--border); border-radius: 8px; padding: calc(2px * var(--d)); }
+.ai-chat-row.open { border-color: var(--accent); }
+.ai-chat-row .btn { height: calc(26px * var(--dh)); min-width: calc(26px * var(--dh)); padding: 0 calc(4px * var(--d)); }
+.ai-chat-open { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; background: none; border: 0; color: var(--text); text-align: left; cursor: pointer; padding: calc(4px * var(--d)) calc(6px * var(--d)); border-radius: 6px; font: inherit; }
+.ai-chat-open:hover { background: var(--panel-2); }
+.ai-chat-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.ai-notes { flex: 1; min-height: 160px; resize: none; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: calc(8px * var(--d)) calc(10px * var(--d)); font: inherit; font-size: 13px; line-height: 1.45; }
+.ai-notes:focus { outline: none; border-color: var(--accent); }
+.ai-head .btn.active { color: var(--accent); background: var(--accent-soft); }
+.ai-resumed { text-align: center; padding: calc(4px * var(--d)) 0; border-top: 1px dashed var(--border); }
 .ai-foot { font-size: 10.5px; color: var(--muted); padding: 0 calc(10px * var(--d)) calc(6px * var(--d)); }
 .ai-grip { position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize; background: linear-gradient(135deg, transparent 50%, var(--border) 50%, var(--border) 60%, transparent 60%, transparent 72%, var(--border) 72%, var(--border) 82%, transparent 82%); }
 .set-group .ai-keyrow .input { width: 200px; }

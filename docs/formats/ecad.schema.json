@@ -99,6 +99,10 @@
     "board": {
       "$ref": "#/$defs/board"
     },
+    "notes": {
+      "type": "string",
+      "description": "Project notes (#129): design decisions, open questions, what to do next, as plain text. Optional. Shown and edited in the AI chat's Notes, sent to the AI with every message; the AI writes them when asked."
+    },
     "titleBlock": {
       "type": "object",
       "description": "The title block fields shown on every Sheet (#59). Sheet name and number are filled in per Sheet.",

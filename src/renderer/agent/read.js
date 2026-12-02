@@ -11,6 +11,7 @@ import { librarySource, isInline, partPins, connectStatus } from '../core/parts.
 import { outlineBounds } from '../core/board.js';
 import { searchMatcher } from '../core/search.js';
 import { libraryParts } from '../library/starter.js';
+import { notesForSummary } from './notes.js';
 
 const project = (ctx) => ctx.project();
 const comps = (p) => Object.values(p.components).sort((a, b) => compareRefs(a.ref, b.ref));
@@ -63,6 +64,7 @@ export function projectSummary(ctx) {
   const list = comps(p);
   return {
     project: p.name,
+    ...(p.notes ? { notes: notesForSummary(p) } : {}),
     workspace: ctx.workspace?.() || null,
     units: 'mm, +Y down; schematic grid 1.27 mm',
     sheets: p.schematic.sheets.map((s) => ({ name: s.name, components: new Set(s.symbols.map((y) => y.componentId)).size })),

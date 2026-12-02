@@ -1,12 +1,14 @@
 // The floating AI chat window (#129), ported from DabbleCAD Plus (see NOTICE): drag it by its
 // header, resize it from the corner; where it is, its size and whether it's open are remembered.
-// Available in every workspace.
+// Available in every workspace. Chats are saved on this computer as they go (history.js); History
+// lists the open project's chats to carry on, rename or delete, and Notes shows the project's notes.
 
-import { h, button, icon, clear, toast, confirmDialog } from '../ui/dom.js';
+import { h, button, icon, clear, toast, confirmDialog, promptDialog } from '../ui/dom.js';
 import { ChatSession, scopeFor } from './chat.js';
 import { currentProvider, aiSettings, hasKey } from './config.js';
 import { providerInfo } from './providers.js';
 import { platform } from '../platform.js';
+import { chatRecord, hasTurns, newChatId, when } from './history.js';
 
 const LONG_SIDE = 1024;
 
@@ -75,6 +77,8 @@ export class AiWindow {
     this.session = new ChatSession(() => scopeFor(app), () => currentProvider(app), { askBeforeEdits: () => !!this.st().ask });
     this.replyEls = new Map();
     this.attach = false;
+    this.chat = null; // the open chat's card: { id, projectId, created, title? } (made by its first message)
+    this.panel = null; // 'history' | 'notes' | null
     this._build();
     this.session.on((ev) => this._event(ev));
   }
@@ -89,9 +93,13 @@ export class AiWindow {
     this.askBox.addEventListener('change', () => this.save({ ask: this.askBox.checked }));
     const ask = h('label', { class: 'ai-ask', title: 'Ask before edits: the AI\'s changes wait for you to apply or skip them' }, this.askBox, 'Ask before edits');
     this.head = h('div', { class: 'ai-head' }, icon('sparkle', 16), h('span', { class: 'ai-title' }, 'AI'), this.modelLabel, h('span', { class: 'spacer' }), ask,
-      button({ icon: 'newchat', title: 'New chat', size: 16, onClick: () => this.newChat() }),
+      this.historyBtn = button({ icon: 'list', title: 'Chats: carry on an earlier one', size: 16, onClick: () => this.showPanel(this.panel === 'history' ? null : 'history') }),
+      this.notesBtn = button({ icon: 'note', title: 'Project notes: kept in the project, sent with every message', size: 16, onClick: () => this.showPanel(this.panel === 'notes' ? null : 'notes') }),
+      button({ icon: 'newchat', title: 'New chat (this one stays in Chats)', size: 16, onClick: () => this.newChat() }),
       button({ icon: 'close', title: 'Close', size: 16, onClick: () => this.toggle(false) }));
     this.list = h('div', { class: 'ai-list', role: 'log', 'aria-live': 'polite' });
+    this.panelEl = h('div', { class: 'ai-panel' });
+    this.panelEl.style.display = 'none';
     this.input = h('textarea', { class: 'ai-input', rows: 2, placeholder: 'Ask about your design, or say what to change…', 'aria-label': 'Message to the AI' });
     this.input.addEventListener('keydown', (e) => {
       e.stopPropagation();   // typing here must not trigger editor shortcuts
@@ -105,7 +113,7 @@ export class AiWindow {
     this.footer = h('div', { class: 'ai-foot' });
     const grip = h('div', { class: 'ai-grip', title: 'Resize' });
     this.el = h('div', { class: 'ai-win', role: 'dialog', 'aria-label': 'AI chat' },
-      this.head, this.list,
+      this.head, this.list, this.panelEl,
       h('div', { class: 'ai-compose' }, this.input, h('div', { class: 'ai-compose-btns' }, this.attachBtn, this.stopBtn, this.sendBtn)),
       this.footer, grip);
     this.el.style.display = 'none';
@@ -197,12 +205,156 @@ export class AiWindow {
   }
 
   newChat() {
+    if (this.session.busy) { toast('Wait for the reply to finish (or press Stop)'); return; }
+    this._saveNow();
     this.session.reset();
-    clear(this.list);
-    this.replyEls.clear();
+    this.chat = null;
+    this._clearList();
     this.setAttach(false);
+    this.showPanel(null);
     this.sync();
     this.input.focus();
+  }
+
+  _clearList() {
+    clear(this.list);
+    this.replyEls.clear();
+    this.setupEl = null;
+  }
+
+  /** The open project changed: its chats are its own, so start a new one. */
+  projectChanged() {
+    if (this.chat && this.chat.projectId === this.app.project.id) return;
+    if (this.session.busy) this.session.stop();
+    this._saveNow();
+    this.session.reset();
+    this.chat = null;
+    this._clearList();
+    if (this.panel) this.showPanel(this.panel);
+    this.sync();
+  }
+
+  // ------------------------------------------------------------------ saved chats
+  /** The open chat's card, made with its first message (so it belongs to the project open then). */
+  _ensureChat() {
+    this.chat ||= { id: newChatId(), projectId: this.app.project.id, projectName: this.app.project.name, created: Date.now() };
+    return this.chat;
+  }
+
+  _saveSoon() {
+    clearTimeout(this._saveTimer);
+    this._saveTimer = setTimeout(() => this._saveNow(), 300);
+  }
+
+  _saveNow() {
+    clearTimeout(this._saveTimer);
+    if (!hasTurns(this.session)) return null;
+    this._ensureChat();
+    if (this.chat.projectId === this.app.project.id) this.chat.projectName = this.app.project.name;
+    const rec = chatRecord(this.session, this.chat);
+    this.chat.created = rec.created;
+    const p = Promise.resolve(platform.chats.save(rec)).catch((e) => { console.error('Saving the chat failed', e); toast(`Couldn't save the chat: ${e.message || e}`, 'error'); });
+    return p;
+  }
+
+  /** Open a saved chat to read or carry on. */
+  async openChat(id) {
+    if (this.session.busy) { toast('Wait for the reply to finish (or press Stop)'); return; }
+    let rec;
+    try { rec = await platform.chats.load(id); } catch (e) { toast(`Couldn't open the chat: ${e.message || e}`, 'error'); return; }
+    if (!rec) { toast('That chat is gone', 'error'); return; }
+    await this._saveNow();
+    this.session.load(rec);
+    this.chat = { id: rec.id, projectId: rec.projectId, projectName: rec.projectName, created: rec.created, title: rec.title };
+    this._clearList();
+    this.showPanel(null);
+    this.session.turns.forEach((t, i) => {
+      if (t.kind === 'user') {
+        this.list.append(h('div', { class: 'ai-msg ai-user' }, t.image ? h('div', { class: 'ai-dim' }, '(A picture of the view was attached)') : null, h('div', { class: 'ai-text' }, t.text)));
+        return;
+      }
+      t.id ||= `saved-${i}`;
+      this._event({ type: 'text', reply: t, text: t.text });
+      for (const c of t.chips || []) this._event({ type: 'chip', reply: t, chip: c });
+      this._event({ type: 'done', reply: t });
+    });
+    this.list.append(h('div', { class: 'ai-dim ai-resumed' }, `Saved ${when(rec.modified)}. Carry on below: the AI sees the project as it is now. Replies from before can't be undone from here.`));
+    this._scroll();
+    this.input.focus();
+  }
+
+  // ------------------------------------------------------------------ panels: Chats and Notes
+  showPanel(which) {
+    this.panel = which;
+    this.historyBtn.classList.toggle('active', which === 'history');
+    this.notesBtn.classList.toggle('active', which === 'notes');
+    this.list.style.display = which ? 'none' : '';
+    this.panelEl.style.display = which ? '' : 'none';
+    clear(this.panelEl);
+    if (which === 'history') this._historyPanel();
+    if (which === 'notes') this._notesPanel();
+  }
+
+  async _historyPanel() {
+    const p = this.app.project, body = h('div', { class: 'ai-chats' }, h('p', { class: 'ai-dim' }, 'Loading…'));
+    this.panelEl.append(h('div', { class: 'ai-panel-head' }, h('strong', {}, `Chats: ${p.name}`), h('span', { class: 'spacer' }),
+      button({ icon: 'newchat', label: 'New chat', size: 14, cls: 'btn-ghost', onClick: () => this.newChat() })), body);
+    await this._saveNow();
+    let all = [];
+    try { all = await platform.chats.list(); } catch (e) { clear(body).append(h('p', { class: 'ai-error' }, `Couldn't read the saved chats: ${e.message || e}`)); return; }
+    if (this.panel !== 'history') return;
+    const mine = all.filter((c) => c.projectId === p.id), others = all.length - mine.length;
+    clear(body);
+    if (!mine.length) body.append(h('p', { class: 'ai-dim' }, 'No saved chats for this project yet. Chats are saved on this computer as you go.'));
+    for (const c of mine) {
+      const open = this.chat?.id === c.id;
+      body.append(h('div', { class: `ai-chat-row${open ? ' open' : ''}` },
+        h('button', { class: 'ai-chat-open', title: 'Open this chat', onclick: () => (open ? this.showPanel(null) : this.openChat(c.id)) },
+          h('span', { class: 'ai-chat-title' }, c.title || 'Chat'), h('span', { class: 'ai-dim' }, `${when(c.modified)} · ${c.count} message${c.count === 1 ? '' : 's'}${open ? ' · open' : ''}`)),
+        button({ icon: 'pencil', title: 'Rename', size: 14, cls: 'btn-ghost', onClick: () => this.renameChat(c) }),
+        button({ icon: 'trash', title: 'Delete', size: 14, cls: 'btn-ghost', onClick: () => this.deleteChat(c) })));
+    }
+    if (others) body.append(h('p', { class: 'ai-dim' }, `${others} chat${others === 1 ? '' : 's'} with other projects: open a project to see its chats.`));
+    body.append(h('p', { class: 'ai-dim' }, 'Saved on this computer only; they don\'t go with the project file. Pictures of the view aren\'t kept.'));
+  }
+
+  async renameChat(c) {
+    const name = await promptDialog('Rename chat', 'Name', c.title || '');
+    if (name == null || !name.trim()) return;
+    const rec = await platform.chats.load(c.id);
+    if (!rec) return;
+    rec.title = name.trim();
+    await platform.chats.save(rec);
+    if (this.chat?.id === c.id) this.chat.title = rec.title;
+    this.showPanel('history');
+  }
+
+  async deleteChat(c) {
+    const ok = await confirmDialog('Delete chat', `Delete "${c.title}"? It can't be brought back.`, 'Delete', true);
+    if (!ok) return;
+    await platform.chats.delete(c.id);
+    if (this.chat?.id === c.id) { this.session.reset(); this.chat = null; this._clearList(); }
+    this.showPanel('history');
+  }
+
+  _notesPanel() {
+    const p = this.app.project;
+    const area = h('textarea', { class: 'ai-notes', 'aria-label': 'Project notes', placeholder: 'Design decisions, open questions, what to do next… The AI reads these with every message, and writes here when you ask it to ("note that…").' });
+    area.value = p.notes || '';
+    area.addEventListener('keydown', (e) => e.stopPropagation());
+    area.addEventListener('keyup', (e) => e.stopPropagation());
+    const save = () => {
+      const v = area.value.replace(/\s+$/, '');
+      if (v === (this.app.project.notes || '')) { this.showPanel(null); return; }
+      this.app.edit('Project notes', (q) => { if (v) q.notes = v; else delete q.notes; });
+      toast('Notes saved in the project');
+      this.showPanel(null);
+    };
+    this.panelEl.append(h('div', { class: 'ai-panel-head' }, h('strong', {}, `Project notes: ${p.name}`)),
+      area,
+      h('div', { class: 'ai-panel-foot' }, h('span', { class: 'ai-dim' }, 'Saved in the project file (undo works).'), h('span', { class: 'spacer' }),
+        button({ label: 'Cancel', cls: 'btn-outline', onClick: () => this.showPanel(null) }), button({ label: 'Save', cls: 'btn-primary', onClick: save })));
+    setTimeout(() => area.focus(), 0);
   }
 
   async sendFromInput() {
@@ -216,6 +368,8 @@ export class AiWindow {
   }
 
   async send(text, image) {
+    if (this.panel) this.showPanel(null);
+    if (this.chat && this.chat.projectId !== this.app.project.id) this.projectChanged();
     this.lastSent = { text, image };
     await this.session.send(text, image ? { image } : {});
   }
@@ -228,6 +382,8 @@ export class AiWindow {
       return;
     }
     if (ev.type === 'user') {
+      this._ensureChat();
+      this._saveSoon();
       if (this.setupEl) { this.setupEl.remove(); this.setupEl = null; }
       const m = h('div', { class: 'ai-msg ai-user' }, ev.msg.image ? h('img', { class: 'ai-shot', src: ev.msg.image.url, alt: 'Picture of the view' }) : null, h('div', { class: 'ai-text' }, ev.msg.text));
       this.list.append(m);
@@ -247,6 +403,8 @@ export class AiWindow {
     if (ev.type === 'chip') this._chip(v, ev.chip);
     if (ev.type === 'card') this._card(v, ev.card);
     if (ev.type === 'error' || ev.type === 'done') this._finish(v, r);
+    if (ev.type === 'done' && !r.restored) this._saveSoon();
+    if (ev.type === 'chip' && ev.chip.name === 'write_project_notes' && ev.chip.status === 'ok' && this.panel === 'notes') this.showPanel('notes');
     this._scroll();
   }
 
@@ -329,12 +487,16 @@ export class AiWindow {
     const v = this.replyEls.get(r.id);
     if (v) v.el.remove();
     this.replyEls.delete(r.id);
+    const at = this.session.turns.indexOf(r);
+    if (at >= 0) this.session.turns.splice(at, 1);
     const tail = this.session.messages[this.session.messages.length - 1];
     if (tail && tail.role === 'tool') return this.send('Please carry on (the last attempt failed part-way).', null);
     if (this.lastSent) {
       // the failed user message is shown again by send()
       const prev = this.list.querySelectorAll('.ai-user');
       if (prev.length) prev[prev.length - 1].remove();
+      const lastUser = this.session.turns.map((t) => t.kind).lastIndexOf('user');
+      if (lastUser >= 0) this.session.turns.splice(lastUser, 1);
       return this.send(this.lastSent.text, this.lastSent.image);
     }
   }
