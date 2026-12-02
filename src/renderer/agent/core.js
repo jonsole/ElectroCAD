@@ -1,13 +1,15 @@
 // The Agent tool layer's core (#129, ADR-0009, ADR-0010): what a tool is, how one runs, and the
 // helpers every tool shares. DOM-free: the in-app AI chat uses it now, an MCP server later.
 //
-// A tool is { name, description, inputSchema, kind: 'read' | 'edit' | 'ui', summary?(input), run(ctx, input) }.
+// A tool is { name, description, inputSchema, kind: 'read' | 'edit' | 'ui', undoable? (false: an edit
+// outside the Project, such as a Library's), summary?(input), run(ctx, input) }.
 // `ctx` is what the tools work on:
 //   project()          the open Project
 //   edit(label, fn)    one undo step: History.transact (a failure part-way leaves nothing behind)
 //   libraries()        every Library the user has: the built-in ones and their own
 //   fills()            the board's Zone fills (id -> { polys }), for DRC; optional
 //   workspace()        'schematic' | 'board' | 'library'; optional
+//   saveLibrary(lib)   keep a changed (or new) Library of the user's; optional
 //   ui                 { select(refs), zoomTo(refs), switchWorkspace(id) } for 'ui' tools; optional
 // Tool inputs and results use mm and degrees, +Y down as on screen; the Project's nm stay inside.
 
@@ -42,7 +44,8 @@ export async function runTool(ctx, name, input, tools) {
   if (problems.length) return { ok: false, error: `The input isn't right: ${problems.join('; ')}.` };
   try {
     const result = await tool.run(ctx, input ?? {});
-    return { ok: true, result: result ?? 'Done.', edited: tool.kind === 'edit' };
+    // `edited`: an undo step in the Project (a Library change isn't one: undoable false)
+    return { ok: true, result: result ?? 'Done.', edited: tool.kind === 'edit' && tool.undoable !== false };
   } catch (e) {
     if (e instanceof ToolError) return { ok: false, error: e.message };
     console.error(`Agent tool ${name} failed`, e);

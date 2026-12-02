@@ -58,6 +58,7 @@ export function scopeFor(app) {
     libraries: () => [...BUILTIN_LIBRARIES, ...(app.libraries || [])],
     fills: () => app.workspace?.('board')?.editor?.zoneFiller?.fills || new Map(),
     workspace: () => app.active?.id || null,
+    saveLibrary: async (lib) => { await app.saveLibrary(lib); app.libraryTab?.refresh?.(); },
     ui: app.aiUi || null,
   };
   return { ctx, tools: AGENT_TOOLS, summary: () => projectSummary(ctx), history: historyFor(app) };
