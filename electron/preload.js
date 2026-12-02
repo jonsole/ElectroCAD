@@ -21,6 +21,14 @@ contextBridge.exposeInMainWorld('electroNative', {
   exportFile: call('file:export'),
   onBeforeClose: (fn) => ipcRenderer.on('app:before-close', () => fn()),
   closeReady: () => ipcRenderer.send('app:close-ready'),
+  // AI chat (#129): keys stay in the main process, which makes the provider requests
+  aiSetKey: call('ai:set-key'),
+  aiHasKey: call('ai:has-key'),
+  aiClearKey: call('ai:clear-key'),
+  aiFetch: call('ai:fetch'),
+  aiCancel: call('ai:cancel'),
+  aiWebFetch: call('ai:web-fetch'),
+  onAiEvent: (fn) => { const h = (_e, ev) => fn(ev); ipcRenderer.on('ai:event', h); return () => ipcRenderer.removeListener('ai:event', h); },
   smokeShot: call('smoke:shot'),
   smokeDialog: call('smoke:dialog'),
 });

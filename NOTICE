@@ -12,8 +12,10 @@ maintained by jonsole (https://github.com/jonsole/DabbleCAD):
   - the Laser workspace's canvas rulers and grid drawing (src/renderer/view/canvas2d.js)
   - the movable floating card and dockable panels (src/renderer/ui/draggable.js, from DabbleCAD's
     makeDraggable and ui/dock.js), and the column resizer (src/renderer/ui/resizer.js)
-  - the AI chat's design and its tool-input checker (src/renderer/agent/schema.js, from DabbleCAD
-    Plus's src/renderer/ai/schema.js)
+  - the AI chat (#129): its tool-input checker (src/renderer/agent/schema.js), provider adapters,
+    settings and keys, chat loop and fetch_page (src/renderer/ai/), the desktop key store and request
+    bridge (electron/ai.js), the fake AI server (tools/fakeai.js) and the adapter tests
+    (test/ai-providers.test.js), from DabbleCAD Plus's src/renderer/ai/, electron/ai.js and tools/
 
 DabbleCAD
 Copyright 2026 DJMcNewgent

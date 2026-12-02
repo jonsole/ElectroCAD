@@ -21,6 +21,8 @@
   },
   "private": true,
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0",
+    "openai": "^7.68.0",
     "three": "0.170.0"
   }
 }

@@ -3,6 +3,7 @@ const { app, BrowserWindow, ipcMain, shell, Menu, nativeTheme, dialog } = requir
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
+const { registerAi } = require('./ai');
 
 const argv = process.argv.slice(1);
 const argValue = (name) => {
@@ -191,6 +192,8 @@ ipcMain.handle('smoke:dialog', (_e, answer) => { if (SMOKE) smokeDialogs.push(an
 
 // ---------------------------------------------------------------- window
 let win = null;
+// the AI chat's key store and provider bridge (#129); smoke tests may let fetch_page reach their fake server
+registerAi(ipcMain, () => win, { testAllow: SMOKE ? argValue('fake-ai') : null });
 
 function createWindow() {
   const w = settings.window || {};
