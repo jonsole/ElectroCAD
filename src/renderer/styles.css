@@ -1072,3 +1072,5 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .modal-head button { cursor: pointer; }
 .modal.dragging { box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45); }
 .fp-picker .fpp-sym { object-fit: contain; }
+.fp-picker .fpp-empty[hidden], .fp-picker .fpp-sym[hidden] { display: none; }
+.fp-picker .fpp-empty { display: block; }

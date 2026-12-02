@@ -173,6 +173,8 @@ check('copied', lt.libId === 'my-parts' && page.draft?.name === 'NE555' && Objec
 const unitsBefore = page.draft.units.length, symsBefore = Object.keys(lib.symbols).length;
 [...page.el.querySelectorAll('button')].find((b) => b.textContent === 'Add unit').click(); await tick();
 const sp = document.querySelector('.picker-symbol');
+// nothing selected: an empty preview box, not a picture with no source (a broken link)
+check('symbol-empty-preview', sp.querySelector('.fpp-sym').hidden && !sp.querySelector('.fpp-empty').hidden && !sp.querySelector('.fpp-seg'));
 const r0 = sp.getBoundingClientRect(), hd = sp.querySelector('.modal-head').getBoundingClientRect();
 const pe = (type, x, y) => new PointerEvent(type, { clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true, pointerId: 3 });
 sp.querySelector('.modal-head').dispatchEvent(pe('pointerdown', hd.left + 40, hd.top + 10));

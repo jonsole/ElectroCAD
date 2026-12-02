@@ -208,13 +208,17 @@ export function openFootprintPicker(lt, { lib, pins = null, onPick, onNew = null
 /** A symbol's preview: its drawing, with its pin names. */
 function symbolPreview(app) {
   return (side) => {
-    const img = h('img', { class: 'fpp-canvas fpp-sym', alt: 'Symbol preview' });
-    side.append(h('div', { class: 'fpp-view' }, img));
+    // an empty box until a symbol is selected (an <img> with no picture would show as a broken link)
+    const img = h('img', { class: 'fpp-canvas fpp-sym', alt: '', hidden: true });
+    const empty = h('div', { class: 'fpp-canvas fpp-empty' });
+    side.append(h('div', { class: 'fpp-view' }, img, empty));
     return {
       show(s) {
         const C = app.canvasColors('schematic');
-        img.style.background = C.paper || C.background || '';
+        img.style.background = empty.style.background = C.paper || C.background || '';
+        img.hidden = !s; empty.hidden = !!s;
         if (!s) { img.removeAttribute('src'); return; }
+        img.alt = `${s.item.name}, drawn`;
         const sym = s.item, view = { ...sym, pins: sym.pins.map((p) => ({ ...p, key: p.name, number: '' })) };
         img.src = unitThumbnail(view, C, 300, { labels: true, height: 220 });
       },
