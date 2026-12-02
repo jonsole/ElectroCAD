@@ -82,6 +82,14 @@ Settings → AI:
   see-through, to show leads under a body or shell. The picture shows in the tool's box in the chat
   (click it to see it bigger); saved chats don't keep it. The model's problems now include a lead
   hidden inside a body or shell, and a pad a body sits on with no lead or terminal on it.
+- **Changing a model's shapes (#156):** the AI can change a few shapes of a model and leave the rest
+  as they are, by the shapes' names: move one by an offset, change any of its numbers, rename it, add
+  shapes (a tab, a mark) and take shapes away. A generated model is turned into its shapes first. A
+  name used twice is picked by its place in the list (#2). A lead asked to **snap** starts on the
+  nearest body: on its side over the pad, a third of the way up, or from where it was given (out to
+  the side facing its pad when that's inside the body). Boxes and cylinders snap to their box, and
+  extrusions to their outline's box. The result lists the shapes and the model's problems. If the
+  footprint is open in the Footprint editor, the change shows there and Undo there takes it back.
 - **Board:** update the board from the schematic, set a rectangular outline (rounded corners if you
   like), place a footprint (position, rotation, side, lock), and arrange footprints inside the
   outline or along one of its edges.

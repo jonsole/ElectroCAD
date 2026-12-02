@@ -7,7 +7,7 @@
 import { ToolError, aiEdit, toMm, toNm } from './core.js';
 import { writableLib, NOT_UNDONE } from './library.js';
 import { compByRef } from './read.js';
-import { GENERATORS3D, MATERIALS, fitFamilies, modelShapes, modelMesh, meshBounds, checkModel, layerBox, padsBox, courtyardBox } from '../library/models.js';
+import { GENERATORS3D, MATERIALS, fitFamilies, modelShapes, modelMesh, meshBounds, checkModel, layerBox, padsBox, courtyardBox, shapeMesh, toShapesModel } from '../library/models.js';
 import { footprintUsers, bumpPart } from '../core/library.js';
 import { footprintOf } from '../core/project.js';
 import { isBuiltinLibrary } from '../library/starter.js';
@@ -41,7 +41,7 @@ function shapeOut(s) {
 
 /** A shape from the model's input (mm) as the Footprint stores it (nm). */
 function shapeIn(s, i) {
-  const need = { box: ['at', 'size'], cylinder: ['at', 'r', 'h'], extrude: ['outline', 'h'], lead: ['pad', 'from'] }[s.kind];
+  const need = { box: ['at', 'size'], cylinder: ['at', 'r', 'h'], extrude: ['outline', 'h'], lead: s.snap ? ['pad'] : ['pad', 'from'] }[s.kind];
   const miss = need.filter((k) => s[k] == null);
   if (miss.length) throw new ToolError(`Shape ${i + 1} (${s.kind}) needs ${miss.join(', ')}.`);
   const o = { id: `s${i + 1}`, name: s.name || `${s.kind[0].toUpperCase()}${s.kind.slice(1)} ${i + 1}`, kind: s.kind, material: s.material || (s.kind === 'lead' ? 'tin' : 'plastic-black') };
@@ -62,6 +62,40 @@ function shapeIn(s, i) {
     o.w ??= toNm(0.4); o.t ??= toNm(0.15);
   }
   return o;
+}
+
+/**
+ * Leads asked to `snap` start on the nearest body shape (#156): from where they're given (default: over
+ * their pad, a third of the way up the body), to the nearest point of that shape's box, or, from
+ * inside it, out to its side facing the pad. Shapes in nm, as stored; changes `shapes` in place.
+ */
+function snapLeads(fp, shapes, snaps) {
+  if (!snaps.size) return;
+  const bodies = shapes.filter((x) => x.kind !== 'lead').map((x) => {
+    const b = meshBounds([shapeMesh(fp, x)]);
+    return b && { s: x, x0: b.min[0] * 1e6, x1: b.max[0] * 1e6, y0: -b.max[1] * 1e6, y1: -b.min[1] * 1e6, z0: b.min[2] * 1e6, z1: b.max[2] * 1e6 };
+  }).filter((b) => b && b.z1 - b.z0 > 50000);
+  for (const lead of shapes.filter((x) => snaps.has(x))) {
+    if (!bodies.length) throw new ToolError(`${lead.name}: there's no body to snap it to.`);
+    const pads = (fp.pads || []).filter((p) => p.number === String(lead.pad));
+    const pad = pads[0];
+    const want = snaps.get(lead);
+    const dist = (b, p) => Math.hypot(Math.max(b.x0 - p[0], 0, p[0] - b.x1), Math.max(b.y0 - p[1], 0, p[1] - b.y1), Math.max(b.z0 - p[2], 0, p[2] - b.z1));
+    const start = want || (() => { const b = bodies.reduce((a, c) => (dist(c, [pad.at[0], pad.at[1], 0]) < dist(a, [pad.at[0], pad.at[1], 0]) ? c : a)); return [pad.at[0], pad.at[1], b.z0 + (b.z1 - b.z0) / 3]; })();
+    const b = bodies.reduce((a, c) => (dist(c, start) < dist(a, start) ? c : a));
+    const z = Math.max(b.z0, Math.min(b.z1, start[2]));
+    let from;
+    if (dist(b, start) > 0) from = [Math.max(b.x0, Math.min(b.x1, start[0])), Math.max(b.y0, Math.min(b.y1, start[1])), z];
+    else {
+      // inside: out along the way to the pad (or to the nearest side when it's right over the pad)
+      let d = [pad.at[0] - start[0], pad.at[1] - start[1]];
+      if (Math.hypot(...d) < 1000) { const gaps = [start[0] - b.x0, b.x1 - start[0], start[1] - b.y0, b.y1 - start[1]], k = gaps.indexOf(Math.min(...gaps)); d = [[-1, 0], [1, 0], [0, -1], [0, 1]][k]; }
+      const ts = [d[0] > 0 ? (b.x1 - start[0]) / d[0] : d[0] < 0 ? (b.x0 - start[0]) / d[0] : Infinity, d[1] > 0 ? (b.y1 - start[1]) / d[1] : d[1] < 0 ? (b.y0 - start[1]) / d[1] : Infinity];
+      const t = Math.min(...ts);
+      from = [start[0] + d[0] * t, start[1] + d[1] * t, z];
+    }
+    lead.from = from.map(Math.round);
+  }
 }
 
 /** A generator's parameters in mm (lengths) and as they are (choices, colours). */
@@ -98,6 +132,23 @@ export function findFootprint(ctx, { ref, footprint, library }) {
   throw new ToolError(`There's no footprint ${footprint}. Use list_footprints.`);
 }
 
+/** A footprint in one of the user's Libraries, to change: { lib, id, fp }. */
+function usersFootprint(ctx, i) {
+  const mine = ctx.libraries().filter((l) => !isBuiltinLibrary(l) && (!i.library || low(l.id) === low(i.library) || low(l.name) === low(i.library)));
+  for (const l of mine) for (const [k, f] of Object.entries(l.footprints || {})) if (low(f.name) === low(i.footprint)) return { lib: l, id: k, fp: f };
+  const builtin = ctx.libraries().some((l) => isBuiltinLibrary(l) && Object.values(l.footprints || {}).some((f) => low(f.name) === low(i.footprint)));
+  throw new ToolError(builtin ? `${i.footprint} is built in and can't be changed: copy it to your library (create_footprint with kind copy), then change the copy's model.` : `None of the user's libraries has a footprint ${i.footprint}. Make one with create_footprint.`);
+}
+
+/** Save a changed footprint, bump the parts that use it, and say what's next. */
+async function saved(ctx, lib, id) {
+  const users = footprintUsers(lib, id);
+  for (const part of users) bumpPart(part);
+  await ctx.saveLibrary?.(lib);
+  const placed = users.length && Object.values(ctx.project().parts || {}).some((pp) => pp.origin?.library === lib.id && users.some((u) => u.id === pp.origin.partId));
+  return { usedBy: users.map((u) => u.name), ...(placed ? { next: 'Components in this project use it: run update_from_library to show the new model on the board.' } : {}), note: NOT_UNDONE };
+}
+
 const SHAPE = {
   type: 'object', additionalProperties: false, required: ['kind'],
   properties: {
@@ -118,6 +169,16 @@ const SHAPE = {
     section: { type: 'string', enum: ['round', 'flat'] },
     w: { type: 'number', exclusiveMinimum: 0, description: 'lead: width (round: diameter) mm, default 0.4' },
     t: { type: 'number', exclusiveMinimum: 0, description: 'lead: thickness mm, default 0.15' },
+    snap: { type: 'boolean', description: 'lead: start it on the nearest body shape (from `from`, or over its pad), so it always joins the body' },
+  },
+};
+// a change to one shape: any of its fields, or move it
+const CHANGE = {
+  type: 'object', additionalProperties: false, required: ['shape'],
+  properties: {
+    shape: str('The shape\'s name (or #n, its place in the list, when names repeat)'),
+    move: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'Move it by [dx, dy, dz] mm (a lead\'s start; an extrusion\'s outline and base)' },
+    ...Object.fromEntries(Object.entries(SHAPE.properties).filter(([k]) => k !== 'kind')),
   },
 };
 
@@ -192,14 +253,7 @@ export const MODEL_TOOLS = [
       const ways = ['generator', 'shapes', 'remove'].filter((k) => i[k] != null && i[k] !== false);
       if (ways.length !== 1) throw new ToolError('Give one of generator (with params), shapes, or remove: true.');
       if (i.params && !i.generator) throw new ToolError('params go with generator.');
-      const mine = ctx.libraries().filter((l) => !isBuiltinLibrary(l) && (!i.library || low(l.id) === low(i.library) || low(l.name) === low(i.library)));
-      let lib = null, id = null;
-      for (const l of mine) for (const [k, f] of Object.entries(l.footprints || {})) if (!lib && low(f.name) === low(i.footprint)) { lib = l; id = k; }
-      if (!lib) {
-        const builtin = ctx.libraries().some((l) => isBuiltinLibrary(l) && Object.values(l.footprints || {}).some((f) => low(f.name) === low(i.footprint)));
-        throw new ToolError(builtin ? `${i.footprint} is built in and can't be changed (its model is generated already). To give a part another model, make your own footprint with create_footprint and set its model.` : `None of the user's libraries has a footprint ${i.footprint}. Make one with create_footprint.`);
-      }
-      const fp = lib.footprints[id];
+      const { lib, id, fp } = usersFootprint(ctx, i);
       let model = null;
       if (i.generator) {
         const g = GENERATORS3D[i.generator], params = g.defaults(fp);
@@ -215,19 +269,90 @@ export const MODEL_TOOLS = [
         const pads = new Set((fp.pads || []).map((p) => String(p.number)));
         i.shapes.forEach((s, k) => { if (s.kind === 'lead' && !pads.has(String(s.pad))) throw new ToolError(`Shape ${k + 1}: ${fp.name} has no pad ${s.pad}.`); });
         model = { source: 'shapes', shapes: i.shapes.map(shapeIn) };
+        snapLeads(fp, model.shapes, new Map(model.shapes.map((x, k) => [x, i.shapes[k].snap ? (i.shapes[k].from ? x.from : null) : undefined]).filter(([, v]) => v !== undefined)));
       }
       if (model && fp.model?.placement && model.source === 'shapes') model.placement = fp.model.placement;
       if (model) fp.model = model; else delete fp.model;
-      const users = footprintUsers(lib, id);
-      for (const part of users) bumpPart(part);
-      await ctx.saveLibrary?.(lib);
-      const placed = users.length && Object.values(ctx.project().parts || {}).some((pp) => pp.origin?.library === lib.id && users.some((u) => u.id === pp.origin.partId));
       return {
         footprint: fp.name, library: lib.id, model: model ? (model.source === 'generated' ? { generator: model.generator, params: paramsOut(GENERATORS3D[model.generator], model.params) } : { shapes: model.shapes.length }) : 'none',
         ...(model ? report(fp, model) : {}),
-        usedBy: users.map((u) => u.name),
-        ...(placed ? { next: 'Components in this project use it: run update_from_library to show the new model on the board.' } : {}),
-        note: NOT_UNDONE,
+        ...(await saved(ctx, lib, id)),
+      };
+    },
+  },
+  {
+    name: 'edit_model_shapes', kind: 'edit', undoable: false,
+    summary: (i) => `Change the 3D model of ${i.footprint}`,
+    description: 'Change some shapes of a footprint\'s 3D model and leave the rest as they are, by shape name (from get_footprint_model): add shapes, change any field of a shape or move it by an offset, rename (change with name), remove. A generated model is turned into its shapes first. A lead with snap: true starts on the nearest body shape. Use it instead of set_footprint_model for small changes; check the problems it reports and look with render_footprint_model.',
+    inputSchema: {
+      type: 'object', additionalProperties: false, required: ['footprint'],
+      properties: {
+        footprint: str('Footprint name in one of the user\'s libraries'), library: str('The user\'s library (default: the one that has it)'),
+        change: { type: 'array', items: CHANGE, minItems: 1, maxItems: 200, description: 'Changes to shapes, by name, in order' },
+        add: { type: 'array', items: SHAPE, minItems: 1, maxItems: 200, description: 'New shapes (as in set_footprint_model)' },
+        remove: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'Shapes to take away, by name (or #n)' },
+      },
+    },
+    async run(ctx, i) {
+      if (!i.change && !i.add && !i.remove) throw new ToolError('Give change, add or remove.');
+      const { lib, id, fp } = usersFootprint(ctx, i);
+      const m = fp.model;
+      if (!m || m.source === 'mesh') throw new ToolError(m ? `${fp.name}'s model is an imported mesh: it has no shapes to change. Replace it with set_footprint_model.` : `${fp.name} has no model yet: make one with set_footprint_model.`);
+      const converted = m.source === 'generated';
+      const model = converted ? toShapesModel(fp, m) : structuredClone(m);
+      if (m.placement && !model.placement) model.placement = structuredClone(m.placement);
+      const shapes = model.shapes;
+      const names = () => shapes.map((x, k) => `${x.name || x.kind} (#${k + 1})`).join(', ');
+      const find = (ref) => {
+        const n = /^#(\d+)$/.exec(String(ref).trim());
+        if (n) { const x = shapes[+n[1] - 1]; if (!x) throw new ToolError(`There's no shape #${n[1]}: the model has ${shapes.length}.`); return x; }
+        const hit = shapes.filter((x) => low(x.name) === low(ref));
+        if (hit.length > 1) throw new ToolError(`${hit.length} shapes are called ${ref}: say which by its place, ${hit.map((x) => `#${shapes.indexOf(x) + 1}`).join(' or ')}.`);
+        if (!hit.length) throw new ToolError(`There's no shape ${ref}. The model's shapes: ${names()}.`);
+        return hit[0];
+      };
+      const pads = new Set((fp.pads || []).map((p) => String(p.number)));
+      const snaps = new Map();
+      const counter = { n: shapes.length };
+      const fresh = (x) => { do counter.n++; while (shapes.some((y) => y.id === `s${counter.n}`)); x.id = `s${counter.n}`; return x; };
+      const changed = [], removed = [], added = [];
+      for (const [k, c] of (i.change || []).entries()) {
+        const old = find(c.shape), at = shapes.indexOf(old);
+        const { shape: _s, move, ...fields } = c; void _s;
+        if (fields.kind) throw new ToolError(`Change ${k + 1}: a shape's kind can't change; remove it and add another.`);
+        const o = { ...shapeOut(old), ...fields };
+        if (move) {
+          if (old.kind === 'lead') o.from = (o.from || [0, 0, 0]).map((v, j) => v + move[j]);
+          else if (old.kind === 'extrude') { o.outline = o.outline.map(([x, y]) => [x + move[0], y + move[1]]); o.at = [0, 0, (o.at?.[2] ?? 0) + move[2]]; }
+          else o.at = o.at.map((v, j) => v + move[j]);
+        }
+        if (old.kind === 'lead' && !pads.has(String(o.pad))) throw new ToolError(`Change ${k + 1}: ${fp.name} has no pad ${o.pad}.`);
+        if (fields.name && shapes.some((x) => x !== old && low(x.name) === low(fields.name))) throw new ToolError(`Change ${k + 1}: there's a shape called ${fields.name} already.`);
+        const nu = { ...shapeIn(o, at), id: old.id };
+        shapes[at] = nu;
+        if (c.snap && nu.kind === 'lead') snaps.set(nu, nu.from);
+        changed.push(nu.name);
+      }
+      for (const ref of i.remove || []) { const x = find(ref); shapes.splice(shapes.indexOf(x), 1); removed.push(x.name || x.kind); }
+      for (const [k, a] of (i.add || []).entries()) {
+        if (a.kind === 'lead' && !pads.has(String(a.pad))) throw new ToolError(`Added shape ${k + 1}: ${fp.name} has no pad ${a.pad}.`);
+        if (a.name && shapes.some((x) => low(x.name) === low(a.name))) throw new ToolError(`Added shape ${k + 1}: there's a shape called ${a.name} already.`);
+        const x = fresh(shapeIn(a, shapes.length));
+        shapes.push(x);
+        if (a.snap) snaps.set(x, a.from ? x.from : null);
+        added.push(x.name);
+      }
+      if (!shapes.length) throw new ToolError('That would leave no shapes: use set_footprint_model with remove: true to take the model away.');
+      snapLeads(fp, shapes, snaps);
+      fp.model = model;
+      return {
+        footprint: fp.name, library: lib.id,
+        ...(converted ? { converted: `The generated ${m.generator} model is now its ${shapes.length} shapes.` } : {}),
+        ...(changed.length ? { changed } : {}), ...(added.length ? { added } : {}), ...(removed.length ? { removed } : {}),
+        ...(snaps.size ? { snapped: [...snaps.keys()].map((x) => `${x.name} from [${x.from.map(toMm).join(', ')}]`) } : {}),
+        shapes: shapes.map((x, k) => `#${k + 1} ${x.name || x.kind} (${x.kind})`),
+        ...report(fp, model),
+        ...(await saved(ctx, lib, id)),
       };
     },
   },

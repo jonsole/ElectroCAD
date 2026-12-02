@@ -113,3 +113,87 @@ test('a shell drawn over the leads: each lead is reported hidden inside it', asy
   const bare = await f.run('set_footprint_model', { footprint: 'SOIC8_shell', shapes: [{ kind: 'box', name: 'Slab', at: [0, 0, 0], size: [7, 5, 1] }] });
   assert.equal(bare.problems.filter((t) => /^Pad \d: under Slab, with no lead or terminal on it$/.test(t)).length, 8, bare.problems.join('; '));
 });
+
+// #156: change shapes by name, leave the rest; leads snap to the body
+const toMm = (nm) => Math.round(nm / 1000) / 1000;
+async function shapesFp(f) {
+  await f.run('create_footprint', { kind: 'soic', n: 8, name: 'SOIC8_shapes' });
+  const fp = f.mine.flatMap((l) => Object.values(l.footprints)).find((x) => x.name === 'SOIC8_shapes');
+  return fp;
+}
+
+test('edit_model_shapes: a generated model becomes shapes; one moves and the rest stay; add, rename, remove', async () => {
+  const f = setup();
+  const fp = await shapesFp(f);
+  const r = await f.run('edit_model_shapes', { footprint: 'SOIC8_shapes', change: [{ shape: 'Body', move: [0, 0, 0.1] }] });
+  assert.match(r.converted, /generated soic model is now its \d+ shapes/);
+  assert.equal(fp.model.source, 'shapes');
+  const before = structuredClone(fp.model.shapes);
+  const body = before.find((x) => x.name === 'Body');
+  await f.run('edit_model_shapes', { footprint: 'SOIC8_shapes', change: [{ shape: 'body', move: [0.5, -0.2, 0] }] });
+  const after = fp.model.shapes;
+  const k = before.indexOf(body);
+  assert.deepEqual(after[k].at, [body.at[0] + 500000, body.at[1] - 200000, body.at[2]]);
+  assert.equal(after[k].id, body.id);
+  assert.deepEqual(after.filter((_, j) => j !== k), before.filter((_, j) => j !== k), 'the other shapes are as they were');
+  // a tab added, the body renamed and resized, then the tab taken away
+  const a = await f.run('edit_model_shapes', { footprint: 'SOIC8_shapes', add: [{ kind: 'box', name: 'Tab', material: 'tin', at: [0, 2.6, 0.5], size: [1, 0.5, 0.2] }], change: [{ shape: 'Body', name: 'Case', size: [3.9, 4.9, 1.5] }] });
+  assert.deepEqual(a.added, ['Tab']);
+  assert.deepEqual(a.changed, ['Case']);
+  const tab = fp.model.shapes.at(-1);
+  assert.equal(tab.name, 'Tab');
+  assert.ok(!before.some((x) => x.id === tab.id), 'a new id');
+  assert.equal(toMm(fp.model.shapes[k].size[2]), 1.5);
+  assert.ok(Array.isArray(a.problems) && a.shapes.some((t) => /Tab \(box\)/.test(t)));
+  await f.run('edit_model_shapes', { footprint: 'SOIC8_shapes', remove: ['Tab'] });
+  assert.equal(fp.model.shapes.length, before.length);
+  // mistakes name the shape and list what's there
+  const no = await f.tryRun('edit_model_shapes', { footprint: 'SOIC8_shapes', change: [{ shape: 'Lid', move: [0, 0, 1] }] });
+  assert.match(no.error, /There's no shape Lid\. The model's shapes: .*Case \(#\d+\)/);
+  assert.match((await f.tryRun('edit_model_shapes', { footprint: 'SOIC8_shapes', change: [{ shape: '#99', h: 1 }] })).error, /no shape #99/);
+  assert.match((await f.tryRun('edit_model_shapes', { footprint: 'SOIC8_shapes', add: [{ kind: 'box', name: 'case', at: [0, 0, 0], size: [1, 1, 1] }] })).error, /called case already/);
+  assert.match((await f.tryRun('edit_model_shapes', { footprint: 'SOIC-8_3.9x4.9mm_P1.27mm', remove: ['Body'] })).error, /built in/);
+});
+
+test('edit_model_shapes: duplicate names are picked by #n', async () => {
+  const f = setup();
+  await shapesFp(f);
+  const box = (x) => ({ kind: 'box', name: 'Block', at: [x, 0, 0], size: [1, 1, 1] });
+  await f.run('set_footprint_model', { footprint: 'SOIC8_shapes', shapes: [box(-1), box(1)] });
+  assert.match((await f.tryRun('edit_model_shapes', { footprint: 'SOIC8_shapes', remove: ['Block'] })).error, /2 shapes are called Block: say which by its place, #1 or #2/);
+  const r = await f.run('edit_model_shapes', { footprint: 'SOIC8_shapes', remove: ['#2'] });
+  assert.deepEqual(r.removed, ['Block']);
+});
+
+test('lead snap: from outside to the nearest side, from inside out towards the pad; boxes, cylinders and extrusions', async () => {
+  const f = setup();
+  const fp = await shapesFp(f);
+  const pad1 = fp.pads.find((p) => p.number === '1'); // left side, x about -2.5 mm
+  const lead = (s) => fp.model.shapes.find((x) => x.name === s);
+  // a box body 3.9 × 4.9 × 1.5
+  await f.run('set_footprint_model', { footprint: 'SOIC8_shapes', shapes: [
+    { kind: 'box', name: 'Body', at: [0, 0, 0.1], size: [3.9, 4.9, 1.5] },
+    { kind: 'lead', name: 'L1', pad: '1', snap: true }, // default: over its pad
+    { kind: 'lead', name: 'L2', pad: '2', from: [-3, toMm(fp.pads.find((p) => p.number === '2').at[1]), 0.8], snap: true }, // outside
+    { kind: 'lead', name: 'L3', pad: '3', from: [0, toMm(fp.pads.find((p) => p.number === '3').at[1]), 0.8], snap: true }, // inside
+  ] });
+  assert.deepEqual(lead('L1').from.map(toMm), [-1.95, toMm(pad1.at[1]), 0.6], 'on the side over the pad, a third up');
+  assert.deepEqual(lead('L2').from.map(toMm).slice(0, 1), [-1.95]);
+  assert.equal(toMm(lead('L2').from[2]), 0.8);
+  assert.equal(toMm(lead('L3').from[0]), -1.95, 'out the side facing the pad');
+  // a cylinder (its bounding box) and an extrusion by its bounding box
+  await f.run('set_footprint_model', { footprint: 'SOIC8_shapes', shapes: [
+    { kind: 'cylinder', name: 'Can', at: [0, 0, 0], r: 1.5, h: 2 },
+    { kind: 'lead', name: 'L1', pad: '1', snap: true },
+  ] });
+  assert.equal(toMm(lead('L1').from[0]), -1.5);
+  await f.run('set_footprint_model', { footprint: 'SOIC8_shapes', shapes: [
+    { kind: 'extrude', name: 'Ext', outline: [[-1, -2], [1, -2], [1, 2], [-1, 2]], h: 1 },
+    { kind: 'lead', name: 'L1', pad: '1', from: [-3, -1.905, 0.5] },
+  ] });
+  const r = await f.run('edit_model_shapes', { footprint: 'SOIC8_shapes', change: [{ shape: 'L1', snap: true }] });
+  assert.deepEqual(lead('L1').from.map(toMm), [-1, -1.905, 0.5]);
+  assert.match(r.snapped[0], /^L1 from \[-1, -1.905, 0.5\]/);
+  // a lead snapped with no body
+  assert.match((await f.tryRun('set_footprint_model', { footprint: 'SOIC8_shapes', shapes: [{ kind: 'lead', pad: '1', snap: true }] })).error, /no body to snap it to/);
+});
