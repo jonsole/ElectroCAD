@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { allFootprints } from '../src/renderer/library/footprints.js';
-import { fitFamilies, generatedModel, modelMesh, meshBounds, checkModel, shapeMesh, toShapesModel, newShape, leadPath, GENERATORS3D, modelShapes, triangulate, footprintBoardMesh } from '../src/renderer/library/models.js';
+import { fitFamilies, generatedModel, modelMesh, meshBounds, checkModel, shapeMesh, toShapesModel, newShape, leadPath, GENERATORS3D, modelShapes, triangulate, footprintBoardMesh, leadSection, filletPath } from '../src/renderer/library/models.js';
 import { newProject, addFootprint, serialize, deserialize } from '../src/renderer/core/project.js';
 
 const MM = 1e6;
@@ -138,4 +138,45 @@ test('a TQFP whose fab outline is drawn round its leads (as Eagle draws it) gets
   const b = meshBounds(body.map((s) => shapeMesh(f, s)));
   assert.ok(b.max[0] <= 7.0 && b.min[0] >= -7.0 && b.max[1] <= 7.0 && b.min[1] >= -7.0, `body ${JSON.stringify(b)}`);
   assert.equal(modelShapes(f, m).filter((s) => s.kind === 'lead').length, 64);
+});
+
+test('every built-in footprint gets a model of its own family: a mesh, leads on their pads, the body inside the courtyard', () => {
+  const family = [[/^CP_EIA-/, 'chip'], [/^CP_Elec_/, 'elec'], [/^D_SOD-/, 'sod'], [/^D_SM[ABC]$/, 'do214'], [/MELF/, 'melf'], [/^(SOT-89|TO-252|TO-263|SOT-223)/, 'sot223'],
+    [/^(SOT-23-[56]|SOT-353|SOT-363)/, 'sot23-5'], [/^(SOT-23$|SOT-323)/, 'sot23'], [/^(SOIC|MSOP|TSSOP|SSOP)/, 'soic'], [/^(TQFP|LQFP)/, 'qfp'], [/^(QFN|DFN)/, 'qfn'], [/^DIP/, 'dip'],
+    [/^PinHeader/, 'header'], [/^JST_/, 'shroud'], [/^TerminalBlock/, 'terminal'], [/^TO-92/, 'to92'], [/^TO-220/, 'to220'], [/^Crystal/, 'crystal'], [/^SW_/, 'switch'],
+    [/_Axial_|DO-35|DO-41/, 'axial'], [/Radial|Disc/, 'radial'], [/^LED_D\d/, 'led5'], [/^(R|C|L|LED|D)_\d{4}_/, 'chip']];
+  const all = allFootprints().filter((f) => !/^(MountingHole|Fiducial)/.test(f.name));
+  assert.ok(all.length > 200, `${all.length} footprints`);
+  for (const f of all) {
+    const want = family.find(([re]) => re.test(f.name))?.[1];
+    assert.ok(want, `${f.name}: a family is expected for it`);
+    assert.equal(fitFamilies(f)[0], want, f.name);
+    const m = generatedModel(f);
+    assert.ok(tris(modelMesh(f, m)) >= 12, `${f.name}: a mesh`);
+    assert.deepEqual(checkModel(f, m), [], f.name);
+  }
+});
+
+test('through-hole leads are round wires with curved bends; strips keep their faces; leads are shaded smooth', () => {
+  const f = fp('R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal'), m = generatedModel(f);
+  const leads = modelShapes(f, m).filter((s) => s.kind === 'lead');
+  assert.ok(leads.every((s) => leadSection(s) === 'round' && s.w === 0.5 * MM), 'round, 0.5 mm');
+  // the corner above the hole is a curve: many points between the body and the hole
+  const path = leadPath(f, leads[0]);
+  assert.equal(path.length, 3, 'out, then down');
+  assert.ok(filletPath(path, 1).length > 6, 'the bend is curved');
+  const part = shapeMesh(f, leads[0]);
+  assert.equal(part.normals.length, part.positions.length, 'a normal per corner');
+  // a wire's cross-section is round: its end ring sits 0.25 mm from the axis
+  const pad = f.pads.find((p) => p.number === leads[0].pad), cx = pad.at[0] / MM, cy = -pad.at[1] / MM;
+  const low = [];
+  for (let i = 0; i < part.positions.length; i += 3) if (part.positions[i + 2] < -2.3) low.push(Math.hypot(part.positions[i] - cx, part.positions[i + 1] - cy));
+  assert.ok(low.length > 12 && low.filter((d) => d > 1e-3).every((d) => Math.abs(d - 0.25) < 0.01), 'a 0.5 mm wire');
+  // a gull-wing lead is a strip, with a curved knee
+  const so = fp('SOIC-8_3.9x4.9mm_P1.27mm'), gl = modelShapes(so, generatedModel(so)).find((s) => s.kind === 'lead');
+  assert.equal(leadSection(gl), 'flat');
+  assert.ok(filletPath(leadPath(so, gl), 0.3).length > leadPath(so, gl).length + 4);
+  // a stated section wins, and survives Convert to shapes
+  assert.equal(leadSection({ style: 'straight', section: 'flat' }), 'flat');
+  assert.ok(toShapesModel(f, m).shapes.filter((s) => s.kind === 'lead').every((s) => s.section === 'round'));
 });

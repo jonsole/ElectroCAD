@@ -64,7 +64,7 @@ export class Viewer3D {
 
   /**
    * Show these parts: [{ key, positions ([x, y, z, …] mm, triangles), color, clear?, opacity?,
-   * outline? (draw its edges only) }]. Keys are what picking reports.
+   * outline? (draw its edges only), normals? (smooth shading, as a lead's) }]. Keys are what picking reports.
    */
   setParts(parts) {
     for (const m of [...this.group.children]) { this.group.remove(m); m.geometry.dispose(); m.material.dispose(); }
@@ -73,14 +73,14 @@ export class Viewer3D {
       if (!p.positions?.length) continue;
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(p.positions, 3));
-      g.computeVertexNormals();
+      if (p.normals?.length === p.positions.length) g.setAttribute('normal', new THREE.Float32BufferAttribute(p.normals, 3)); else g.computeVertexNormals();
       let m;
       if (p.outline) {
         m = new THREE.LineSegments(new THREE.EdgesGeometry(g), new THREE.LineBasicMaterial({ color: p.color }));
         g.dispose();
       } else {
         const op = p.opacity ?? (p.clear ? 0.55 : 1);
-        m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: p.color, flatShading: true, side: THREE.DoubleSide, roughness: p.metal ? 0.35 : 0.7, metalness: p.metal ? 0.6 : 0.05, transparent: op < 1, opacity: op, depthWrite: op >= 1 }));
+        m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: p.color, flatShading: !p.normals, side: THREE.DoubleSide, roughness: p.metal ? 0.35 : 0.7, metalness: p.metal ? 0.6 : 0.05, transparent: op < 1, opacity: op, depthWrite: op >= 1 }));
       }
       m.userData.key = p.key ?? null;
       this.group.add(m);

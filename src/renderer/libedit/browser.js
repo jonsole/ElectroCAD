@@ -9,6 +9,7 @@ import { isInline, librarySource, connectStatus } from '../core/parts.js';
 import { SYMBOL_KINDS, generateSymbol } from '../core/symgen.js';
 import { addLibrarySymbol, addLibraryFootprint } from '../core/library.js';
 import { BUILTIN_LIBRARY } from '../library/starter.js';
+import { FOOTPRINT_GROUPS, footprintGroup } from '../library/footprints.js';
 import { openUpdates, updateCount } from './updates.js';
 
 export class LibraryBrowser {
@@ -67,7 +68,11 @@ export class LibraryBrowser {
     const partId = mode === 'part' || mode === 'connect' ? lt.page.partId : lt.from;
     if (partId) { this.open.add(`grp:${lib.id}:part`); this.open.add(`part:${lib.id}:${partId}`); }
     else if (mode === 'symbol' && lt.sym.symId) this.open.add(`grp:${lib.id}:symbol`);
-    else if (mode === 'footprint' && lt.fpe.fpId) this.open.add(`grp:${lib.id}:footprint`);
+    else if (mode === 'footprint' && lt.fpe.fpId) {
+      this.open.add(`grp:${lib.id}:footprint`);
+      const f = lib.footprints?.[lt.fpe.fpId];
+      if (f) this.open.add(`grp:${lib.id}:footprint:${footprintGroup(f.name)}`);
+    }
     else this.open.add(`grp:${lib.id}:part`);
   }
 
@@ -129,6 +134,17 @@ export class LibraryBrowser {
       ro ? null : button({ icon: 'plus', title: `New ${kind}`, cls: 'btn-ghost btn-xs lb-act', onClick: (e) => { e.stopPropagation(); add(); } }));
     if (!isOpen) return head;
     const max = q ? 300 : 500;
+    if (kind === 'footprint' && !q && items.length > 60) {
+      // a long list (the Built-in library's packages): grouped by kind of package
+      const groups = new Map(FOOTPRINT_GROUPS.map(([g]) => [g, []]));
+      for (const it of items) { const g = footprintGroup(it[1].name); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(it); }
+      return h('div', {}, head, h('div', { class: 'lb-kids' }, ...[...groups].filter(([, list]) => list.length).map(([g, list]) => {
+        const gk = `${key}:${g}`, gOpen = this.open.has(gk);
+        const gh = h('div', { class: 'lb-row lb-kind lb-sub', role: 'treeitem', 'aria-expanded': String(gOpen), dataset: { group: g }, onClick: () => this.toggle(gk) },
+          h('span', { class: 'lb-caret' }, gOpen ? '▾' : '▸'), h('span', { class: 'lb-name' }, g), h('span', { class: 'lb-count' }, String(list.length)));
+        return gOpen ? h('div', {}, gh, h('div', { class: 'lb-kids' }, ...list.map(([id, x]) => this.itemRow(lib, kind, id, x)))) : gh;
+      })));
+    }
     return h('div', {}, head, h('div', { class: 'lb-kids' },
       ...shown.slice(0, max).map(([id, x]) => (kind === 'part' ? this.partRow(lib, id, x) : this.itemRow(lib, kind, id, x))),
       shown.length > max ? h('div', { class: 'lb-empty' }, `${shown.length - max} more: search to find them.`) : null,

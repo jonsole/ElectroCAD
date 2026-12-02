@@ -22,11 +22,17 @@ export const MATERIALS = [
   ['ceramic', 'Ceramic', '#cfc7b5'],
   ['led-clear', 'Clear LED', '#e8f4ff'],
   ['led', 'Coloured LED', '#ff3030'],
+  ['aluminium', 'Aluminium', '#b9bec6'],
+  ['tantalum', 'Tantalum orange', '#c98a2b'],
+  ['glass', 'Glass', '#9fc7a8'],
+  ['plastic-white', 'White plastic', '#ecebe6'],
+  ['plastic-green', 'Green plastic', '#2f8a4c'],
+  ['plastic-blue', 'Blue plastic', '#2b62b8'],
 ];
 /** The colour a shape is drawn in. */
 export const materialColor = (material, color) => (material === 'led' && color ? color : (MATERIALS.find((m) => m[0] === material) || MATERIALS[0])[2]);
 /** Materials that are see-through. */
-export const isClear = (material) => material === 'led-clear' || material === 'led';
+export const isClear = (material) => material === 'led-clear' || material === 'led' || material === 'glass';
 
 let next = 1;
 const sid = (p = 's') => `${p}${Date.now().toString(36)}${(next++).toString(36)}`;
@@ -34,6 +40,7 @@ const r6 = (v) => Math.round(v);
 
 // ---------------------------------------------------------------- the Footprint's geometry
 
+const SMALL = 0.05 * MM;
 const padsOf = (fp) => (fp?.pads || []).filter((p) => p.number !== '' && p.at);
 const isSmd = (p) => !p.drill;
 
@@ -61,14 +68,16 @@ const padExt = (p) => (Math.round((p.rot || 0) / 90) % 2 ? [p.size[1], p.size[0]
 
 /**
  * The fab layer's box, when it is the body: an outline round the whole package, leads and all
- * (Eagle's tDocu often is), has edge pads inside it, so it isn't. A pad in the middle (a thermal
- * pad) doesn't count.
+ * (Eagle's tDocu often is), has SMD edge pads wholly inside it, so it isn't. (A QFN's pads reach
+ * out past its body; a pad in the middle, a thermal pad, doesn't count; through-hole pads sit
+ * under their bodies.)
  */
 export function fabBody(fp) {
   const fab = layerBox(fp, 'F.Fab');
   if (!fab || !(fab.x1 > fab.x0 && fab.y1 > fab.y0)) return null;
   const hx = (fab.x1 - fab.x0) / 2, hy = (fab.y1 - fab.y0) / 2, cx = (fab.x0 + fab.x1) / 2, cy = (fab.y0 + fab.y1) / 2;
-  const edgePadInside = padsOf(fp).some((p) => Math.abs(p.at[0] - cx) < hx && Math.abs(p.at[1] - cy) < hy && (Math.abs(p.at[0] - cx) > hx * 0.5 || Math.abs(p.at[1] - cy) > hy * 0.5));
+  const wholly = (p) => { const [w, h] = padExt(p); return Math.abs(p.at[0] - cx) + w / 2 <= hx + SMALL && Math.abs(p.at[1] - cy) + h / 2 <= hy + SMALL; };
+  const edgePadInside = padsOf(fp).filter(isSmd).some((p) => wholly(p) && (Math.abs(p.at[0] - cx) > hx * 0.5 || Math.abs(p.at[1] - cy) > hy * 0.5));
   return edgePadInside ? null : fab;
 }
 
@@ -125,8 +134,22 @@ export function padRows(fp) {
 /** Families a Footprint's name suggests (KiCad-style names), or []. */
 function nameHints(name = '') {
   const n = String(name);
-  if (/^LED_D?(5|5\.0)mm|LED_D5/i.test(n)) return ['led5'];
+  if (/^LED_D\d/i.test(n)) return ['led5'];
   if (/PinHeader|PinSocket|Header/i.test(n)) return ['header'];
+  if (/^JST_|Molex_KK/i.test(n)) return ['shroud'];
+  if (/TerminalBlock/i.test(n)) return ['terminal'];
+  if (/Crystal|HC-?49/i.test(n)) return ['crystal'];
+  if (/^SW_PUSH|^SW_Push|Tactile/i.test(n)) return ['switch'];
+  if (/^TO-92/i.test(n)) return ['to92'];
+  if (/^TO-220/i.test(n)) return ['to220'];
+  if (/^CP_Elec_/i.test(n)) return ['elec'];
+  if (/^CP_EIA-|Tantal/i.test(n)) return ['chip'];
+  if (/^D_SOD-/i.test(n)) return ['sod'];
+  if (/^D_SM[ABC]\b|DO-214/i.test(n)) return ['do214'];
+  if (/MELF/i.test(n)) return ['melf'];
+  if (/SOT-89|TO-252|TO-263|DPAK/i.test(n)) return ['sot223'];
+  if (/SOT-353|SOT-363|SC-70-[56]/i.test(n)) return ['sot23-5'];
+  if (/SOT-323|SC-70/i.test(n)) return ['sot23'];
   if (/QFN|DFN/i.test(n)) return ['qfn'];
   if (/QFP|TQFP|LQFP|PQFP/i.test(n)) return ['qfp'];
   if (/SOT-223/i.test(n)) return ['sot223'];
@@ -139,11 +162,13 @@ function nameHints(name = '') {
   if (/^(R|C|L|LED|D)_\d{4}/.test(n)) return ['chip'];
   return [];
 }
-const chipPart = (name = '') => (/^R_/.test(name) ? 'resistor' : /^LED_/.test(name) ? 'led' : /^L_/.test(name) ? 'inductor' : /^D_/.test(name) ? 'diode' : 'capacitor');
+const chipPart = (name = '') => (/^CP_EIA-|Tantal/i.test(name) ? 'tantalum' : /^R_/.test(name) ? 'resistor' : /^LED_/.test(name) ? 'led' : /^L_/.test(name) ? 'inductor' : /^D_/.test(name) ? 'diode' : 'capacitor');
+/** A package's body height (mm) its name implies, or null. */
+const NAME_HEIGHT = [[/TO-263/, 4.4], [/TO-252/, 2.3], [/SOT-89/, 1.5], [/SOT-323|SOT-353|SOT-363|SC-70/, 0.9], [/MSOP/, 0.85], [/TSSOP/, 1.0], [/SSOP/, 1.75], [/SOIC-\d+W/, 2.35], [/SOD-523/, 0.6], [/SOD-323/, 0.9], [/SOD-123/, 1.1], [/SOT-23-6/, 1.0]];
+const nameHeight = (name = '') => NAME_HEIGHT.find(([re]) => re.test(name))?.[1] ?? null;
 /** A size the name states, e.g. "D" in "…_D5.0mm_…": mm as nm, or null. */
 const nameSize = (name = '', key) => { const m = new RegExp(`_${key}(\\d+(?:\\.\\d+)?)mm`).exec(name); return m ? Number(m[1]) * MM : null; };
 
-const SMALL = 0.05 * MM;
 
 /** The families that fit the Footprint's pads, best first (any family can still be picked). */
 export function fitFamilies(fp) {
@@ -198,15 +223,15 @@ const angleOf = (ux, uy) => (Math.atan2(-uy, ux) * 180) / Math.PI; // in the mes
 
 const nmField = (key, label, extra = {}) => ({ key, label, kind: 'nm', ...extra });
 const choice = (key, label, choices) => ({ key, label, kind: 'choice', choices });
-const BODY_MATERIALS = MATERIALS.filter(([id]) => !['tin', 'gold', 'copper'].includes(id)).map(([id, l]) => [id, l]);
+const BODY_MATERIALS = MATERIALS.filter(([id]) => !['tin', 'gold', 'copper', 'aluminium'].includes(id)).map(([id, l]) => [id, l]);
 
-function gullwing(id, name, { height, standoff, dot = true }) {
+function gullwing(id, name, { height: h0, standoff, dot = true, band = false }) {
   return {
     id, name,
     fields: [nmField('length', 'Body length (x)'), nmField('width', 'Body width (y)'), nmField('height', 'Body height'), nmField('standoff', 'Standoff'), nmField('leadThick', 'Lead thickness'), choice('body', 'Body', BODY_MATERIALS)],
     defaults(fp) {
       // the body between the rows of pads (they reach under it a little), and past the row's ends
-      const r = padRows(fp), fab = fabBody(fp);
+      const r = padRows(fp), fab = fabBody(fp), height = nameHeight(fp?.name) ?? h0;
       if (fab) return { length: r6(fab.x1 - fab.x0), width: r6(fab.y1 - fab.y0), height: r6(height * MM), standoff: r6(standoff * MM), leadThick: r6(0.15 * MM), body: 'plastic-black' };
       const across = r ? Math.max(0.6 * MM, r.across - 0.54 * r.padLen) : 2 * MM, along = r ? r.span + Math.max(1.0 * MM, r.pitch * 0.8) : 2 * MM;
       const [length, width] = !r || r.axis === 'x' ? [across, along] : [along, across];
@@ -234,20 +259,30 @@ function gullwing(id, name, { height, standoff, dot = true }) {
         const dx = Math.max(x0 + 0.6 * MM, Math.min(x1 - 0.6 * MM, p1.at[0])), dy = Math.max(y0 + 0.6 * MM, Math.min(y1 - 0.6 * MM, p1.at[1]));
         out.push({ id: 'pin1', name: 'Pin 1 mark', kind: 'cylinder', material: 'plastic-grey', at: [r6(dx), r6(dy), r6(p.standoff + p.height)], r: r6(Math.min(0.3 * MM, p.width * 0.08)), h: r6(0.02 * MM), axis: 'z' });
       }
+      if (band && p1) {
+        // a diode's cathode (pin 1) band, across the body at that end
+        const alongX = p.length >= p.width, sgn = (alongX ? p1.at[0] - cx : p1.at[1] - cy) < 0 ? -1 : 1, L = alongX ? p.length : p.width, t = L * 0.15;
+        const off = sgn * (L / 2 - t * 1.2);
+        out.push({ id: 'band', name: 'Cathode band', kind: 'box', material: 'plastic-grey', at: alongX ? [r6(cx + off), r6(cy), r6(p.standoff + p.height)] : [r6(cx), r6(cy + off), r6(p.standoff + p.height)], size: alongX ? [r6(t), r6(p.width), r6(0.02 * MM)] : [r6(p.length), r6(t), r6(0.02 * MM)] });
+      }
       return out;
     },
   };
 }
 
-const LEAD_D = 0.6 * MM;
-function leadsDown(fp, zFrom, d = LEAD_D, mat = 'tin', fromOf = null) {
-  return padsOf(fp).filter((p) => !isSmd(p)).map((pad) => ({ id: `lead${pad.number}`, name: `Lead ${pad.number}`, kind: 'lead', material: mat, pad: pad.number, from: fromOf ? fromOf(pad) : [pad.at[0], pad.at[1], r6(zFrom)], style: 'straight', w: r6(d), t: r6(d) }));
+const LEAD_D = 0.5 * MM;
+/** Round leads (or flat ones, `section` 'flat', w × t) straight down from the body into each through-hole pad. */
+function leadsDown(fp, zFrom, d = LEAD_D, mat = 'tin', fromOf = null, { section = 'round', t = d } = {}) {
+  return padsOf(fp).filter((p) => !isSmd(p)).map((pad, i) => ({ id: `lead${pad.number}_${i}`, name: `Lead ${pad.number}`, kind: 'lead', material: mat, pad: pad.number, from: fromOf ? fromOf(pad) : [pad.at[0], pad.at[1], r6(zFrom)], style: 'straight', section, w: r6(d), t: r6(section === 'round' ? d : t) }));
 }
+const tinPad = (pad, k = 0.9, h = 0.05 * MM) => ({ id: `pad${pad.number}_${pad.at.join('_')}`, name: `Pad ${pad.number}`, kind: 'box', material: 'tin', at: [pad.at[0], pad.at[1], 0], size: [r6(padExt(pad)[0] * k), r6(padExt(pad)[1] * k), r6(h)] });
+/** The body's box: the fab outline, else the courtyard less a margin, else the pads (nm). */
+const bodyOf = (fp) => { const b = bodyBox(fp); return { ...b, cx: (b.x0 + b.x1) / 2, cy: (b.y0 + b.y1) / 2, w: b.x1 - b.x0, h: b.y1 - b.y0 }; };
 
 export const GENERATORS3D = {
   chip: {
-    id: 'chip', name: 'Chip (0402–1206: R, C, L, LED, diode)',
-    fields: [choice('part', 'Part', [['resistor', 'Resistor'], ['capacitor', 'Capacitor'], ['inductor', 'Inductor'], ['led', 'LED'], ['diode', 'Diode']]), nmField('length', 'Length'), nmField('width', 'Width'), nmField('height', 'Height'), nmField('cap', 'End cap'), { key: 'color', label: 'LED colour', kind: 'color' }],
+    id: 'chip', name: 'Chip (R, C, L, LED, diode, tantalum)',
+    fields: [choice('part', 'Part', [['resistor', 'Resistor'], ['capacitor', 'Capacitor'], ['inductor', 'Inductor'], ['led', 'LED'], ['diode', 'Diode'], ['tantalum', 'Tantalum capacitor']]), nmField('length', 'Length'), nmField('width', 'Width'), nmField('height', 'Height'), nmField('cap', 'End cap'), { key: 'color', label: 'LED colour', kind: 'color' }],
     defaults(fp) {
       // from the pads: the body spans their centres and a little more, and is a bit narrower than them
       const a = axisOf(fp), along = Math.abs(a.ux) >= Math.abs(a.uy) ? 0 : 1;
@@ -255,13 +290,28 @@ export const GENERATORS3D = {
       const length = fab ? (along ? fab.y1 - fab.y0 : fab.x1 - fab.x0) : a.d + a.a.size[along] * 0.1;
       const width = fab ? (along ? fab.x1 - fab.x0 : fab.y1 - fab.y0) : a.a.size[1 - along] * 0.85;
       const part = chipPart(fp?.name);
-      const thick = { resistor: 0.55, capacitor: 0.9, inductor: 0.9, led: 0.8, diode: 0.7 }[part];
-      return { part, length: r6(length), width: r6(width), height: r6(width * thick), cap: r6(length * 0.2), color: '#ff3030' };
+      const thick = { resistor: 0.55, capacitor: 0.9, inductor: 0.9, led: 0.8, diode: 0.7, tantalum: 0.9 }[part];
+      // a tantalum's height is in its EIA name (3216-18: 1.8 mm)
+      const eia = /EIA-\d{4}-(\d{2})/.exec(fp?.name || '');
+      const height = eia ? (Number(eia[1]) / 10) * MM : Math.min(width * thick, 2.5 * MM);
+      return { part, length: r6(length), width: r6(width), height: r6(height), cap: r6(length * (part === 'tantalum' ? 0.1 : 0.2)), color: '#ff3030' };
     },
     shapes(fp, p) {
       const a = axisOf(fp), rot = [0, 0, angleOf(a.ux, a.uy)];
-      const body = p.part === 'resistor' ? 'plastic-black' : p.part === 'capacitor' ? 'plastic-beige' : p.part === 'inductor' ? 'plastic-grey' : p.part === 'led' ? 'led' : 'plastic-black';
+      const body = p.part === 'resistor' ? 'plastic-black' : p.part === 'capacitor' ? 'plastic-beige' : p.part === 'inductor' ? 'plastic-grey' : p.part === 'led' ? 'led' : p.part === 'tantalum' ? 'tantalum' : 'plastic-black';
       const at = (s) => [r6(a.mid[0] + a.ux * s), r6(a.mid[1] + a.uy * s), 0];
+      if (p.part === 'tantalum') {
+        // a moulded body, its terminals folding down its ends onto the pads, a band at the + end (pad 1)
+        const t = r6(0.12 * MM);
+        return [
+          { id: 'body', name: 'Body', kind: 'box', material: body, at: [...at(0).slice(0, 2), r6(0.05 * MM)], size: [r6(p.length - 2 * t), p.width, r6(p.height - 0.05 * MM)], rot },
+          { id: 'cap1', name: 'Terminal 1', kind: 'box', material: 'tin', at: at(-(p.length - t) / 2), size: [t, r6(p.width * 0.6), r6(p.height * 0.5)], rot },
+          { id: 'cap2', name: 'Terminal 2', kind: 'box', material: 'tin', at: at((p.length - t) / 2), size: [t, r6(p.width * 0.6), r6(p.height * 0.5)], rot },
+          { id: 'foot1', name: 'Foot 1', kind: 'box', material: 'tin', at: at(-(p.length / 2 - p.cap)), size: [r6(p.cap * 2), r6(p.width * 0.6), r6(0.06 * MM)], rot },
+          { id: 'foot2', name: 'Foot 2', kind: 'box', material: 'tin', at: at(p.length / 2 - p.cap), size: [r6(p.cap * 2), r6(p.width * 0.6), r6(0.06 * MM)], rot },
+          { id: 'band', name: 'Plus band', kind: 'box', material: 'plastic-beige', at: [...at(-(p.length / 2 - t - p.length * 0.1)).slice(0, 2), r6(p.height)], size: [r6(p.length * 0.15), p.width, r6(0.01 * MM)], rot },
+        ];
+      }
       const out = [
         { id: 'body', name: 'Body', kind: 'box', material: body, ...(p.part === 'led' ? { color: p.color || '#ff3030' } : {}), at: at(0), size: [r6(p.length - 2 * p.cap), p.width, p.height], rot },
         { id: 'cap1', name: 'End cap 1', kind: 'box', material: 'tin', at: at(-(p.length - p.cap) / 2), size: [p.cap, p.width, p.height], rot },
@@ -272,6 +322,7 @@ export const GENERATORS3D = {
     },
   },
   soic: gullwing('soic', 'SOIC / SOP / TSSOP', { height: 1.5, standoff: 0.1 }),
+  sod: gullwing('sod', 'SOD (SOD-123, -323, -523)', { height: 1.1, standoff: 0.05, dot: false, band: true }),
   qfp: (() => {
     const g = gullwing('qfp', 'QFP / TQFP / LQFP', { height: 1.0, standoff: 0.1 });
     return {
@@ -322,7 +373,7 @@ export const GENERATORS3D = {
       const out = [{ id: 'body', name: 'Body', kind: 'box', material: 'plastic-black', at: [cx, cy, p.standoff], size: [p.length, p.width, p.height] }];
       const zl = p.standoff + p.height * 0.3;
       const ax = !r || r.axis === 'y';
-      out.push(...leadsDown(fp, zl, 0.5 * MM, 'tin', (pad) => (ax ? [pad.at[0], r6(pad.at[1] < cy ? cy - p.width / 2 : cy + p.width / 2), r6(zl)] : [r6(pad.at[0] < cx ? cx - p.length / 2 : cx + p.length / 2), pad.at[1], r6(zl)])));
+      out.push(...leadsDown(fp, zl, 0.5 * MM, 'tin', (pad) => (ax ? [pad.at[0], r6(pad.at[1] < cy ? cy - p.width / 2 : cy + p.width / 2), r6(zl)] : [r6(pad.at[0] < cx ? cx - p.length / 2 : cx + p.length / 2), pad.at[1], r6(zl)]), { section: 'flat', t: 0.25 * MM }));
       out.push({ id: 'notch', name: 'Notch', kind: 'cylinder', material: 'plastic-grey', at: [r6(cx - p.length / 2 + 0.8 * MM), cy, r6(p.standoff + p.height)], r: r6(0.5 * MM), h: r6(0.02 * MM), axis: 'z' });
       return out;
     },
@@ -346,19 +397,26 @@ export const GENERATORS3D = {
     id: 'axial', name: 'Axial (resistor, diode)',
     fields: [nmField('length', 'Body length'), nmField('diameter', 'Body diameter'), nmField('lead', 'Lead diameter'), choice('body', 'Body', BODY_MATERIALS)],
     defaults(fp) {
-      const a = axisOf(fp), n = fp?.name || '';
-      const length = nameSize(n, 'L') || Math.min(6.3 * MM, a.d * 0.6), diameter = nameSize(n, 'D') || 2.5 * MM;
-      return { length: r6(length), diameter: r6(diameter), lead: r6(/DO-41/.test(n) ? 0.8 * MM : 0.6 * MM), body: /^D_/.test(n) ? 'plastic-black' : 'plastic-beige' };
+      const a = axisOf(fp), n = fp?.name || '', fab = layerBox(fp, 'F.Fab');
+      const fl = fab ? Math.max(fab.x1 - fab.x0, fab.y1 - fab.y0) : 0, fd = fab ? Math.min(fab.x1 - fab.x0, fab.y1 - fab.y0) : 0;
+      const length = nameSize(n, 'L') || fl || Math.min(6.3 * MM, a.d * 0.6), diameter = nameSize(n, 'D') || fd || 2.5 * MM;
+      return { length: r6(length), diameter: r6(diameter), lead: r6(/DO-41|DIN0411|DO-201/.test(n) ? 0.8 * MM : 0.5 * MM), body: /DO-35/.test(n) ? 'glass' : /^D_/.test(n) ? 'plastic-black' : 'plastic-beige' };
     },
     shapes(fp, p) {
-      const a = axisOf(fp), zc = r6(p.diameter / 2 + 0.3 * MM);
-      const start = [r6(a.mid[0] - a.ux * p.length / 2), r6(a.mid[1] - a.uy * p.length / 2)];
-      const end = [r6(a.mid[0] + a.ux * p.length / 2), r6(a.mid[1] + a.uy * p.length / 2)];
-      return [
-        { id: 'body', name: 'Body', kind: 'cylinder', material: p.body, at: [start[0], start[1], zc], r: r6(p.diameter / 2), h: p.length, axis: 'x', rot: [0, 0, angleOf(a.ux, a.uy)] },
-        { id: 'lead1', name: `Lead ${a.a.number}`, kind: 'lead', material: 'tin', pad: a.a.number, from: [start[0], start[1], zc], style: 'straight', w: p.lead, t: p.lead },
-        { id: 'lead2', name: `Lead ${a.b.number}`, kind: 'lead', material: 'tin', pad: a.b.number, from: [end[0], end[1], zc], style: 'straight', w: p.lead, t: p.lead },
+      const a = axisOf(fp), zc = r6(p.diameter / 2 + 0.3 * MM), rot = [0, 0, angleOf(a.ux, a.uy)];
+      const along = (k) => [r6(a.mid[0] + a.ux * k), r6(a.mid[1] + a.uy * k)];
+      const start = along(-p.length / 2), end = along(p.length / 2);
+      const out = [
+        { id: 'body', name: 'Body', kind: 'cylinder', material: p.body, at: [start[0], start[1], zc], r: r6(p.diameter / 2), h: p.length, axis: 'x', rot },
+        { id: 'lead1', name: `Lead ${a.a.number}`, kind: 'lead', material: 'tin', pad: a.a.number, from: [start[0], start[1], zc], style: 'straight', section: 'round', w: p.lead, t: p.lead },
+        { id: 'lead2', name: `Lead ${a.b.number}`, kind: 'lead', material: 'tin', pad: a.b.number, from: [end[0], end[1], zc], style: 'straight', section: 'round', w: p.lead, t: p.lead },
       ];
+      // a diode's cathode band, at pad 1's end
+      if (/^D_/.test(fp?.name || '') || p.body === 'glass') {
+        const b = along(-p.length / 2 + p.length * 0.1);
+        out.push({ id: 'band', name: 'Cathode band', kind: 'cylinder', material: p.body === 'glass' ? 'plastic-black' : 'plastic-grey', at: [b[0], b[1], zc], r: r6(p.diameter / 2 * 1.03), h: r6(p.length * 0.12), axis: 'x', rot });
+      }
+      return out;
     },
   },
   radial: {
@@ -382,23 +440,188 @@ export const GENERATORS3D = {
     },
   },
   led5: {
-    id: 'led5', name: 'LED, 5 mm',
-    fields: [{ key: 'color', label: 'Colour', kind: 'color' }, nmField('height', 'Height (to the top of the dome)'), nmField('standoff', 'Standoff')],
-    defaults() { return { color: '#ff3030', height: r6(8.6 * MM), standoff: r6(1 * MM) }; },
+    id: 'led5', name: 'LED, round (3 mm, 5 mm)',
+    fields: [{ key: 'color', label: 'Colour', kind: 'color' }, nmField('diameter', 'Diameter'), nmField('height', 'Height (to the top of the dome)'), nmField('standoff', 'Standoff')],
+    defaults(fp) {
+      const d = nameSize(fp?.name, 'D') || 5 * MM;
+      return { color: '#ff3030', diameter: r6(d), height: r6(d * 1.72), standoff: r6(1 * MM) };
+    },
     shapes(fp, p) {
-      const a = axisOf(fp), c = [r6(a.mid[0]), r6(a.mid[1])], z = p.standoff;
-      const dome = 2.5 * MM, wall = Math.max(MM, p.height - dome - 1 * MM);
+      const a = axisOf(fp), c = [r6(a.mid[0]), r6(a.mid[1])], z = p.standoff, rad = (p.diameter || 5 * MM) / 2;
+      const dome = rad, rim = Math.min(MM, rad * 0.4), wall = Math.max(rim, p.height - dome - rim);
       const out = [
-        { id: 'flange', name: 'Flange', kind: 'cylinder', material: 'led', color: p.color, at: [c[0], c[1], z], r: r6(2.9 * MM), h: r6(1 * MM), axis: 'z' },
-        { id: 'body', name: 'Body', kind: 'cylinder', material: 'led', color: p.color, at: [c[0], c[1], r6(z + MM)], r: r6(2.5 * MM), h: r6(wall), axis: 'z' },
+        { id: 'flange', name: 'Flange', kind: 'cylinder', material: 'led', color: p.color, at: [c[0], c[1], z], r: r6(rad + 0.4 * MM), h: r6(rim), axis: 'z' },
+        { id: 'body', name: 'Body', kind: 'cylinder', material: 'led', color: p.color, at: [c[0], c[1], r6(z + rim)], r: r6(rad), h: r6(wall), axis: 'z' },
       ];
       // the dome, as rings rising to the top
       const steps = 5;
       for (let i = 0; i < steps; i++) {
         const t0 = i / steps, t1 = (i + 1) / steps;
-        out.push({ id: `dome${i}`, name: `Dome ${i + 1}`, kind: 'cylinder', material: 'led', color: p.color, at: [c[0], c[1], r6(z + MM + wall + dome * Math.sin((t0 * Math.PI) / 2))], r: r6(2.5 * MM * Math.cos((t1 * Math.PI) / 2) + 0.05 * MM), h: r6(dome * (Math.sin((t1 * Math.PI) / 2) - Math.sin((t0 * Math.PI) / 2))), axis: 'z' });
+        out.push({ id: `dome${i}`, name: `Dome ${i + 1}`, kind: 'cylinder', material: 'led', color: p.color, at: [c[0], c[1], r6(z + rim + wall + dome * Math.sin((t0 * Math.PI) / 2))], r: r6(rad * Math.cos((t1 * Math.PI) / 2) + 0.05 * MM), h: r6(dome * (Math.sin((t1 * Math.PI) / 2) - Math.sin((t0 * Math.PI) / 2))), axis: 'z' });
       }
-      out.push(...leadsDown(fp, z));
+      out.push(...leadsDown(fp, z, 0.45 * MM));
+      return out;
+    },
+  },
+  do214: {
+    id: 'do214', name: 'SMA / SMB / SMC (DO-214)',
+    fields: [nmField('length', 'Body length'), nmField('width', 'Body width'), nmField('height', 'Body height'), choice('body', 'Body', BODY_MATERIALS)],
+    defaults(fp) {
+      const b = bodyOf(fp), n = fp?.name || '';
+      return { length: r6(Math.max(b.w, b.h)), width: r6(Math.min(b.w, b.h)), height: r6((/SMA/.test(n) ? 2.1 : 2.3) * MM), body: 'plastic-black' };
+    },
+    shapes(fp, p) {
+      // a moulded body; each terminal comes out of an end, down it, and folds under onto its pad
+      const a = axisOf(fp), rot = [0, 0, angleOf(a.ux, a.uy)], t = r6(0.15 * MM);
+      const at = (k, z = 0) => [r6(a.mid[0] + a.ux * k), r6(a.mid[1] + a.uy * k), r6(z)];
+      const w = r6(Math.min(p.width * 0.55, Math.min(...padsOf(fp).map((q) => Math.min(...padExt(q)))) * 0.9));
+      const out = [{ id: 'body', name: 'Body', kind: 'box', material: p.body, at: at(0, 0.1 * MM), size: [p.length, p.width, r6(p.height - 0.1 * MM)], rot }];
+      for (const [i, sg] of [[1, -1], [2, 1]]) {
+        out.push({ id: `end${i}`, name: `Terminal ${i}`, kind: 'box', material: 'tin', at: at(sg * (p.length / 2 + t / 2)), size: [t, w, r6(p.height * 0.45)], rot });
+        out.push({ id: `foot${i}`, name: `Foot ${i}`, kind: 'box', material: 'tin', at: at(sg * (p.length / 2 - 0.4 * MM)), size: [r6(1.1 * MM), w, t], rot });
+      }
+      out.push({ id: 'band', name: 'Cathode band', kind: 'box', material: 'plastic-grey', at: at(-(p.length / 2 - p.length * 0.12), p.height), size: [r6(p.length * 0.1), p.width, r6(0.02 * MM)], rot });
+      return out;
+    },
+  },
+  melf: {
+    id: 'melf', name: 'MELF (MiniMELF, MELF)',
+    fields: [nmField('length', 'Length'), nmField('diameter', 'Diameter'), choice('body', 'Body', BODY_MATERIALS)],
+    defaults(fp) { const b = bodyOf(fp); return { length: r6(Math.max(b.w, b.h)), diameter: r6(Math.min(b.w, b.h)), body: 'glass' }; },
+    shapes(fp, p) {
+      // a glass cylinder lying on the board, metal caps on its ends, a band at the cathode (pad 1)
+      const a = axisOf(fp), rot = [0, 0, angleOf(a.ux, a.uy)], rad = p.diameter / 2, zc = r6(rad), cap = r6(p.length * 0.13);
+      const at = (k) => [r6(a.mid[0] + a.ux * k), r6(a.mid[1] + a.uy * k), zc];
+      return [
+        { id: 'body', name: 'Body', kind: 'cylinder', material: p.body, at: at(-p.length / 2 + cap), r: r6(rad * 0.97), h: r6(p.length - 2 * cap), axis: 'x', rot },
+        { id: 'cap1', name: 'End cap 1', kind: 'cylinder', material: 'tin', at: at(-p.length / 2), r: r6(rad), h: cap, axis: 'x', rot },
+        { id: 'cap2', name: 'End cap 2', kind: 'cylinder', material: 'tin', at: at(p.length / 2 - cap), r: r6(rad), h: cap, axis: 'x', rot },
+        { id: 'band', name: 'Cathode band', kind: 'cylinder', material: 'plastic-black', at: at(-p.length / 2 + cap + p.length * 0.05), r: r6(rad * 0.99), h: r6(p.length * 0.1), axis: 'x', rot },
+      ];
+    },
+  },
+  elec: {
+    id: 'elec', name: 'Electrolytic, SMD (can on a base)',
+    fields: [nmField('diameter', 'Can diameter'), nmField('height', 'Height'), choice('body', 'Can', [['aluminium', 'Aluminium'], ...BODY_MATERIALS])],
+    defaults(fp) {
+      const m = /CP_Elec_(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)/.exec(fp?.name || ''), b = bodyOf(fp);
+      return { diameter: r6(m ? Number(m[1]) * MM : Math.min(b.w, b.h) - 0.3 * MM), height: r6(m ? Number(m[2]) * MM : 5.4 * MM), body: 'aluminium' };
+    },
+    shapes(fp, p) {
+      const b = bodyOf(fp), base = r6(0.5 * MM), side = r6(p.diameter + 0.3 * MM), cx = r6(b.cx), cy = r6(b.cy);
+      // the minus side (pad 2) is marked on the top
+      const minus = padsOf(fp).find((q) => q.number === '2'), sg = minus && minus.at[0] < cx ? -1 : 1;
+      return [
+        { id: 'base', name: 'Base', kind: 'box', material: 'plastic-black', at: [cx, cy, 0], size: [side, side, base] },
+        { id: 'can', name: 'Can', kind: 'cylinder', material: p.body, at: [cx, cy, base], r: r6(p.diameter / 2), h: r6(p.height - base), axis: 'z' },
+        { id: 'mark', name: 'Minus mark', kind: 'box', material: 'plastic-black', at: [r6(cx + sg * p.diameter * 0.3), cy, r6(p.height)], size: [r6(p.diameter * 0.22), r6(p.diameter * 0.6), r6(0.02 * MM)] },
+        ...padsOf(fp).map((q) => ({ ...tinPad(q, 0.85, 0.1 * MM), size: [r6(padExt(q)[0] * 0.85), r6(Math.min(padExt(q)[1] * 0.6, 0.9 * MM)), r6(0.1 * MM)] })),
+      ];
+    },
+  },
+  to92: {
+    id: 'to92', name: 'TO-92 (transistor)',
+    fields: [nmField('height', 'Body height'), nmField('standoff', 'Standoff'), choice('body', 'Body', BODY_MATERIALS)],
+    defaults() { return { height: r6(4.5 * MM), standoff: r6(3 * MM), body: 'plastic-black' }; },
+    shapes(fp, p) {
+      // a D-shaped body, its flat face to the front (+y), standing on three straight leads
+      const b = bodyOf(fp), rad = b.w / 2, front = b.y1, back = b.y0, cy = back + rad;
+      const half = Math.sqrt(Math.max(0, rad * rad - (front - cy) ** 2));
+      const outline = { start: [r6(b.cx - half), r6(front)], steps: [{ to: [r6(b.cx + half), r6(front)] }, { to: [r6(b.cx - half), r6(front)], mid: [r6(b.cx), r6(back)] }] };
+      return [{ id: 'body', name: 'Body', kind: 'extrude', material: p.body, at: [0, 0, p.standoff], h: p.height, outline }, ...leadsDown(fp, p.standoff, 0.45 * MM)];
+    },
+  },
+  to220: {
+    id: 'to220', name: 'TO-220 (standing up)',
+    fields: [nmField('height', 'Body height'), nmField('tab', 'Tab height'), nmField('standoff', 'Standoff'), choice('body', 'Body', BODY_MATERIALS)],
+    defaults() { return { height: r6(9 * MM), tab: r6(15.5 * MM), standoff: r6(2.5 * MM), body: 'plastic-black' }; },
+    shapes(fp, p) {
+      // the tab at the back (-y), the body in front of it round the leads
+      const b = bodyOf(fp), tabT = r6(1.3 * MM), z = p.standoff;
+      const holeZ = r6(z + p.height + (p.tab - p.height) / 2);
+      return [
+        { id: 'tab', name: 'Tab', kind: 'box', material: 'aluminium', at: [r6(b.cx), r6(b.y0 + tabT / 2), z], size: [r6(b.w), tabT, p.tab] },
+        { id: 'body', name: 'Body', kind: 'box', material: p.body, at: [r6(b.cx), r6((b.y0 + tabT + b.y1) / 2), z], size: [r6(b.w), r6(b.h - tabT), p.height] },
+        { id: 'hole', name: 'Mounting hole', kind: 'cylinder', material: 'plastic-black', at: [r6(b.cx), r6(b.y0 - 0.05 * MM), holeZ], r: r6(1.8 * MM), h: r6(tabT + 0.1 * MM), axis: 'y' },
+        ...leadsDown(fp, z, 0.8 * MM, 'tin', null, { section: 'flat', t: 0.5 * MM }),
+      ];
+    },
+  },
+  crystal: {
+    id: 'crystal', name: 'Crystal (HC-49 can, SMD)',
+    fields: [nmField('height', 'Height'), nmField('standoff', 'Standoff (a can)')],
+    defaults(fp) { const tht = padsOf(fp).some((q) => !isSmd(q)); return { height: r6((tht ? 13.5 : 0.8) * MM), standoff: r6((tht ? 0.5 : 0) * MM) }; },
+    shapes(fp, p) {
+      const b = bodyOf(fp), tht = padsOf(fp).some((q) => !isSmd(q));
+      if (tht) {
+        // a can with round ends, on two leads
+        const rad = Math.min(b.w, b.h) / 2, along = b.w >= b.h, s = (Math.max(b.w, b.h) / 2) - rad;
+        const pt = (u, v) => (along ? [r6(b.cx + u), r6(b.cy + v)] : [r6(b.cx + v), r6(b.cy + u)]);
+        const outline = { start: pt(-s, -rad), steps: [{ to: pt(s, -rad) }, { to: pt(s, rad), mid: pt(s + rad, 0) }, { to: pt(-s, rad) }, { to: pt(-s, -rad), mid: pt(-s - rad, 0) }] };
+        return [{ id: 'can', name: 'Can', kind: 'extrude', material: 'aluminium', at: [0, 0, p.standoff], h: r6(p.height - p.standoff), outline }, ...leadsDown(fp, p.standoff, 0.45 * MM)];
+      }
+      // a ceramic base with a metal lid
+      const base = r6(Math.min(0.3 * MM, p.height * 0.4)), inset = r6(0.2 * MM);
+      return [
+        { id: 'base', name: 'Base', kind: 'box', material: 'ceramic', at: [r6(b.cx), r6(b.cy), 0], size: [r6(b.w), r6(b.h), base] },
+        { id: 'lid', name: 'Lid', kind: 'box', material: 'aluminium', at: [r6(b.cx), r6(b.cy), base], size: [r6(b.w - 2 * inset), r6(b.h - 2 * inset), r6(p.height - base)] },
+        ...padsOf(fp).map((q) => tinPad(q, 0.8, 0.06 * MM)),
+      ];
+    },
+  },
+  switch: {
+    id: 'switch', name: 'Tactile switch',
+    fields: [nmField('height', 'Body height'), nmField('button', 'Button height'), nmField('buttonD', 'Button diameter')],
+    defaults(fp) { const b = bodyOf(fp); return { height: r6(3.4 * MM), button: r6(1.5 * MM), buttonD: r6(Math.min(b.w, b.h) * 0.58) }; },
+    shapes(fp, p) {
+      const b = bodyOf(fp), cx = r6(b.cx), cy = r6(b.cy), lid = r6(0.3 * MM);
+      const out = [
+        { id: 'body', name: 'Body', kind: 'box', material: 'plastic-black', at: [cx, cy, 0], size: [r6(b.w), r6(b.h), r6(p.height - lid)] },
+        { id: 'lid', name: 'Top plate', kind: 'box', material: 'aluminium', at: [cx, cy, r6(p.height - lid)], size: [r6(b.w), r6(b.h), lid] },
+        { id: 'button', name: 'Button', kind: 'cylinder', material: 'plastic-black', at: [cx, cy, p.height], r: r6(p.buttonD / 2), h: p.button, axis: 'z' },
+      ];
+      // legs from the body's sides out to their pads (down through the board, or onto it)
+      padsOf(fp).forEach((q, i) => {
+        const from = [r6(q.at[0] < cx ? b.x0 : b.x1), q.at[1], r6(0.5 * MM)];
+        out.push({ id: `lead${q.number}_${i}`, name: `Leg ${q.number}`, kind: 'lead', material: 'tin', pad: q.number, from, style: isSmd(q) ? 'gullwing' : 'straight', section: 'flat', w: r6(0.7 * MM), t: r6(0.25 * MM) });
+      });
+      return out;
+    },
+  },
+  shroud: {
+    id: 'shroud', name: 'Wire-to-board header (JST)',
+    fields: [nmField('height', 'Height'), nmField('pin', 'Pin width'), choice('body', 'Body', BODY_MATERIALS)],
+    defaults(fp) { const xh = /XH/.test(fp?.name || ''); return { height: r6((xh ? 7.0 : 6.0) * MM), pin: r6((xh ? 0.64 : 0.5) * MM), body: xh ? 'plastic-white' : 'plastic-beige' }; },
+    shapes(fp, p) {
+      // a shroud open at the top: a floor and four walls, the pins standing inside it
+      const b = bodyOf(fp), wall = r6(0.5 * MM), floor = r6(1.0 * MM), cx = r6(b.cx), cy = r6(b.cy);
+      const out = [
+        { id: 'floor', name: 'Floor', kind: 'box', material: p.body, at: [cx, cy, 0], size: [r6(b.w), r6(b.h), floor] },
+        { id: 'back', name: 'Back wall', kind: 'box', material: p.body, at: [cx, r6(b.y0 + wall / 2), 0], size: [r6(b.w), wall, p.height] },
+        { id: 'front', name: 'Front wall', kind: 'box', material: p.body, at: [cx, r6(b.y1 - wall / 2), 0], size: [r6(b.w), wall, p.height] },
+        { id: 'left', name: 'Left wall', kind: 'box', material: p.body, at: [r6(b.x0 + wall / 2), cy, 0], size: [wall, r6(b.h), p.height] },
+        { id: 'right', name: 'Right wall', kind: 'box', material: p.body, at: [r6(b.x1 - wall / 2), cy, 0], size: [wall, r6(b.h), p.height] },
+      ];
+      padsOf(fp).forEach((q, i) => out.push({ id: `pin${q.number}_${i}`, name: `Pin ${q.number}`, kind: 'box', material: 'tin', at: [q.at[0], q.at[1], r6(-BOARD_THICKNESS - 2.5 * MM)], size: [p.pin, p.pin, r6(BOARD_THICKNESS + 2.5 * MM + p.height - 1.5 * MM)] }));
+      return out;
+    },
+  },
+  terminal: {
+    id: 'terminal', name: 'Screw terminal',
+    fields: [nmField('height', 'Height'), choice('body', 'Body', BODY_MATERIALS)],
+    defaults(fp) { const big = /5\.08/.test(fp?.name || ''); return { height: r6((big ? 10 : 8.5) * MM), body: big ? 'plastic-green' : 'plastic-blue' }; },
+    shapes(fp, p) {
+      // a block; each pole has a screw in the top and a wire entry in the front (+y)
+      const b = bodyOf(fp), pads = padsOf(fp);
+      const pitch = pads.length > 1 ? Math.abs(pads[1].at[0] - pads[0].at[0]) : 5 * MM;
+      const out = [{ id: 'body', name: 'Body', kind: 'box', material: p.body, at: [r6(b.cx), r6(b.cy), 0], size: [r6(b.w), r6(b.h), p.height] }];
+      pads.forEach((q, i) => {
+        const sy = r6(b.y0 + b.h * 0.4);
+        out.push({ id: `screw${i}`, name: `Screw ${q.number}`, kind: 'cylinder', material: 'tin', at: [q.at[0], sy, r6(p.height - 0.4 * MM)], r: r6(pitch * 0.3), h: r6(0.45 * MM), axis: 'z' });
+        out.push({ id: `slot${i}`, name: `Slot ${q.number}`, kind: 'box', material: 'plastic-black', at: [q.at[0], sy, r6(p.height + 0.05 * MM)], size: [r6(pitch * 0.5), r6(0.25 * MM), r6(0.02 * MM)] });
+        out.push({ id: `entry${i}`, name: `Wire entry ${q.number}`, kind: 'box', material: 'plastic-black', at: [q.at[0], r6(b.y1 - 0.04 * MM), r6(p.height * 0.25)], size: [r6(pitch * 0.55), r6(0.1 * MM), r6(p.height * 0.3)] });
+      });
+      out.push(...leadsDown(fp, 0, 1.0 * MM));
       return out;
     },
   },
@@ -558,20 +781,73 @@ export function leadPath(fp, s) {
   return [F, at(0.25, F[2]), at(0.5, zFloor / MM), Pz]; // gull-wing
 }
 
-/** A lead along `path`, w wide and t thick: a box per stretch, overlapping at the bends. */
-function sweep(out, path, w, t) {
-  // the way the lead runs over the board (for a stretch straight down: across that)
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+/** The lead's cross-section: 'round' (a wire) or 'flat' (a strip); a straight-down lead is round unless it says. */
+export const leadSection = (s) => s.section || (s.style === 'straight' ? 'round' : 'flat');
+
+/** `path` (mesh frame, mm) with each corner turned into a curve of radius about `r` (Bézier, a few steps). */
+export function filletPath(path, r) {
+  if (path.length < 3 || !(r > 0)) return path;
+  const out = [path[0]];
+  for (let i = 1; i < path.length - 1; i++) {
+    const A = path[i - 1], B = path[i], C = path[i + 1];
+    const ab = sub(B, A), bc = sub(C, B), lab = Math.hypot(...ab), lbc = Math.hypot(...bc);
+    if (lab < 1e-6 || lbc < 1e-6) { out.push(B); continue; }
+    const d1 = mul(ab, 1 / lab), d2 = mul(bc, 1 / lbc);
+    const turn = Math.acos(Math.max(-1, Math.min(1, dot(d1, d2))));
+    if (turn < 1e-3) { out.push(B); continue; }
+    const cut = Math.min(r * Math.tan(turn / 2), lab * 0.45, lbc * 0.45);
+    const p0 = sub(B, mul(d1, cut)), p2 = add(B, mul(d2, cut));
+    const n = Math.max(3, Math.ceil(turn / (Math.PI / 16)));
+    for (let k = 0; k <= n; k++) {
+      const t = k / n;
+      out.push(add(add(mul(p0, (1 - t) ** 2), mul(B, 2 * (1 - t) * t)), mul(p2, t * t)));
+    }
+  }
+  out.push(path[path.length - 1]);
+  return out;
+}
+
+/**
+ * A lead along `path` (mm), as one continuous tube: a round wire `w` across, or a strip `w` wide
+ * and `t` thick, its bends curved. Pushes positions to `out` and their normals to `nrm`.
+ */
+function sweep(out, nrm, path, w, t, round) {
+  // the lead lies in one upright plane: its width (or a wire's side) is across the way it runs
   const all = sub(path[path.length - 1], path[0]);
   const run = Math.hypot(all[0], all[1]) > 1e-6 ? norm([all[0], all[1], 0]) : [1, 0, 0];
-  for (let i = 1; i < path.length; i++) {
-    let a = path[i - 1], b = path[i];
-    const d = norm(sub(b, a));
-    a = sub(a, mul(d, t / 2)); b = add(b, mul(d, t / 2));
-    // its width lies flat, across the way it runs; its thickness is across both
-    const wd = Math.abs(d[2]) > 0.999 ? norm(cross([0, 0, 1], run)) : norm(cross([0, 0, 1], d));
-    const td = norm(cross(d, wd));
-    const c = (p, sw, st) => add(add(p, mul(wd, (sw * w) / 2)), mul(td, (st * t) / 2));
-    cuboid(out, [c(a, -1, -1), c(a, 1, -1), c(b, 1, -1), c(b, -1, -1)], [c(a, -1, 1), c(a, 1, 1), c(b, 1, 1), c(b, -1, 1)]);
+  const across = norm(cross([0, 0, 1], run));
+  const pts = filletPath(path, round ? Math.max(2 * w, 0.5) : Math.max(2 * t, 0.15));
+  const n = pts.length;
+  // the cross-section, as [x (across), y (in the bend's plane), nx, ny] points; a strip's faces kept sharp
+  const prof = round
+    ? Array.from({ length: 13 }, (_, i) => { const a = (2 * Math.PI * (i % 12)) / 12; return [(w / 2) * Math.cos(a), (w / 2) * Math.sin(a), Math.cos(a), Math.sin(a)]; })
+    : [[-1, -1, 0, -1], [1, -1, 0, -1], [1, -1, 1, 0], [1, 1, 1, 0], [1, 1, 0, 1], [-1, 1, 0, 1], [-1, 1, -1, 0], [-1, -1, -1, 0]].map(([a, b, nx, ny]) => [(a * w) / 2, (b * t) / 2, nx, ny]);
+  const pairs = round ? prof.length - 1 : 4;
+  const seg = (i) => norm(sub(pts[Math.min(i + 1, n - 1)], pts[Math.max(i - 1, 0)]));
+  const rings = pts.map((p, i) => {
+    const tg = seg(i), up = norm(cross(tg, across));
+    // keep the section its full size through a sharp corner (a mitre)
+    const din = i > 0 ? norm(sub(p, pts[i - 1])) : tg, k = 1 / Math.max(0.35, dot(tg, din));
+    return prof.map(([x, y, nx, ny]) => ({ at: add(add(p, mul(across, x)), mul(up, y * k)), n: norm(add(mul(across, nx), mul(up, ny))) }));
+  });
+  const v = (q) => { out.push(...q.at); nrm.push(...q.n); };
+  for (let i = 1; i < n; i++) {
+    const A = rings[i - 1], B = rings[i];
+    for (let j = 0; j < pairs; j++) {
+      const a = round ? j : 2 * j, b = round ? j + 1 : 2 * j + 1;
+      v(A[a]); v(A[b]); v(B[b]); v(A[a]); v(B[b]); v(B[a]);
+    }
+  }
+  // the two ends
+  for (const [ring, tg] of [[rings[0], mul(seg(0), -1)], [rings[n - 1], seg(n - 1)]]) {
+    const loop = round ? ring.slice(0, -1) : ring.filter((_, i) => i % 2 === 0);
+    const c = loop.reduce((m, q) => add(m, mul(q.at, 1 / loop.length)), [0, 0, 0]);
+    for (let j = 0; j < loop.length; j++) {
+      const q = loop[j], r = loop[(j + 1) % loop.length];
+      for (const p of [c, q.at, r.at]) { out.push(...p); nrm.push(...tg); }
+    }
   }
 }
 
@@ -602,8 +878,9 @@ export function shapeMesh(fp, s) {
       prism(out, outlinePoly(s.outline), z0, z0 + (s.h || MM) / MM);
     }
   } else if (s.kind === 'lead') {
-    const path = leadPath(fp, s);
-    if (path) sweep(out, path, (s.w || 0.4 * MM) / MM, (s.t || 0.15 * MM) / MM);
+    const path = leadPath(fp, s), normals = [];
+    if (path) sweep(out, normals, path, (s.w || 0.4 * MM) / MM, (s.t || 0.15 * MM) / MM, leadSection(s) === 'round');
+    return { shapeId: s.id, material: s.material, color: materialColor(s.material, s.color), clear: isClear(s.material), positions: out, normals };
   }
   return { shapeId: s.id, material: s.material, color: materialColor(s.material, s.color), clear: isClear(s.material), positions: out };
 }
@@ -620,6 +897,8 @@ export function modelMesh(fp, model) {
   const parts = modelShapes(fp, model).map((s) => shapeMesh(fp, s));
   const f = placeFn(model?.placement);
   if (f) for (const p of parts) for (let i = 0; i < p.positions.length; i += 3) { const v = f([p.positions[i], p.positions[i + 1], p.positions[i + 2]]); p.positions[i] = v[0]; p.positions[i + 1] = v[1]; p.positions[i + 2] = v[2]; }
+  const rot = model?.placement?.rotate;
+  if (f && rot) for (const p of parts) if (p.normals) for (let i = 0; i < p.normals.length; i += 3) { const v = rotate([p.normals[i], p.normals[i + 1], p.normals[i + 2]], [0, 0, 0], rot); p.normals[i] = v[0]; p.normals[i + 1] = v[1]; p.normals[i + 2] = v[2]; }
   return parts;
 }
 
@@ -668,7 +947,7 @@ export function checkModel(fp, model) {
 
 // ---------------------------------------------------------------- the board it sits on (M2)
 
-const METALS = new Set(['tin', 'gold', 'copper']);
+const METALS = new Set(['tin', 'gold', 'copper', 'aluminium']);
 /** Whether a material is drawn as metal. */
 export const isMetal = (material) => METALS.has(material);
 

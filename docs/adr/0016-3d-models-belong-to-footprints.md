@@ -4,7 +4,7 @@ Components get 3D models for the Board's 3D preview (#40) and for designing encl
 
 A Footprint gets an optional `model`, with one of three sources and a placement:
 
-- **Generated:** `{ source: 'generated', generator, params }`, e.g. `soic` with `{ n: 8 }`. The model is rebuilt from the same numbers as the Footprint, so it never goes stale and costs nothing to store. Every built-in Footprint has one: chip parts with end caps, SOIC/DIP/SOT bodies with leads, QFN, pin headers, axial and radial parts, 5 mm LEDs. No third-party models are bundled, as with Footprints (#12).
+- **Generated:** `{ source: 'generated', generator, params }`, e.g. `soic` with `{ n: 8 }`. The model is rebuilt from the same numbers as the Footprint, so it never goes stale and costs nothing to store. Every built-in Footprint has one: chip parts with end caps, SOIC/DIP/SOT bodies with leads, QFP and QFN, pin headers and connectors, axial and radial parts, round LEDs, TO-92/TO-220, crystals and switches (#113). No third-party models are bundled, as with Footprints (#12).
 - **Imported mesh:** `{ source: 'mesh', meshKey }`, where `meshKey` points into a `models` table (in the Project, and in Libraries for user Footprints). Each mesh is stored once, as binary glTF (GLB) in base64, in millimetres, as Footprints are stored once (format version 3). A mesh can come from:
   - **DabbleCAD:** STL, 3MF or GLB, so a model designed in DabbleCAD can go straight onto a Footprint.
   - **Manufacturers and KiCad:** STEP and VRML (`.wrl`). STEP is read by a WebAssembly CAD kernel loaded only when a STEP file is imported. It is tessellated to a mesh on import, so the rest of the app only ever deals with meshes.

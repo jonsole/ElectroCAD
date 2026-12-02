@@ -819,7 +819,7 @@ export const ECAD_SCHEMA = {
             },
             "generator": {
               "type": "string",
-              "description": "A package family in library/models.js: chip, soic, dip, sot23, sot23-5, sot223, qfp, qfn, header, axial, radial, led5."
+              "description": "A package family in library/models.js: chip, soic, dip, sot23, sot23-5, sot223, sod, do214, melf, elec, qfp, qfn, header, shroud, terminal, axial, radial, led5, to92, to220, crystal, switch."
             },
             "params": {
               "type": "object",
@@ -936,7 +936,13 @@ export const ECAD_SCHEMA = {
             "copper",
             "ceramic",
             "led-clear",
-            "led"
+            "led",
+            "aluminium",
+            "tantalum",
+            "glass",
+            "plastic-white",
+            "plastic-green",
+            "plastic-blue"
           ]
         },
         "color": {
@@ -1032,6 +1038,13 @@ export const ECAD_SCHEMA = {
             "straight",
             "flat"
           ]
+        },
+        "section": {
+          "enum": [
+            "round",
+            "flat"
+          ],
+          "description": "lead: its cross-section, a round wire (w across) or a flat strip (w wide, t thick). Left out: round for a straight lead, else flat."
         },
         "w": {
           "type": "number",

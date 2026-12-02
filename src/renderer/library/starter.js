@@ -9,7 +9,7 @@
 import { mm } from '../core/units.js';
 import { upgradeLibrary } from '../core/library.js';
 import { bindLibrary } from '../core/parts.js';
-import { CHIP_ORDER, chip, AXIAL_RESISTOR, AXIAL_INDUCTOR, AXIAL_DIODE, DISC_CAPACITOR, RADIAL_ELECTROLYTIC, LED_5MM, pinHeader, soic, dip, sot23, sot223 } from './footprints.js';
+import { allFootprints, withModel, chip, AXIAL_RESISTOR, AXIAL_INDUCTOR, AXIAL_DIODE, DISC_CAPACITOR, RADIAL_ELECTROLYTIC, LED_5MM, pinHeader, soic, dip, sot23, sot223 } from './footprints.js';
 
 const G = mm(1.27); // one schematic grid step
 const LIB = 'builtin';
@@ -34,7 +34,7 @@ function arcPts(cx, cy, rad, from, to, steps = 12) {
 /** Preferred footprints for a chip part: 0805 first (the default), then the other sizes and a THT one. */
 function chipFootprints(prefix, tht) {
   const fps = { [`${prefix}_0805`]: chip(prefix, '0805') };
-  for (const s of CHIP_ORDER) if (s !== '0805') fps[`${prefix}_${s}`] = chip(prefix, s);
+  for (const s of ['0402', '0603', '1206']) fps[`${prefix}_${s}`] = chip(prefix, s);
   fps[`${prefix}_THT`] = tht;
   return fps;
 }
@@ -322,6 +322,12 @@ export const STARTER_PARTS = [
  * (an op-amp's Units share one) and Footprint variants. Read-only.
  */
 export const BUILTIN_LIBRARY = upgradeLibrary({ format: 'electrocad-library', version: 2, id: LIB, name: 'Built-in', footprints: {}, parts: Object.fromEntries(STARTER_PARTS.map((p) => [p.id, p])) });
+// every generated package (#113): the Library's footprints, beside those its Parts use
+{
+  for (const [id, f] of Object.entries(BUILTIN_LIBRARY.footprints)) BUILTIN_LIBRARY.footprints[id] = withModel(f);
+  const have = new Set(Object.values(BUILTIN_LIBRARY.footprints).map((f) => JSON.stringify(f)));
+  for (const f of allFootprints()) if (!have.has(JSON.stringify(f)) && !BUILTIN_LIBRARY.footprints[f.name]) BUILTIN_LIBRARY.footprints[f.name] = f;
+}
 bindLibrary(BUILTIN_LIBRARY);
 
 /** The built-in Parts in the new shape, in the order above (each bound to BUILTIN_LIBRARY). */

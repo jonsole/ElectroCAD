@@ -6,7 +6,7 @@
 import { h, button, popupMenu } from '../ui/dom.js';
 import { mm } from '../core/units.js';
 import { createViewer3d } from '../view/viewer3d.js';
-import { GENERATORS3D, MATERIALS, fitFamilies, generatedModel, modelShapes, toShapesModel, newShape, modelMesh, meshBounds, placeholderMesh, footprintBoardMesh, checkModel, isMetal } from '../library/models.js';
+import { GENERATORS3D, MATERIALS, fitFamilies, generatedModel, modelShapes, toShapesModel, newShape, modelMesh, meshBounds, placeholderMesh, footprintBoardMesh, checkModel, isMetal, leadSection } from '../library/models.js';
 import { stripLabel, stripSep, stripButton } from '../ui/contextStrip.js';
 
 const fmt = (nm) => String(+((nm || 0) / 1e6).toFixed(4));
@@ -68,7 +68,7 @@ export class FootprintModel {
     if (!d) { v.setParts([]); return; }
     if (this.sel && !modelShapes(d, this.model).some((s) => s.id === this.sel)) this.sel = null;
     const parts = this.model ? modelMesh(d, this.model) : [placeholderMesh(d)];
-    v.setParts([...footprintBoardMesh(d), ...parts.map((p) => ({ key: p.shapeId ? `shape:${p.shapeId}` : null, positions: p.positions, color: p.color, clear: p.clear, metal: isMetal(p.material), opacity: p.shapeId ? undefined : 0.6 }))]);
+    v.setParts([...footprintBoardMesh(d), ...parts.map((p) => ({ key: p.shapeId ? `shape:${p.shapeId}` : null, positions: p.positions, normals: p.normals, color: p.color, clear: p.clear, metal: isMetal(p.material), opacity: p.shapeId ? undefined : 0.6 }))]);
     v.setHighlight(this.sel ? `shape:${this.sel}` : null);
     if (!this._framed) { this._framed = true; v.view('iso'); this.ed._updateStrip(); }
   }
@@ -236,7 +236,8 @@ export class FootprintModel {
       const pads = [...new Set((d.pads || []).map((p) => p.number).filter((n) => n !== ''))];
       rows.push(select('Pad', String(s.pad), pads.map((n) => [n, `Pad ${n}`]), (v) => set('Lead pad', (x) => { x.pad = v; })),
         select('Style', s.style || 'gullwing', [['gullwing', 'Gull-wing'], ['jlead', 'J-lead'], ['straight', 'Straight down (through-hole)'], ['flat', 'Flat']], (v) => set('Lead style', (x) => { x.style = v; })),
-        ...xyz('From ', 'from'), num('Width', fmt(s.w), (v) => set('Lead width', (x) => { x.w = mm(Math.max(0.01, v)); })), num('Thickness', fmt(s.t), (v) => set('Lead thickness', (x) => { x.t = mm(Math.max(0.01, v)); })),
+        select('Section', leadSection(s), [['round', 'Round (a wire)'], ['flat', 'Flat (a strip)']], (v) => set('Lead section', (x) => { x.section = v; })),
+        ...xyz('From ', 'from'), num(leadSection(s) === 'round' ? 'Diameter' : 'Width', fmt(s.w), (v) => set('Lead width', (x) => { x.w = mm(Math.max(0.01, v)); })), num('Thickness', fmt(s.t), (v) => set('Lead thickness', (x) => { x.t = mm(Math.max(0.01, v)); })),
         h('p', { class: 'side-note' }, 'A lead runs from its start on the body to its pad, and follows the pad when it moves.'));
     }
     return rows;
