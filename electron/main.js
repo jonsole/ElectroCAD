@@ -40,7 +40,7 @@ function saveSettings() {
   } catch (err) { console.warn('Could not save settings', err); }
 }
 
-ipcMain.handle('settings:get', () => ({ ...settings, platform: process.platform, version: app.getVersion(), smoke: !!SMOKE }));
+ipcMain.handle('settings:get', () => ({ ...settings, platform: process.platform, version: app.getVersion(), smoke: !!SMOKE, ...(SMOKE && argValue('fake-ai') ? { fakeAi: argValue('fake-ai') } : {}) }));
 ipcMain.handle('settings:set', (_e, patch) => {
   if (!patch || typeof patch !== 'object') return settings;
   const allowed = ['theme', 'units', 'workspace', 'lastProject', 'colorThemes', 'customThemes', 'customFieldStyles', 'schematicDisplay', 'importLog'];

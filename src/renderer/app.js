@@ -23,6 +23,7 @@ import { buildWorkspaces } from './workspaces/index.js';
 import { importEagle, importEagleBoardInto, importEagleSchematicInto, eagleKind, importLog } from './io/eagle/index.js';
 import { runDrc, drcCounts } from './core/drc.js';
 import { later, sep, spacer } from './workspaces/workspace.js';
+import { aiSettingsGroup } from './ai/settings.js';
 
 /** The commit this build was made from (set in vite.config.mjs). */
 const VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.0.0';
@@ -53,6 +54,23 @@ export class App {
     this.setWorkspace(this.settings.workspace && this.workspaces.some((w) => w.id === this.settings.workspace) ? this.settings.workspace : 'schematic');
     this._keys();
     document.getElementById('boot')?.remove();
+    if (this.settings.aiWindow?.open) this.toggleAi(true);
+  }
+
+  /** The AI chat window (#129): made on first use (the provider SDKs load only when a message is sent). */
+  async toggleAi(on) {
+    if (!this.ai) {
+      const { AiWindow } = await import('./ai/window.js');
+      this.ai ||= new AiWindow(this);
+    }
+    if (on === true) { this.ai.sync(); return; }
+    this.ai.toggle();
+  }
+
+  /** Settings, scrolled to its AI section. */
+  async openAiSettings() {
+    await this.settingsDialog();
+    document.querySelector('.modal .set-group[data-sec="ai"]')?.scrollIntoView({ block: 'start' });
   }
 
   _build() {
@@ -79,7 +97,9 @@ export class App {
       this.fileBtn,
       this.importBtn = button({ label: 'Import', icon: 'import', title: 'Import an Eagle schematic and board (KiCad comes with #33)', onClick: () => this.importMenu() }),
       later({ label: 'Export', icon: 'export', title: 'Export to KiCad or Eagle' }, 34),
-      sep(), this.themeBtn,
+      sep(),
+      this.aiBtn = button({ icon: 'sparkle', label: 'AI', title: 'AI chat: ask about your project, or say what to change (Ctrl+I)', cls: 'ai-btn', onClick: () => this.toggleAi() }),
+      this.themeBtn,
       button({ icon: 'help', title: 'Help: shortcuts (?)', onClick: () => this.help() }),
       button({ icon: 'info', title: `About ${APP_NAME}`, onClick: () => this.about() }),
       button({ icon: 'settings', title: 'Settings', onClick: () => this.settingsDialog() }));
@@ -718,6 +738,7 @@ export class App {
       if (mod && /^[1-4]$/.test(e.key)) { this.setWorkspace(order[+e.key - 1]); e.preventDefault(); }
       else if (mod && k === 'z') { e.preventDefault(); if (e.shiftKey) this.redo(); else this.undo(); }
       else if (mod && k === 'y') { e.preventDefault(); this.redo(); }
+      else if (mod && k === 'i' && !e.shiftKey) { e.preventDefault(); this.toggleAi(); }
       else if (mod && !e.shiftKey && this.active?.editor?.onModKey?.(e)) { e.preventDefault(); }
       else if (!mod && !e.altKey && this.active?.editor?.onKey(e)) { e.preventDefault(); }
       else if (mod && k === 's') { e.preventDefault(); if (!e.shiftKey && this.active?.editor?.ownHistory) this.active.editor.onModKey(e); else if (e.shiftKey) this.exportFile(); else this.saveNow(); }
@@ -774,6 +795,6 @@ export class App {
       this._displaySection(),
       colorsSection(this),
       fieldStylesSection(this),
-      h('p', { class: 'side-note' }, 'More settings (units, AI providers, agents) arrive with later tickets.'));
+      aiSettingsGroup(this));
   }
 }
