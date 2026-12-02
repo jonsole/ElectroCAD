@@ -30,21 +30,21 @@ const footprint = (name, pads) => ({ name, pads, graphics: [courtyard(pads)] });
 
 /**
  * A Footprint with its package's body on the fab layer: `body` is [w, h] mm centred on `at` (mm),
- * or { circle: d } round `at`. The courtyard takes in the pads and the body.
+ * or { circle: d } round `at`. The courtyard takes in the pads and the body, `margin` mm out (IPC's 0.25).
  */
-export function withBody(name, pads, body, at = [0, 0], { silk = 'outline' } = {}) {
+export function withBody(name, pads, body, at = [0, 0], { silk = 'outline', margin = 0.25 } = {}) {
   const [cx, cy] = at.map(r);
   if (body.circle) {
     const rad = r(body.circle / 2), box = { x0: cx - rad, y0: cy - rad, x1: cx + rad, y1: cy + rad };
     const ext = extent(pads), roundYard = ext.x0 >= box.x0 && ext.x1 <= box.x1 && ext.y0 >= box.y0 && ext.y1 <= box.y1;
     return { name, pads, graphics: [
-      roundYard ? { type: 'circle', layer: 'F.CrtYd', c: [cx, cy], r: q10(rad + r(0.25)) } : courtyard(pads, 0.25, [box]),
+      roundYard ? { type: 'circle', layer: 'F.CrtYd', c: [cx, cy], r: q10(rad + r(margin)) } : courtyard(pads, margin, [box]),
       { type: 'circle', layer: 'F.Fab', c: [cx, cy], r: rad, width: r(0.1) },
       ...silkCircle(pads, [cx, cy], rad), ...pin1Dot(name, pads, box),
     ] };
   }
   const [w, h] = body.map(r), box = { x0: cx - w / 2, y0: cy - h / 2, x1: cx + w / 2, y1: cy + h / 2 };
-  return { name, pads, graphics: [courtyard(pads, 0.25, [box]), { type: 'rect', layer: 'F.Fab', a: [box.x0, box.y0], b: [box.x1, box.y1], width: r(0.1) },
+  return { name, pads, graphics: [courtyard(pads, margin, [box]), { type: 'rect', layer: 'F.Fab', a: [box.x0, box.y0], b: [box.x1, box.y1], width: r(0.1) },
     ...(silk === 'dip' ? silkDip(pads, box) : [...silkRect(pads, box), ...pin1Dot(name, pads, box)])] };
 }
 

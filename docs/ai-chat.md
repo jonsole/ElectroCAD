@@ -62,6 +62,13 @@ Settings → AI:
   pad a pin goes to, and choose which libraries the project uses. **Library changes are saved with
   the library and aren't undone by Undo this reply**: change or delete the part or footprint in the
   Library tab.
+- **Changing footprints (#148):** the AI can read a footprint whole (get_footprint), change its pads
+  one at a time (move, resize, reshape, turn, change the drill, renumber, add, delete), and set its
+  body outline and courtyard from the datasheet. The silkscreen, pin-1 mark and courtyard are drawn
+  again round them, a generated 3D model follows the body, and parts using the footprint follow a
+  renumbered pad (and say which pin lost its pad). Built-in footprints are copied into your library
+  first. If the footprint is open in the Footprint editor, the change shows there at once and Undo
+  there takes it back. Like other library changes, Undo this reply doesn't.
 - **3D models:** a footprint the AI makes gets a generated 3D model. It can read a footprint's model
   (pads, body outline, the model's size and height, problems such as leads off their pads, and the
   model families that fit) and, from the datasheet's package drawing, change the generator's numbers

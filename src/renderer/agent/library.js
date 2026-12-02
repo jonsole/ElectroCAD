@@ -181,13 +181,14 @@ export const LIBRARY_TOOLS = [
   {
     name: 'create_footprint', kind: 'edit', undoable: false,
     summary: (i) => `Make footprint ${i.name || i.kind}`,
-    description: 'Make a new footprint in one of the user\'s libraries, from the datasheet\'s land pattern: a standard package from a few numbers (kind chip, soic, dip, header, qfn, qfp), or any pads you list (kind pads: each pad\'s number, centre, size and shape; a drill makes it through-hole). It gets a fab body, silk outline, pin-1 mark, courtyard and reference text. Use list_footprints first: most common packages exist. Then give it to a part with create_part or add_part_footprint (by its name).',
+    description: 'Make a new footprint in one of the user\'s libraries, from the datasheet\'s land pattern: a standard package from a few numbers (kind chip, soic, dip, header, qfn, qfp), or any pads you list (kind pads: each pad\'s number, centre, size and shape; a drill makes it through-hole). It gets a fab body, silk outline, pin-1 mark, courtyard and reference text. Use list_footprints first: most common packages exist; to change one that\'s built in, copy it (kind copy) and change the copy with edit_pads and set_footprint_outline. Then give it to a part with create_part or add_part_footprint (by its name).',
     inputSchema: {
       type: 'object', additionalProperties: false, required: ['kind'],
       properties: {
         library: str('One of the user\'s libraries (default: their first; a new name makes one)'),
         name: str('Footprint name, e.g. SOIC-8_3.9x4.9mm_P1.27mm (default: one from the package)'),
-        kind: { type: 'string', enum: ['pads', 'chip', 'soic', 'dip', 'header', 'qfn', 'qfp'] },
+        kind: { type: 'string', enum: ['pads', 'chip', 'soic', 'dip', 'header', 'qfn', 'qfp', 'copy'], description: 'copy: a copy of an existing footprint (from), to change with edit_pads and set_footprint_outline' },
+        from: str('kind copy: the footprint to copy (any library, built-in too)'),
         n: { type: 'integer', minimum: 1, maximum: 256, description: 'soic, dip, qfn, qfp: pin count; header: pins per row' },
         pitch: { type: 'number', exclusiveMinimum: 0, description: 'mm between pad centres along a row' },
         span: { type: 'number', exclusiveMinimum: 0, description: 'soic, dip: mm between the two rows\' pad centres' },
@@ -215,7 +216,12 @@ export const LIBRARY_TOOLS = [
     async run(ctx, i) {
       const need = (...keys) => { const miss = keys.filter((k) => i[k] == null); if (miss.length) throw new ToolError(`A ${i.kind} footprint needs ${miss.join(', ')}.`); };
       let fp;
-      if (i.kind === 'pads') {
+      if (i.kind === 'copy') {
+        need('from', 'name');
+        const { fp: src } = footprintNamed(ctx, i.from);
+        const { id: _id, ...rest } = structuredClone(src); void _id;
+        fp = rest;
+      } else if (i.kind === 'pads') {
         need('pads');
         const seen = new Map();
         const pads = i.pads.map((p) => {
@@ -253,7 +259,7 @@ export const LIBRARY_TOOLS = [
       if (i.name) fp.name = i.name.trim();
       const taken = ctx.libraries().find((l) => Object.values(l.footprints || {}).some((f) => f.name.toLowerCase() === fp.name.toLowerCase()));
       if (taken) throw new ToolError(`${taken.name} already has a footprint ${fp.name}: use it (by that name), or give this one another name.`);
-      fp = withModel(fp); // a 3D model from the package family that fits it (set_footprint_model changes it)
+      if (!fp.model) fp = withModel(fp); // a 3D model from the package family that fits it (set_footprint_model changes it)
       const lib = await writableLib(ctx, i.library);
       const id = addLibraryFootprint(lib, fp);
       await ctx.saveLibrary?.(lib);

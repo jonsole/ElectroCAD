@@ -84,7 +84,7 @@ function report(fp, model) {
  * A footprint to read: by a component's reference (its own, as placed in the project), else by name
  * in the user's libraries, the built-in ones, then the project. { fp, where, lib? }.
  */
-function findFootprint(ctx, { ref, footprint, library }) {
+export function findFootprint(ctx, { ref, footprint, library }) {
   if (ref) {
     const p = ctx.project(), c = compByRef(p, ref), fp = footprintOf(p, c);
     if (!fp) throw new ToolError(`${c.ref} has no footprint.`);
