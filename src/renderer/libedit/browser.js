@@ -76,7 +76,15 @@ export class LibraryBrowser {
     else this.open.add(`grp:${lib.id}:part`);
   }
 
-  toggle(key) { if (this.open.has(key)) this.open.delete(key); else this.open.add(key); this.render(); }
+  /** Fold or unfold `key`, keeping the row clicked where it was on screen (the rest of the list moves round it). */
+  toggle(key) {
+    const find = () => [...this.tree.querySelectorAll('[data-tkey]')].find((el) => el.dataset.tkey === key);
+    const before = find()?.getBoundingClientRect().top;
+    if (this.open.has(key)) this.open.delete(key); else this.open.add(key);
+    this.render();
+    const after = find()?.getBoundingClientRect().top;
+    if (before != null && after != null) this.tree.scrollTop += after - before;
+  }
 
   render() {
     const lt = this.lt, proj = this.app.project;
@@ -91,7 +99,9 @@ export class LibraryBrowser {
       group('In this project', proj ? 'Their parts are in the Schematic\'s part picker.' : null, [
         (() => { const n = proj ? updateCount(this.app) : 0; return n ? h('div', { class: 'lib-updates' }, `${n} part${n === 1 ? '' : 's'} of this project ${n === 1 ? 'has' : 'have'} a newer version`, button({ label: 'Update…', cls: 'btn-outline btn-xs', onClick: () => openUpdates(this.app) })) : null; })(),...inProj.map((l) => this.libRow(l, true, q)), ...missing.map((id) => h('div', { class: 'lb-row lb-missing', title: 'This project uses a Library that isn\'t on this computer: the parts it placed still work' }, icon('library', 14), h('span', { class: 'lb-name' }, `${id} (missing)`), button({ icon: 'minus', title: 'Stop using it', cls: 'btn-ghost btn-xs lb-act', onClick: () => lt.setUse(id, false) }))), inProj.length || missing.length ? null : h('div', { class: 'lb-empty' }, 'None yet: + on a Library below.')]),
       group('Other libraries', null, others.length ? others.map((l) => this.libRow(l, false, q)) : [h('div', { class: 'lb-empty' }, 'None.')]));
-    this.tree.querySelector('.lb-row.on')?.scrollIntoView?.({ block: 'nearest' });
+    // bring the selected item into view when the selection changes (not on every redraw: a fold keeps its place)
+    const sel = `${lt.libId}|${this.app.libMode}|${lt.page?.partId}|${lt.sym?.symId}|${lt.fpe?.fpId}`;
+    if (sel !== this._shownSel) { this._shownSel = sel; this.tree.querySelector('.lb-row.on')?.scrollIntoView?.({ block: 'nearest' }); }
   }
 
   /** A Library and (expanded, or matching a search) its Parts, Symbols and Footprints. */
@@ -103,7 +113,7 @@ export class LibraryBrowser {
     const n = Object.values(lib.parts || {}).filter((p) => !isInline(p)).length;
     const head = h('div', { class: 'lb-row lb-lib' + (current && this.app.libMode === 'part' && !lt.page.partId ? ' on' : '') + (current ? ' current' : ''), role: 'treeitem', 'aria-expanded': String(isOpen), dataset: { library: lib.id },
       onClick: () => { this.open.add(key); lt.openLibrary(lib.id, { overview: true }); } },
-      h('button', { class: 'lb-caret', type: 'button', 'aria-label': isOpen ? 'Collapse' : 'Expand', onClick: (e) => { e.stopPropagation(); this.toggle(key); } }, isOpen ? '▾' : '▸'),
+      h('button', { class: 'lb-caret', type: 'button', 'aria-label': isOpen ? 'Collapse' : 'Expand', dataset: { tkey: key }, onClick: (e) => { e.stopPropagation(); this.toggle(key); } }, isOpen ? '▾' : '▸'),
       icon(ro ? 'library' : 'folder', 15), h('span', { class: 'lb-name' }, lib.name), h('span', { class: 'lb-count' }, String(n)),
       this.app.project ? button({ icon: used ? 'minus' : 'plus', title: used ? `Stop using ${lib.name} in this project (its parts leave the picker)` : `Use ${lib.name} in this project (its parts go into the picker)`, cls: 'btn-ghost btn-xs lb-act', onClick: (e) => { e.stopPropagation(); lt.setUse(lib.id, !used); } }) : null,
       ro ? h('span', { class: 'lb-tag', title: 'Read-only' }, 'built-in') : button({ label: '⋯', title: `${lib.name}: rename, export, delete`, cls: 'btn-ghost btn-xs lb-act', onClick: (e) => { e.stopPropagation(); popupMenu([
@@ -118,7 +128,7 @@ export class LibraryBrowser {
   kindGroup(lib, kind, title, q) {
     const lt = this.lt, ro = lib === BUILTIN_LIBRARY;
     const table = { part: lib.parts, symbol: lib.symbols, footprint: lib.footprints }[kind] || {};
-    const items = Object.entries(table).filter(([, x]) => !isInline(x)).sort((a, b) => a[1].name.localeCompare(b[1].name));
+    const items = Object.entries(table).filter(([, x]) => !isInline(x)).sort((a, b) => a[1].name.localeCompare(b[1].name, undefined, { numeric: true }));
     const shown = q ? items.filter(([, x]) => `${x.name} ${x.keywords || ''}`.toLowerCase().includes(q)) : items;
     if (q && !shown.length) return null;
     const key = `grp:${lib.id}:${kind}`;
@@ -129,7 +139,7 @@ export class LibraryBrowser {
       else if (kind === 'symbol') { const id = lt.newSymbol(); if (id) lt.openItem('symbol', id); }
       else { const id = lt.newFootprint(); if (id) lt.openItem('footprint', id); }
     };
-    const head = h('div', { class: 'lb-row lb-kind', role: 'treeitem', 'aria-expanded': String(isOpen), dataset: { kind }, onClick: () => this.toggle(key) },
+    const head = h('div', { class: 'lb-row lb-kind', role: 'treeitem', 'aria-expanded': String(isOpen), dataset: { kind, tkey: key }, onClick: () => this.toggle(key) },
       h('span', { class: 'lb-caret' }, isOpen ? '▾' : '▸'), h('span', { class: 'lb-name' }, title), h('span', { class: 'lb-count' }, String(items.length)),
       ro ? null : button({ icon: 'plus', title: `New ${kind}`, cls: 'btn-ghost btn-xs lb-act', onClick: (e) => { e.stopPropagation(); add(); } }));
     if (!isOpen) return head;
@@ -140,7 +150,7 @@ export class LibraryBrowser {
       for (const it of items) { const g = footprintGroup(it[1].name); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(it); }
       return h('div', {}, head, h('div', { class: 'lb-kids' }, ...[...groups].filter(([, list]) => list.length).map(([g, list]) => {
         const gk = `${key}:${g}`, gOpen = this.open.has(gk);
-        const gh = h('div', { class: 'lb-row lb-kind lb-sub', role: 'treeitem', 'aria-expanded': String(gOpen), dataset: { group: g }, onClick: () => this.toggle(gk) },
+        const gh = h('div', { class: 'lb-row lb-kind lb-sub', role: 'treeitem', 'aria-expanded': String(gOpen), dataset: { group: g, tkey: gk }, onClick: () => this.toggle(gk) },
           h('span', { class: 'lb-caret' }, gOpen ? '▾' : '▸'), h('span', { class: 'lb-name' }, g), h('span', { class: 'lb-count' }, String(list.length)));
         return gOpen ? h('div', {}, gh, h('div', { class: 'lb-kids' }, ...list.map(([id, x]) => this.itemRow(lib, kind, id, x)))) : gh;
       })));
@@ -177,7 +187,7 @@ export class LibraryBrowser {
     const head = h('div', { class: 'lb-row lb-item lb-part' + (this.isShown(lib, 'part', id) ? ' on' : ''), role: 'treeitem', 'aria-expanded': String(isOpen), dataset: { part: id }, title: `Open ${p.name}`,
       onClick: () => { this.open.add(key); lt.openLibrary(lib.id); lt.openItem('part', id); },
       onContextmenu: (e) => { e.preventDefault(); if (lib !== BUILTIN_LIBRARY) popupMenu([{ label: 'Rename…', icon: 'pencil', onClick: () => { lt.openLibrary(lib.id); lt.renameItem('part', id); } }, { label: 'Delete…', icon: 'trash', onClick: () => { lt.openLibrary(lib.id); lt.deleteItem('part', id); } }], { x: e.clientX, y: e.clientY }); } },
-      h('button', { class: 'lb-caret', type: 'button', 'aria-label': isOpen ? 'Collapse' : 'Expand', onClick: (e) => { e.stopPropagation(); this.toggle(key); } }, isOpen ? '▾' : '▸'),
+      h('button', { class: 'lb-caret', type: 'button', 'aria-label': isOpen ? 'Collapse' : 'Expand', dataset: { tkey: key }, onClick: (e) => { e.stopPropagation(); this.toggle(key); } }, isOpen ? '▾' : '▸'),
       icon('parts', 14), h('span', { class: 'lb-name' }, p.name), p.units.length > 1 ? h('span', { class: 'lb-count' }, `×${p.units.length}`) : null);
     if (!isOpen) return head;
     const src = librarySource(lib);

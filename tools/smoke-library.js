@@ -147,6 +147,23 @@ lt.openLibrary('builtin'); lt.openItem('part', 'ne555');
 check('copy-menu', await menu('My parts'));
 await new Promise((r) => setTimeout(r, 100));
 check('copied', lt.libId === 'my-parts' && page.draft?.name === 'NE555' && Object.keys(lib.parts).length === 2, Object.keys(lib.parts));
+// folding a group keeps the row clicked where it was (the list doesn't jump to the selected item)
+lt.openLibrary('builtin');
+const tree = document.querySelector('.lb-tree'), row = (t) => [...tree.querySelectorAll('[data-tkey]')].find((el) => el.dataset.tkey === t);
+row('grp:builtin:footprint').click(); await tick();
+row('grp:builtin:footprint:Pin headers').click(); await tick();
+const sub = row('grp:builtin:footprint:Connectors');
+tree.scrollTop += sub.getBoundingClientRect().top - tree.getBoundingClientRect().top - 120;
+const y0 = row('grp:builtin:footprint:Connectors').getBoundingClientRect().top;
+row('grp:builtin:footprint:Connectors').click(); await tick();
+const y1 = row('grp:builtin:footprint:Connectors').getBoundingClientRect().top;
+// a long group open above: scroll its header to the middle and fold it; the header stays put
+const ph = row('grp:builtin:footprint:Pin headers');
+tree.scrollTop += ph.getBoundingClientRect().top - tree.getBoundingClientRect().top - 150;
+const y2 = row('grp:builtin:footprint:Pin headers').getBoundingClientRect().top;
+row('grp:builtin:footprint:Pin headers').click(); await tick();
+const y3 = row('grp:builtin:footprint:Pin headers').getBoundingClientRect().top;
+check('fold-keeps-place', Math.abs(y1 - y0) < 2 && Math.abs(y3 - y2) < 2, [y0, y1, y2, y3]);
 await lt.flush();
 localStorage.setItem('smoke.lib', JSON.stringify(Object.keys(app.libraries[0].parts).sort()));
 return { fails };
