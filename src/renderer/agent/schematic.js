@@ -7,10 +7,11 @@ import { compByRef } from './read.js';
 import { partOf, compUnit, pinPositions, pinPads, footprintChoice, pruneOrphans } from '../core/project.js';
 import { librarySource, isInline, partPins } from '../core/parts.js';
 import { addComponent } from '../core/project.js';
-import { addWire, addLabel, symbolBounds, deleteItems, toggleNoConnect } from '../core/schematic.js';
+import { addWire, addLabel, symbolBounds, deleteItems, toggleNoConnect, moveSelection } from '../core/schematic.js';
+import { usableArea } from './sheet.js';
 import { buildNetlist, compareRefs } from '../core/netlist.js';
 import { unitLetter } from '../core/library.js';
-import { rot90, key as ptKey } from '../core/geom.js';
+import { rot90, key as ptKey, onSegment } from '../core/geom.js';
 import { snapPt, SCH_GRID as G } from '../core/units.js';
 import { searchMatcher } from '../core/search.js';
 import { libraryParts } from '../library/starter.js';
@@ -70,21 +71,46 @@ function occupied(p, sheet, skip = new Set()) {
 const overlaps = (a, b, m) => a.x0 - m < b.x1 && b.x0 - m < a.x1 && a.y0 - m < b.y1 && b.y0 - m < a.y1;
 
 /**
- * Move Symbol `sym` to the first free grid spot, scanning rows from the sheet's top left (to the
- * right of `after`'s box, when given), clear of everything else by 4 grid steps.
+ * Move Symbol `sym` to the first free grid spot on the page (inside the border, clear of the title
+ * block), scanning rows from the top left (to the right of `after`'s box, when given), clear of
+ * everything else by 4 grid steps. Returns false when the page is full (it goes to the right of
+ * everything, off the page).
  */
 function placeFree(p, sheet, sym, after = null) {
   const b0 = symbolBounds(p, sym);
-  if (!b0) return;
+  if (!b0) return true;
   const off = [b0.x0 - sym.at[0], b0.y0 - sym.at[1]], w = b0.x1 - b0.x0, h = b0.y1 - b0.y0;
-  const busy = occupied(p, sheet, new Set([sym.id])), m = 4 * G, step = 4 * G;
-  const fits = (x, y) => !busy.some((b) => overlaps({ x0: x, y0: y, x1: x + w, y1: y + h }, b, m));
+  const area = usableArea(sheet);
+  const busy = [...occupied(p, sheet, new Set([sym.id])), area.titleBlock], m = 4 * G, step = 4 * G;
+  const onPage = (x, y) => x >= area.x0 && y >= area.y0 && x + w <= area.x1 && y + h <= area.y1;
+  const fits = (x, y) => onPage(x, y) && !busy.some((b) => overlaps({ x0: x, y0: y, x1: x + w, y1: y + h }, b, m));
   const tryAt = (x, y) => { if (!fits(x, y)) return false; sym.at = snapPt([x - off[0], y - off[1]], G); return true; };
-  if (after) { for (let dx = 0; dx < 60 * G; dx += step) if (tryAt(after.x1 + m + dx, after.y0)) return; }
-  for (let y = 10 * G; y < 160 * G; y += step) for (let x = 10 * G; x < 260 * G; x += step) if (tryAt(x, y)) return;
-  // a crowded sheet: to the right of everything
-  const right = Math.max(0, ...busy.map((b) => b.x1));
-  sym.at = snapPt([right + m - off[0], 10 * G - off[1]], G);
+  if (after) { for (let dx = 0; dx < 60 * G; dx += step) if (tryAt(after.x1 + m + dx, after.y0)) return true; }
+  for (let y = area.y0; y + h <= area.y1; y += step) for (let x = area.x0; x + w <= area.x1; x += step) if (tryAt(x, y)) return true;
+  // a full page: to the right of everything
+  const right = Math.max(area.x1, ...busy.map((b) => b.x1));
+  sym.at = snapPt([right + m - off[0], area.y0 - off[1]], G);
+  return false;
+}
+
+/**
+ * The stubs on a Symbol's pins that end in labels and nothing else (what connect_pins draws), with
+ * those labels: ids that move with the Symbol as they are, so a stretched stub can't run across
+ * another label.
+ */
+function stubsOf(p, sheet, sym) {
+  const tips = new Set(pinPositions(p, sym).map((x) => ptKey(x.at))), ids = [];
+  const ends = new Map();
+  for (const w of sheet.wires) for (const e of [w.a, w.b]) ends.set(ptKey(e), (ends.get(ptKey(e)) || 0) + 1);
+  const pinsElsewhere = new Set(sheet.symbols.filter((y) => y !== sym).flatMap((y) => pinPositions(p, y).map((x) => ptKey(x.at))));
+  for (const w of sheet.wires) {
+    const [near, far] = tips.has(ptKey(w.a)) ? [w.a, w.b] : tips.has(ptKey(w.b)) ? [w.b, w.a] : [];
+    if (!near) continue;
+    const k = ptKey(far), labels = (sheet.labels || []).filter((l) => ptKey(l.at) === k);
+    if (!labels.length || ends.get(k) > 1 || pinsElsewhere.has(k) || sheet.wires.some((x) => x !== w && onSegment(far, x.a, x.b))) continue;
+    ids.push(w.id, ...labels.map((l) => l.id));
+  }
+  return ids;
 }
 
 /** A placed Unit's Symbols: [{ sheet, sym }] for Component `comp`. */
@@ -179,13 +205,13 @@ export const SCHEMATIC_TOOLS = [
         if (!(p.libraries || []).includes(lib.id)) (p.libraries ||= []).push(lib.id);
         const opts = { library: lib, rot: i.rot || 0, ...(i.value ? { value: i.value } : {}), ...(variant ? { footprint: { variant: variant.id } } : {}) };
         const first = addComponent(p, sheet, part, i.at ? snapPt(i.at.map(toNm), G) : [0, 0], opts);
-        if (!i.at) placeFree(p, sheet, first.sym);
+        let full = !i.at && !placeFree(p, sheet, first.sym);
         const syms = [first.sym];
         const stored = p.parts[first.comp.partId];
         if (i.units !== 'first') {
           for (let u = 1; u < stored.units.length; u++) {
             const r = addComponent(p, sheet, first.comp.partId, [0, 0], { unit: u, component: first.comp, rot: i.rot || 0 });
-            placeFree(p, sheet, r.sym, symbolBounds(p, syms.at(-1)));
+            if (!placeFree(p, sheet, r.sym, symbolBounds(p, syms.at(-1)))) full = true;
             syms.push(r.sym);
           }
         }
@@ -194,6 +220,7 @@ export const SCHEMATIC_TOOLS = [
           ref: first.comp.ref, value: first.comp.value, part: stored.name,
           footprint: stored.footprints?.find((v) => v.id === first.comp.footprint?.variant)?.name || null,
           units: syms.map((y) => ({ unit: stored.units[y.unit || 0].name, letter: unitLetter(stored, y.unit || 0, src), at: ptMm(y.at), sheet: sheet.name })),
+          ...(full ? { warning: `The sheet is full: it went off the page. Make room (move_component), or use a bigger paper size (set_paper).` } : {}),
         };
       });
     },
@@ -250,9 +277,10 @@ export const SCHEMATIC_TOOLS = [
   },
   {
     name: 'move_component', kind: 'edit', summary: (i) => `Move ${i.ref}`,
-    description: 'Move and/or rotate a placed unit of a component on the schematic. Wires don\'t follow, so prefer moving before connecting.',
-    inputSchema: { type: 'object', additionalProperties: false, required: ['ref'], properties: { ref: str('Reference, e.g. U1 (or U1B for unit B)'), at: point, rot: { type: 'integer', enum: ROTS }, mirror: { type: 'boolean' } } },
+    description: 'Move and/or rotate a placed unit of a component on the schematic. A move takes its wires along (they stretch, with a corner where needed, and their labels stay connected) unless wires: "leave". Rotating or mirroring doesn\'t: the wires on its pins come off, so rotate before connecting (or delete and redo the connections).',
+    inputSchema: { type: 'object', additionalProperties: false, required: ['ref'], properties: { ref: str('Reference, e.g. U1 (or U1B for unit B)'), at: point, by: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: 'Move by [dx, dy] in mm instead of to a point' }, rot: { type: 'integer', enum: ROTS }, mirror: { type: 'boolean' }, wires: { type: 'string', enum: ['follow', 'leave'], description: 'follow (default): wires stay attached; leave: they stay where they are' } } },
     run(ctx, i) {
+      if (i.at && i.by) throw new ToolError('Give at or by, not both.');
       const p0 = project(ctx);
       const target = (p) => {
         const comps = Object.values(p.components);
@@ -262,15 +290,26 @@ export const SCHEMATIC_TOOLS = [
         const part = partOf(p, c), src = { symbol: (id) => p.symbols?.[id]?.symbol };
         const list = placedSyms(p, c).filter((x) => unit == null || unitLetter(part, x.sym.unit || 0, src).toUpperCase() === unit || part.units[x.sym.unit || 0]?.name.toUpperCase() === unit);
         if (!list.length) throw new ToolError(`${i.ref} isn't on the schematic.`);
-        return list[0];
+        if (unit == null && list.length > 1 && (i.at || i.rot != null || i.mirror != null)) throw new ToolError(`${c.ref} has ${list.length} units placed: say which, e.g. ${list.slice(0, 2).map((x) => `${c.ref}${unitLetter(part, x.sym.unit || 0, src)}`).join(' or ')}.`);
+        return list;
       };
-      target(p0);
+      const t0 = target(p0);
+      if (t0.some((x) => x.sym.locked) && (i.at || i.by)) throw new ToolError(`${i.ref} is locked on the schematic: the user locked it, so ask before moving it.`);
       return aiEdit(ctx, `move ${i.ref}`, (p) => {
-        const { sym } = target(p);
-        if (i.at) sym.at = snapPt(i.at.map(toNm), G);
-        if (i.rot != null) sym.rot = i.rot;
-        if (i.mirror != null) sym.mirror = i.mirror;
-        return { ref: i.ref, at: ptMm(sym.at), rot: sym.rot || 0, mirror: !!sym.mirror };
+        const list = target(p), out = [];
+        for (const { sheet, sym } of list) {
+          const to = i.at ? snapPt(i.at.map(toNm), G) : i.by ? snapPt([sym.at[0] + toNm(i.by[0]), sym.at[1] + toNm(i.by[1])], G) : null;
+          if (to) {
+            const delta = [to[0] - sym.at[0], to[1] - sym.at[1]];
+            if (i.wires === 'leave') sym.at = to;
+            else moveSelection(p, sheet, [sym.id, ...stubsOf(p, sheet, sym)], delta);
+          }
+          if (i.rot != null) sym.rot = i.rot;
+          if (i.mirror != null) sym.mirror = i.mirror;
+          out.push({ at: ptMm(sym.at), rot: sym.rot || 0, mirror: !!sym.mirror });
+        }
+        const turned = i.rot != null || i.mirror != null;
+        return { ref: i.ref, ...(out.length === 1 ? out[0] : { units: out }), ...(turned ? { note: 'Wires don\'t follow a rotation or mirror: check get_sheet and run_erc, and reconnect pins that came off.' } : {}) };
       });
     },
   },

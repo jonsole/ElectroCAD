@@ -10,6 +10,7 @@
 //   fills()            the board's Zone fills (id -> { polys }), for DRC; optional
 //   workspace()        'schematic' | 'board' | 'library'; optional
 //   saveLibrary(lib)   keep a changed (or new) Library of the user's; optional
+//   history            { top() (the newest undo step's label, or null), undo() } for undo_ai_edit; optional
 //   ui                 { select(refs), zoomTo(refs), switchWorkspace(id) } for 'ui' tools; optional
 // Tool inputs and results use mm and degrees, +Y down as on screen; the Project's nm stay inside.
 
