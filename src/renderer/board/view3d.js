@@ -3,7 +3,10 @@
 // It follows the Board: an edit, an undo or a Zone refill rebuilds it (a moment after, so a burst of
 // changes is one rebuild). Clicking a body selects that Footprint, as in 2D; going back to 2D
 // leaves the 2D view as it was.
-import { h } from '../ui/dom.js';
+import { h, toast } from '../ui/dom.js';
+import { platform } from '../platform.js';
+import { boardDabble } from '../io/dabble.js';
+import { fabBaseName } from '../core/fab.js';
 import { createViewer3d } from '../view/viewer3d.js';
 import { boardMesh, boardSignature } from '../view/board3d.js';
 import { stripLabel, stripSep, stripButton } from '../ui/contextStrip.js';
@@ -110,6 +113,13 @@ export class BoardView3d {
   strip(s) {
     s.show(`3d|${this.viewer?.preset}`, () => [stripLabel('3D', 'cube'), stripSep(),
       ...PRESETS.map(([id, t, title]) => stripButton({ label: t, title, active: this.viewer?.preset === id, onClick: () => { this.viewer?.view(id); this.ed._updateStrip(); } })),
-      stripButton({ icon: 'fit', title: 'Frame the board (Home)', onClick: () => this.viewer?.fit() })]);
+      stripButton({ icon: 'fit', title: 'Frame the board (Home)', onClick: () => this.viewer?.fit() }), stripSep(),
+      stripButton({ icon: 'export', label: 'DabbleCAD…', title: 'Export to DabbleCAD: the board with its holes and every part (a group per Reference) as a .dabble design, to design an enclosure round it', onClick: () => this.exportDabble() })]);
+  }
+
+  /** Export to DabbleCAD…: the populated Board as a .dabble design. */
+  async exportDabble() {
+    const r = await platform.exportFile(`${fabBaseName(this.ed.project)}.dabble`, boardDabble(this.ed.project), 'dabble');
+    if (r) toast(`Saved ${r.name}: open it in DabbleCAD. The board's bottom is on the workplane; each part is a group named by its reference.`, 'success', 5000);
   }
 }

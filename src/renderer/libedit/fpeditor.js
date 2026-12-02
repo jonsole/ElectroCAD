@@ -120,7 +120,7 @@ export class FootprintEditor {
     this.cards = new CardSet('library-footprint');
     this.cards.add({ id: 'fp', title: 'Footprint', icon: 'pad', cls: 'lib-side', tip: 'Footprint: name, Library and problems', body: [this.fpEl] });
     this.modelEl = h('div', { class: 'lib-props model-card' });
-    this.cards.add({ id: 'model', title: 'Model', icon: 'cube', cls: 'lib-side', tip: 'Model: the footprint\'s 3D model (Generated or Shapes), shown in the 3D view', body: [this.modelEl], open: false });
+    this.cards.add({ id: 'model', title: 'Model', icon: 'cube', cls: 'lib-side', tip: 'Model: the footprint\'s 3D model (Generated, Shapes or Imported), shown in the 3D view', body: [this.modelEl], open: false });
     this.cards.add({ id: 'props', title: 'Properties', icon: 'sliders', cls: 'lib-side', tip: 'Properties: the selected pad or graphic, or the next pad', body: [this.propsEl], open: false, toolbar: false, onClose: () => { this._propsFor = null; this._propsClosed = this._selSig(); } }).toggle(false); // opens with a selection (#123)
     return this.cards;
   }

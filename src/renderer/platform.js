@@ -165,12 +165,16 @@ export const platform = {
   /** Pick several files to import (an Eagle .sch with its .brd): [{ name, text }] or null. */
   /** Fab files as bytes (a zip, or loose Gerber and drill files): [{ name, bytes }] or null. */
   importFabFiles: () => (native ? native.importBytes('fab') : pickBytes('.zip,.gbr,.ger,.gtl,.gbl,.gts,.gbs,.gto,.gbo,.gtp,.gbp,.gko,.gml,.g1,.g2,.g2l,.g3l,.drl,.xln,.txt,.exc,.cmp,.sol,.stc,.sts,.plc,.pls')),
+  /** A 3D model file for a Footprint (a DabbleCAD design, 3MF, GLB or STL): { name, bytes } or null. */
+  /** Put text on the clipboard (the desktop app's own clipboard; the Clipboard API in a browser). */
+  copyText: async (text) => { if (native?.copyText) return native.copyText(text); await navigator.clipboard.writeText(text); return true; },
+  importModel3d: async () => ((native ? await native.importBytes('model3d') : await pickBytes('.dabble,.3mf,.glb,.stl')) || [])[0] || null,
   importFiles: (kind = 'eagle') => (native ? native.importFiles(kind) : pickFiles({ eagle: '.sch,.brd', library: '.ecadlib,.json', lbr: '.lbr' }[kind] || '*')),
   importFile: (kind = 'project') => (native ? native.importFile(kind) : pickFile(kind === 'theme' ? '.json,application/json' : '.ecad,application/json')),
   /** Write an .ecad file: a Save dialog on desktop, a download in the browser. Resolves to { name } or null. */
   async exportFile(suggestedName, text, kind = 'project') {
     if (native) return native.exportFile(suggestedName, text, kind);
-    download(suggestedName, text, { pdf: 'application/pdf', svg: 'image/svg+xml', zip: 'application/zip', log: 'text/plain', csv: 'text/csv', library: 'application/json' }[kind] || 'application/json');
+    download(suggestedName, text, { pdf: 'application/pdf', svg: 'image/svg+xml', zip: 'application/zip', dabble: 'application/json', log: 'text/plain', csv: 'text/csv', library: 'application/json' }[kind] || 'application/json');
     return { name: suggestedName };
   },
 

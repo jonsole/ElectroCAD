@@ -108,7 +108,7 @@ Every shape may have `fill` (`none`, `background` = the theme's symbol fill, `ou
   - `cylinder`: `at` (the centre of its base), `r`, `h`, `axis` (`x`, `y` or `z`) and optional `rot`;
   - `extrude`: an `outline` `{ start, steps: [{ to, mid? }] }` (lines, and arcs through `mid`) raised by `h` from height `at[2]`;
   - `lead`: from `from` `[x, y, z]`, where it leaves the body, to pad `pad`, `w` wide and `t` thick, in a `style`: `gullwing`, `jlead`, `straight` (down through the drill) or `flat`. It always ends on its pad. Optional `section`: `round` (a wire `w` across) or `flat` (a strip); left out, a `straight` lead is round and the others flat. Its bends are drawn curved.
-- **Mesh:** `{ source: "mesh", meshKey }`, an imported mesh in a models table (#57).
+- **Mesh:** `{ source: "mesh", parts: [{ name, color, clear?, data }] }`, an imported model (a DabbleCAD design, 3MF, GLB or STL). Each part is one colour; `data` is its triangles as little-endian float32 `[x, y, z, …]` in mm, base64, in the model frame (x right, y up, which is the Footprint's y flipped, z up from the board's top). The model is kept in the Footprint, so a Project or Library carries it.
 
 Footprint text (#84) can carry `rot` (degrees, relative to the Footprint; it turns with it and is kept readable), `align` (Eagle's anchors: `at` is that point of the text, placed with the real string) and `spin` (never turned the other way up). Text without `rot` is drawn upright, centred on `at`.
 
