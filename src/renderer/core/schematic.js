@@ -343,7 +343,7 @@ export function moveSelection(project, sheet, ids, delta) {
   for (const w of [...whole, ...wholeBus]) { w.a = add2(w.a, delta); w.b = add2(w.b, delta); }
   for (const { b, e } of busEnds) b[e] = add2(b[e], delta);
   for (const l of movingLabels) l.at = add2(l.at, delta);
-  const added = [];
+  const added = [], rerouted = [];
   const slid = new Map(); // corner key -> new point (so two Wires sharing a corner agree)
   for (const { w, end } of stretch) {
     const other = end === 'a' ? 'b' : 'a';
@@ -373,13 +373,49 @@ export function moveSelection(project, sheet, ids, delta) {
       // original axis to a corner level with the moved end, then a short run reaches A2
       const C = horiz ? [A2[0], B[1]] : [B[0], A2[1]];
       w[end] = C; w[other] = B;
-      added.push({ id: uid('w'), a: C, b: A2 });
+      const extra = { id: uid('w'), a: C, b: A2 };
+      added.push(extra);
+      rerouted.push({ w, extra, A, B, A2, horiz });
     }
   }
   sheet.wires.push(...added, ...tethers);
+  // a run kept on its line can now reach over a label, Pin or Wire end it didn't touch, joining two
+  // Nets: then turn the other way (from the old end, or straight from the far end) if that is clear
+  if (rerouted.length) avoidNewJoins(project, sheet, rerouted);
   // tidy: drop zero-length runs
   sheet.wires = sheet.wires.filter((w) => w.a[0] !== w.b[0] || w.a[1] !== w.b[1]);
   if (sheet.busses) sheet.busses = sheet.busses.filter((b) => b.a[0] !== b.b[0] || b.a[1] !== b.b[1]);
+}
+
+/**
+ * For each stretched Wire that kept its line (B -> C -> A2), make sure the new path doesn't touch a
+ * point it didn't before: a label, a Pin tip or another Wire's end lying on a Wire joins it. If it
+ * does, try turning at the old end (B -> A -> corner -> A2) or straight away at the far end
+ * (B -> corner -> A2); the first that touches nothing new wins.
+ */
+function avoidNewJoins(project, sheet, rerouted) {
+  const fixed = [
+    ...(sheet.labels || []).filter((l) => !l.bus).map((l) => l.at),
+    ...sheet.symbols.flatMap((y) => pinPositions(project, y).map((x) => x.at)),
+  ];
+  for (const r of rerouted) {
+    const { A, B, A2, horiz } = r;
+    const points = [...fixed, ...sheet.wires.filter((w) => w !== r.w && w !== r.extra).flatMap((w) => [w.a, w.b])];
+    // what the run touched before the move (T-joins onto it are meant) and its own ends are fine
+    const touches = (path) => points.some((q) => !eq(q, B) && !eq(q, A2) && !onSegment(q, A, B)
+      && path.some((pt, i) => i > 0 && onSegment(q, path[i - 1], pt)));
+    const now = [B, eq(r.w.a, B) ? r.w.b : r.w.a, A2];
+    if (!touches(now)) continue;
+    const viaOld = [B, A, horiz ? [A[0], A2[1]] : [A2[0], A[1]], A2];
+    const turnFirst = [B, horiz ? [B[0], A2[1]] : [A2[0], B[1]], A2];
+    const path = [viaOld, turnFirst].find((x) => !touches(x));
+    if (!path) continue; // nothing clear: keep the first route
+    // lay the path as Wires: the stretched Wire is its first run, the extra its second, more after
+    const runs = path.slice(1).map((pt, i) => [path[i], pt]).filter(([a, b]) => !eq(a, b));
+    r.w.a = runs[0][0]; r.w.b = runs[0][1];
+    if (runs[1]) { r.extra.a = runs[1][0]; r.extra.b = runs[1][1]; } else { r.extra.a = r.extra.b = A2; }
+    for (const [a, b] of runs.slice(2)) sheet.wires.push({ id: uid('w'), a, b });
+  }
 }
 
 // ---------------------------------------------------------------- copy / paste / box select (#8)

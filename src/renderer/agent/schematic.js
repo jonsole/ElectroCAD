@@ -95,8 +95,8 @@ function placeFree(p, sheet, sym, after = null) {
 
 /**
  * The stubs on a Symbol's pins that end in labels and nothing else (what connect_pins draws), with
- * those labels: ids that move with the Symbol as they are, so a stretched stub can't run across
- * another label.
+ * those labels: ids that move with the Symbol as they are, so each label stays by its pin instead of
+ * a long stretched stub (moveSelection keeps stretched runs off other labels either way).
  */
 function stubsOf(p, sheet, sym) {
   const tips = new Set(pinPositions(p, sym).map((x) => ptKey(x.at))), ids = [];
