@@ -11,14 +11,19 @@
 //
 // ElectroCAD's model frame is DabbleCAD's: x right, y up (the Footprint's y flipped), z up from the
 // board's top, in mm. So a Footprint's model goes over as it is: boxes and cylinders as DabbleCAD
-// boxes and cylinders (scaled and turned by their matrices), leads and extrusions as meshes, and,
-// for reference, the board under it and the pads (marked, and left out when read back). The Board
-// goes over with its bottom face on the workplane and one group per part, named by its Reference.
+// boxes and cylinders (scaled and turned by their matrices; a box with all its edges rounded takes
+// DabbleCAD's radius), leads, extrusions and boxes rounded only on their upright edges as meshes,
+// and, for reference, the board under it and the pads (marked, and left out when read back). Holes
+// (#149) go over as DabbleCAD holes: each shape a hole overlaps goes in a group with a copy of the
+// hole, which DabbleCAD cuts as ElectroCAD does. The Board goes over with its bottom face on the
+// workplane and one group per part, named by its Reference.
 //
-// Reading rebuilds boxes, cylinders and meshes, in groups that add (union) or bundle; anything else
-// (cones, text, holes, intersections, moved faces…) needs DabbleCAD's own geometry, so a design
-// that uses it is refused with a note to export it from DabbleCAD as 3MF instead.
-import { modelShapes, modelMesh, shapeMesh, materialColor, isClear, placeholderMesh, footprintBoardMesh, encodeTriangles, decodeTriangles } from '../library/models.js';
+// Reading rebuilds boxes (rounded too), cylinders and meshes, in groups that add (union) or bundle,
+// and cuts holes out of the shapes in their group (holes.js). Anything else (cones, text,
+// intersections, moved faces…) needs DabbleCAD's own geometry, so a design that uses it is refused
+// with a note to export it from DabbleCAD as 3MF instead.
+import { modelShapes, modelMesh, shapeMesh, materialColor, isClear, placeholderMesh, footprintBoardMesh, encodeTriangles, decodeTriangles, roundedBoxMesh, meshBounds } from '../library/models.js';
+import { cutHoles, holeKernel } from '../library/holes.js';
 import { bfFootprint, bfRef } from '../core/footprint.js';
 import { boardMesh } from '../view/board3d.js';
 
@@ -100,21 +105,34 @@ function modelNodes(fp, model, meshes, place = I()) {
     return nodes;
   }
   const M = mul(place, placementMatrix(model.placement));
-  for (const s of modelShapes(fp, model)) {
-    const color = materialColor(s.material, s.color), name = s.name || s.kind, extra = isClear(s.material) ? { transparent: true } : {};
+  const node = (s, extra) => {
+    const color = materialColor(s.material, s.color), name = s.name || s.kind;
     const [x, y, z] = (s.at || [0, 0, 0]);
     const base = T(x / MM, -y / MM, z / MM);
-    if (s.kind === 'box') {
-      const [sx, sy, sz] = (s.size || [MM, MM, MM]).map((v) => v / MM);
-      nodes.push(shapeNode('box', { radius: 0, steps: 10 }, color, name, mul(M, mul(base, mul(R(s.rot), S(sx / 20, sy / 20, sz / 20)))), extra));
-    } else if (s.kind === 'cylinder') {
+    const [sx, sy, sz] = (s.size || [MM, MM, MM]).map((v) => v / MM), e = (s.edgeRadius || 0) / MM;
+    // DabbleCAD rounds every edge of its 20 mm box, then scales it: all edges rounded fits (exactly on a cube)
+    if (s.kind === 'box' && !(s.radius > (s.edgeRadius || 0))) return shapeNode('box', { radius: e > 0 ? Math.min(9.99, r6((e * 20) / Math.min(sx, sy, sz))) : 0, steps: 10 }, color, name, mul(M, mul(base, mul(R(s.rot), S(sx / 20, sy / 20, sz / 20)))), extra);
+    if (s.kind === 'cylinder') {
       const r = (s.r || MM) / MM, h = (s.h || MM) / MM;
-      nodes.push(shapeNode('cylinder', { sides: 32, bevel: 0, segments: 4 }, color, name, mul(M, mul(base, mul(R(s.rot), mul(AXIS[s.axis] || I(), S(r / 10, r / 10, h / 20))))), extra));
-    } else {
-      const part = shapeMesh(fp, s);
-      if (part.positions.length) nodes.push(meshNode(meshes, moved(part.positions, M), color, name, extra));
+      return shapeNode('cylinder', { sides: 32, bevel: 0, segments: 4 }, color, name, mul(M, mul(base, mul(R(s.rot), mul(AXIS[s.axis] || I(), S(r / 10, r / 10, h / 20))))), extra);
     }
+    const part = shapeMesh(fp, s);
+    return part.positions.length ? meshNode(meshes, moved(part.positions, M), color, name, extra) : null;
+  };
+  const shapes = modelShapes(fp, model), holes = shapes.filter((s) => s.hole).map((s) => ({ s, box: meshBounds([shapeMesh(fp, s)]) })).filter((x) => x.box);
+  const meets = (a, b) => a.min.every((v, i) => v < b.max[i] && b.min[i] < a.max[i]);
+  const used = new Set();
+  for (const s of shapes.filter((x) => !x.hole)) {
+    const extra = isClear(s.material) ? { transparent: true } : {}, n = node(s, extra);
+    if (!n) continue;
+    const box = holes.length && meshBounds([shapeMesh(fp, s)]), cut = box ? holes.filter((x) => meets(box, x.box)) : [];
+    if (!cut.length) { nodes.push(n); continue; }
+    cut.forEach((x) => used.add(x));
+    // a group that cuts: the shape and copies of the holes that reach it, in the shape's colour
+    nodes.push({ ...groupNode(n.name, [n, ...cut.map((x) => node(x.s, { hole: true })).filter(Boolean)]), mode: 'union', multicolor: false, color: n.color, ...extra });
   }
+  // holes that reach nothing stay holes (DabbleCAD shows them see-through)
+  for (const x of holes) if (!used.has(x)) { const n = node(x.s, { hole: true }); if (n) nodes.push(n); }
   return nodes;
 }
 
@@ -207,11 +225,12 @@ export function readDabble(text) {
   let raw;
   try { raw = typeof text === 'string' ? JSON.parse(text) : text; } catch { throw new Error('This isn\'t a DabbleCAD design (it isn\'t JSON).'); }
   if (!raw || raw.app !== 'DabbleCAD' || !Array.isArray(raw.nodes)) throw new Error('This isn\'t a DabbleCAD design.');
-  const parts = [], notes = new Set(), cant = new Set();
-  const walk = (node, parent, paint, label) => {
+  const notes = new Set(), cant = new Set();
+  // each node adds { part, hole } to `sink`: a group that isn't a bundle cuts its holes out of its
+  // shapes (a bundle's members act on their own, as in DabbleCAD)
+  const walk = (node, parent, paint, label, sink) => {
     if (!node || node.hidden || node.electrocad === 'reference') return;
     const m = mul(parent, Array.isArray(node.matrix) && node.matrix.length === 16 ? node.matrix.map(Number) : I());
-    if (node.hole) { cant.add('holes'); return; }
     if (node.shapeEdits?.length) { cant.add('moved faces or edges'); return; }
     if (node.round > 0 || node.edgeRounds?.length) notes.add('rounded edges come in square');
     const color = paint || (/^#[0-9a-f]{6}$/i.test(node.color || '') ? node.color.toLowerCase() : '#8a8f98');
@@ -221,11 +240,18 @@ export function readDabble(text) {
       const own = node.multicolor || node.mode === 'bundle' ? paint : color;
       // a bundle's parts keep its name (a board's parts are groups named by Reference)
       const sub = node.mode === 'bundle' && node.name ? (label ? `${label}: ${node.name}` : node.name) : label;
-      for (const c of node.children || []) walk(c, m, own, sub);
+      let mine = [];
+      for (const c of node.children || []) walk(c, m, own, sub, mine);
+      if (node.mode !== 'bundle' && mine.some((x) => x.hole)) {
+        if (!holeKernel()) notes.add('holes couldn\'t be cut (the hole kernel didn\'t load)');
+        const holes = mine.filter((x) => x.hole).map((x) => x.part.positions);
+        mine = cutHoles(mine.filter((x) => !x.hole).map((x) => x.part), holes).map((part) => ({ part, hole: false }));
+      }
+      for (const x of mine) sink.push({ part: x.part, hole: x.hole || !!node.hole });
       return;
     }
     let local;
-    if (node.kind === 'box') { local = unitBox(); if (node.params?.radius > 0.01) notes.add('rounded boxes come in with square corners'); }
+    if (node.kind === 'box') { const r = Math.min(9.99, Number(node.params?.radius) || 0); local = r > 0.01 ? roundedBoxMesh(10, 10, 20, r, r) : unitBox(); }
     else if (node.kind === 'cylinder') { local = unitCylinder(node.params?.sides ?? 48); if (node.params?.bevel > 0.001) notes.add('bevelled cylinders come in square'); }
     else if (node.kind === 'mesh') {
       const ref = node.params?.mesh?.ref, data = ref && raw.meshes?.[ref];
@@ -237,9 +263,12 @@ export function readDabble(text) {
       const src = i + 3 * (flip && k ? 3 - k : k), v = apply(m, local[src], local[src + 1], local[src + 2]);
       out[i + 3 * k] = v[0]; out[i + 3 * k + 1] = v[1]; out[i + 3 * k + 2] = v[2];
     }
-    parts.push({ name: label ? `${label}: ${node.name || node.kind}` : node.name || node.kind, color, clear: !!node.transparent, positions: out });
+    sink.push({ part: { name: label ? `${label}: ${node.name || node.kind}` : node.name || node.kind, color, clear: !!node.transparent, positions: out }, hole: !!node.hole });
   };
-  for (const n of raw.nodes) walk(n, I(), null, '');
+  const top = [];
+  for (const n of raw.nodes) walk(n, I(), null, '', top);
+  if (top.some((x) => x.hole)) notes.add('holes not in a group with what they cut are left out');
+  const parts = top.filter((x) => !x.hole).map((x) => x.part);
   if (cant.size) throw new Error(`This design uses ${[...cant].join(', ')}, which only DabbleCAD can build. In DabbleCAD, export it as 3MF (File → Export → 3MF) and import that instead.`);
   if (!parts.length) throw new Error('This design has nothing to import (only hidden or reference parts).');
   return { name: raw.name || 'DabbleCAD design', parts, notes: [...notes] };

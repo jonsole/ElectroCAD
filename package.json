@@ -22,6 +22,7 @@
   "private": true,
   "dependencies": {
     "@anthropic-ai/sdk": "^1.16.0",
+    "manifold-3d": "^3.5.5",
     "openai": "^7.68.0",
     "pdfjs-dist": "^5.7.284",
     "three": "0.170.0"

@@ -7,7 +7,8 @@
 import { ToolError, aiEdit, toMm, toNm } from './core.js';
 import { writableLib, NOT_UNDONE } from './library.js';
 import { compByRef } from './read.js';
-import { GENERATORS3D, MATERIALS, fitFamilies, modelShapes, modelMesh, meshBounds, checkModel, layerBox, padsBox, courtyardBox, shapeMesh, toShapesModel, fitBodyShape } from '../library/models.js';
+import { GENERATORS3D, MATERIALS, fitFamilies, modelShapes, modelMesh, meshBounds, checkModel, layerBox, padsBox, courtyardBox, shapeMesh, toShapesModel, fitBodyShape, extrudeAxes, roundedOutline } from '../library/models.js';
+import { loadHoleKernel } from '../library/holes.js';
 import { footprintUsers, bumpPart } from '../core/library.js';
 import { footprintOf } from '../core/project.js';
 import { isBuiltinLibrary } from '../library/starter.js';
@@ -21,7 +22,7 @@ const r3 = (v) => Math.round(v * 1000) / 1000;
 
 // shape fields in nm (converted to and from mm); rot stays in degrees
 const NM3 = ['at', 'size', 'from'];
-const NM1 = ['r', 'h', 'w', 't'];
+const NM1 = ['r', 'h', 'w', 't', 'radius', 'edgeRadius'];
 
 /** A model's shape in mm, for the model to read. */
 function shapeOut(s) {
@@ -31,9 +32,12 @@ function shapeOut(s) {
   for (const k of NM1) if (s[k] != null) o[k] = toMm(s[k]);
   if (s.rot && s.rot.some(Boolean)) o.rot = s.rot;
   for (const k of ['axis', 'pad', 'style', 'section']) if (s[k] != null) o[k] = s[k];
+  if (s.hole) o.hole = true;
   if (s.outline) {
-    const pts = [s.outline.start, ...s.outline.steps.map((x) => x.to)];
-    if (pts.length > 1 && pts.at(-1)[0] === pts[0][0] && pts.at(-1)[1] === pts[0][1]) pts.pop(); // it closes itself
+    // corners [a, b], and arcs [a, b, through a, through b] to that corner (#149)
+    const pts = [s.outline.start, ...s.outline.steps.map((x) => (x.mid ? [...x.to, ...x.mid] : x.to))];
+    const last = pts.at(-1);
+    if (pts.length > 1 && last.length === 2 && last[0] === pts[0][0] && last[1] === pts[0][1]) pts.pop(); // it closes itself (an arc back to the start stays)
     o.outline = pts.map((p) => p.map(toMm));
   }
   return o;
@@ -41,6 +45,13 @@ function shapeOut(s) {
 
 /** A shape from the model's input (mm) as the Footprint stores it (nm). */
 function shapeIn(s, i) {
+  if (s.kind === 'extrude' && s.profile) {
+    if (s.outline) throw new ToolError(`Shape ${i + 1}: give outline or profile, not both.`);
+    const pr = s.profile, r = pr.shape === 'stadium' ? Math.min(...pr.size) / 2 : pr.shape === 'rounded' ? pr.r ?? 0 : 0;
+    if (pr.shape === 'rounded' && pr.r == null) throw new ToolError(`Shape ${i + 1}: a rounded profile needs r.`);
+    const o = roundedOutline((pr.centre || [0, 0]).map(toNm), pr.size.map(toNm), toNm(r));
+    s = { ...s, outline: [o.start, ...o.steps.map((x) => (x.mid ? [...x.to, ...x.mid] : x.to))].map((p) => p.map(toMm)) };
+  }
   const need = { box: ['at', 'size'], cylinder: ['at', 'r', 'h'], extrude: ['outline', 'h'], lead: s.snap ? ['pad'] : ['pad', 'from'] }[s.kind];
   const miss = need.filter((k) => s[k] == null);
   if (miss.length) throw new ToolError(`Shape ${i + 1} (${s.kind}) needs ${miss.join(', ')}.`);
@@ -52,9 +63,22 @@ function shapeIn(s, i) {
   if (s.kind === 'cylinder') o.axis = s.axis || 'z';
   if (s.kind === 'extrude') {
     const pts = s.outline.map((p) => p.map(toNm));
-    o.outline = { start: pts[0], steps: [...pts.slice(1), pts[0]].map((to) => ({ to })) };
-    o.at = [0, 0, toNm(s.at?.[2] ?? 0)];
+    if (pts[0].length !== 2) throw new ToolError(`Shape ${i + 1}: an outline starts at a corner [a, b].`);
+    const bad = pts.findIndex((p) => p.length !== 2 && p.length !== 4);
+    if (bad >= 0) throw new ToolError(`Shape ${i + 1}: outline point ${bad + 1} has ${pts[bad].length} numbers: a corner is [a, b], an arc [a, b, through a, through b].`);
+    const end = pts.at(-1), closed = end[0] === pts[0][0] && end[1] === pts[0][1];
+    const steps = pts.slice(1).map((p) => (p.length === 4 ? { to: p.slice(0, 2), mid: p.slice(2) } : { to: p }));
+    if (!closed) steps.push({ to: pts[0] });
+    o.outline = { start: pts[0], steps };
+    if (s.axis && s.axis !== 'z') o.axis = s.axis;
+    const k = extrudeAxes(o.axis)[2];
+    o.at = [0, 0, 0]; o.at[k] = toNm(s.at?.[k] ?? 0);
   }
+  if (s.kind === 'box') {
+    if (!o.radius) delete o.radius;
+    if (!o.edgeRadius) delete o.edgeRadius;
+  } else { delete o.radius; delete o.edgeRadius; }
+  if (s.hole) o.hole = true;
   if (s.kind === 'lead') {
     o.pad = String(s.pad);
     o.style = s.style || 'gullwing';
@@ -71,7 +95,7 @@ function shapeIn(s, i) {
  */
 function snapLeads(fp, shapes, snaps) {
   if (!snaps.size) return;
-  const bodies = shapes.filter((x) => x.kind !== 'lead').map((x) => {
+  const bodies = shapes.filter((x) => x.kind !== 'lead' && !x.hole).map((x) => {
     const b = meshBounds([shapeMesh(fp, x)]);
     return b && { s: x, x0: b.min[0] * 1e6, x1: b.max[0] * 1e6, y0: -b.max[1] * 1e6, y1: -b.min[1] * 1e6, z0: b.min[2] * 1e6, z1: b.max[2] * 1e6 };
   }).filter((b) => b && b.z1 - b.z0 > 50000);
@@ -105,8 +129,12 @@ function paramsOut(gen, params) {
 /** A generator's fields, for the model: { key: 'mm' | [choices] | 'colour #rrggbb' }. */
 const fieldsOut = (gen) => Object.fromEntries(gen.fields.map((f) => [f.key, f.kind === 'nm' ? `mm: ${f.label}` : f.kind === 'choice' ? f.choices.map((c) => c[0]) : `${f.label} (#rrggbb)`]));
 
+/** Load the hole kernel when a model has holes (#149), so its meshes are cut. */
+const ready = async (fp, model) => { if (model && model.source !== 'mesh' && modelShapes(fp, model).some((x) => x.hole)) await loadHoleKernel(); };
+
 /** The model's size and problems, for results. */
-function report(fp, model) {
+async function report(fp, model) {
+  await ready(fp, model);
   const b = meshBounds(modelMesh(fp, model));
   return {
     ...(b ? { extent: { x: [r3(b.min[0]), r3(b.max[0])], y: [r3(-b.max[1]), r3(-b.min[1])], z: [r3(b.min[2]), r3(b.max[2])] }, height: r3(b.max[2]) } : {}),
@@ -153,7 +181,8 @@ async function saved(ctx, lib, id) {
  * The box (mesh frame, mm) round the shapes named and pads (pad:3) in `refs`, with a margin, for a
  * close-up (#157). An unknown name is refused with the names there are.
  */
-function frameBox(fp, m, refs) {
+async function frameBox(fp, m, refs) {
+  await ready(fp, m);
   const parts = m ? modelMesh(fp, m) : [];
   const named = m && m.source !== 'mesh' ? new Map(modelShapes(fp, m).map((x) => [x.id, x.name || x.kind])) : null;
   const nameOf = (p) => (named ? named.get(p.shapeId) : p.name) || '';
@@ -195,13 +224,26 @@ const SHAPE = {
     name: str('What it is: Body, Lens, Tab…'),
     material: { type: 'string', enum: MATERIAL_IDS },
     color: str('material led: its colour, #rrggbb'),
-    at: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'box, cylinder: the centre of its base [x, y, z] mm (z up from the board\'s top). extrude: only z (its base height) is used' },
+    at: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'box, cylinder: the centre of its base [x, y, z] mm (z up from the board\'s top). extrude: where it starts on its axis (z: its base height; only that coordinate is used)' },
     size: { type: 'array', items: { type: 'number', exclusiveMinimum: 0 }, minItems: 3, maxItems: 3, description: 'box: [x, y, z] mm' },
     rot: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'box, cylinder: degrees about x, y, z, round `at`' },
     r: { type: 'number', exclusiveMinimum: 0, description: 'cylinder: radius mm' },
     h: { type: 'number', exclusiveMinimum: 0, description: 'cylinder, extrude: height (length along its axis) mm' },
-    axis: { type: 'string', enum: ['x', 'y', 'z'], description: 'cylinder: the way it points from `at` (default z, up)' },
-    outline: { type: 'array', items: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 }, minItems: 3, maxItems: 200, description: 'extrude: its outline\'s corners [x, y] mm, in order (it closes itself)' },
+    axis: { type: 'string', enum: ['x', 'y', 'z'], description: 'cylinder: the way it points from `at` (default z, up). extrude: the way it rises from at (default z; y for a connector\'s shell seen from its front)' },
+    radius: { type: 'number', minimum: 0, description: 'box: round its upright edges (seen from above) to this radius mm' },
+    edgeRadius: { type: 'number', minimum: 0, description: 'box: round all its edges to this radius mm' },
+    hole: { type: 'boolean', description: 'A cut-out: taken away from the shapes it overlaps (a connector\'s opening, a recess), not drawn itself' },
+    outline: { type: 'array', items: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 4 }, minItems: 2, maxItems: 300, description: 'extrude: its outline in mm, in order (it closes itself): corners [a, b], and arcs [a, b, through a, through b] that curve to the corner through the second point. For axis z the points are [x, y]; for y, [x, z]; for x, [y, z]' },
+    profile: {
+      type: 'object', additionalProperties: false, required: ['shape', 'size'],
+      description: 'extrude, instead of outline: a ready-made outline in the same plane as outline',
+      properties: {
+        shape: { type: 'string', enum: ['rect', 'rounded', 'stadium'], description: 'stadium: round ends (a USB-C opening); rounded: corners rounded to r' },
+        size: { type: 'array', items: { type: 'number', exclusiveMinimum: 0 }, minItems: 2, maxItems: 2, description: '[width, height] mm' },
+        centre: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: 'Its centre, default [0, 0]' },
+        r: { type: 'number', minimum: 0, description: 'rounded: the corners\' radius mm' },
+      },
+    },
     pad: str('lead: the pad number it ends on'),
     from: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'lead: where it leaves the body [x, y, z] mm' },
     style: { type: 'string', enum: ['gullwing', 'jlead', 'straight', 'flat'], description: 'lead: gullwing (SOIC), jlead (bent under), straight (down through a through-hole pad), flat (along the board)' },
@@ -226,7 +268,7 @@ export const MODEL_TOOLS = [
     name: 'get_footprint_model', kind: 'read',
     description: 'A footprint\'s 3D model and what to build it from, in mm (x right, y down, z up from the board\'s top): its pads, body outline (fab) and courtyard, its model (a generator and its numbers, or its shapes), the package families that fit it (best first) with their parameters, and the model\'s extent, height and problems. By a component\'s reference, or a footprint name.',
     inputSchema: { type: 'object', additionalProperties: false, properties: { ref: str('A component, e.g. U1: the footprint it has'), footprint: str('A footprint name (from list_footprints)'), library: str('Library id, when the name is in more than one') } },
-    run(ctx, i) {
+    async run(ctx, i) {
       const { fp, where, lib } = findFootprint(ctx, i);
       const m = fp.model || null;
       let model = null;
@@ -239,7 +281,7 @@ export const MODEL_TOOLS = [
         pads: (fp.pads || []).filter((p) => p.number).map((p) => `${p.number} [${p.at.map(toMm).join(', ')}] ${p.size.map(toMm).join('×')}${p.drill ? ` drill ${toMm(p.drill)}` : ''}`),
         fab: boxMm(layerBox(fp, 'F.Fab')), courtyard: boxMm(courtyardBox(fp)), padsExtent: boxMm(padsBox(fp)),
         model: model || 'none (shown as a grey box)',
-        ...(m && m.source !== 'mesh' ? report(fp, m) : {}),
+        ...(m && m.source !== 'mesh' ? await report(fp, m) : {}),
         families: Object.fromEntries(fits.map((id) => { const g = GENERATORS3D[id]; return [id, { name: g.name, parameters: fieldsOut(g), defaults: paramsOut(g, g.defaults(fp)) }]; })),
         otherFamilies: Object.keys(GENERATORS3D).filter((id) => !fits.includes(id)),
         materials: MATERIAL_IDS,
@@ -264,7 +306,7 @@ export const MODEL_TOOLS = [
       if (!ctx.renderModel) throw new ToolError('Pictures can\'t be made here (there\'s no 3D renderer). Use get_footprint_model\'s extent and problems instead.');
       const { fp, where } = findFootprint(ctx, i);
       const m = fp.model || null;
-      const frame = i.frame ? frameBox(fp, m, i.frame) : null;
+      const frame = i.frame ? await frameBox(fp, m, i.frame) : null;
       let pic;
       try { pic = await ctx.renderModel(fp, { views: i.views || ['iso', 'top', 'front', 'side'], xray: !!i.xray, frame, zoom: i.zoom || 1, size: i.size || 400 }); } catch (e) { throw new ToolError(`The picture couldn't be made: ${e?.message || e}`); }
       const rg = pic.region;
@@ -273,7 +315,7 @@ export const MODEL_TOOLS = [
         model: m ? m.source : 'none (shown as a grey box the size of its courtyard)',
         views: pic.views.map((v) => v.label), ...(i.xray ? { xray: 'everything but the leads is drawn see-through' } : {}),
         ...((frame || i.zoom > 1) && rg ? { closeUp: { x: [r3(rg.min[0]), r3(rg.max[0])], y: [r3(-rg.max[1]), r3(-rg.min[1])], z: [r3(rg.min[2]), r3(rg.max[2])] } } : {}),
-        ...(m && m.source !== 'mesh' ? report(fp, m) : {}),
+        ...(m && m.source !== 'mesh' ? await report(fp, m) : {}),
         picture: `${pic.width}×${pic.height}, attached. The board is green, pads and metal are silver. Rulers: the footprint's coordinates in mm.`,
         images: [{ mediaType: pic.mediaType, data: pic.data }],
       };
@@ -323,7 +365,7 @@ export const MODEL_TOOLS = [
       if (model) fp.model = model; else delete fp.model;
       return {
         footprint: fp.name, library: lib.id, model: model ? (model.source === 'generated' ? { generator: model.generator, params: paramsOut(GENERATORS3D[model.generator], model.params) } : { shapes: model.shapes.length }) : 'none',
-        ...(model ? report(fp, model) : {}),
+        ...(model ? await report(fp, model) : {}),
         ...(await saved(ctx, lib, id)),
       };
     },
@@ -370,9 +412,14 @@ export const MODEL_TOOLS = [
         const { shape: _s, move, ...fields } = c; void _s;
         if (fields.kind) throw new ToolError(`Change ${k + 1}: a shape's kind can't change; remove it and add another.`);
         const o = { ...shapeOut(old), ...fields };
+        if (fields.profile && !fields.outline) delete o.outline; // a new outline from the profile
         if (move) {
           if (old.kind === 'lead') o.from = (o.from || [0, 0, 0]).map((v, j) => v + move[j]);
-          else if (old.kind === 'extrude') { o.outline = o.outline.map(([x, y]) => [x + move[0], y + move[1]]); o.at = [0, 0, (o.at?.[2] ?? 0) + move[2]]; }
+          else if (old.kind === 'extrude') {
+            const [iu, iv, iw] = extrudeAxes(o.axis), sh = (p) => [p[0] + move[iu], p[1] + move[iv], ...(p.length === 4 ? [p[2] + move[iu], p[3] + move[iv]] : [])];
+            if (o.profile) o.profile = { ...o.profile, centre: sh(o.profile.centre || [0, 0]) }; else o.outline = o.outline.map(sh);
+            o.at = [0, 0, 0]; o.at[iw] = (shapeOut(old).at?.[iw] ?? 0) + move[iw];
+          }
           else o.at = o.at.map((v, j) => v + move[j]);
         }
         if (old.kind === 'lead' && !pads.has(String(o.pad))) throw new ToolError(`Change ${k + 1}: ${fp.name} has no pad ${o.pad}.`);
@@ -401,7 +448,7 @@ export const MODEL_TOOLS = [
         ...(changed.length ? { changed } : {}), ...(added.length ? { added } : {}), ...(removed.length ? { removed } : {}),
         ...(snaps.size ? { snapped: [...snaps.keys()].map((x) => `${x.name} from [${x.from.map(toMm).join(', ')}]`) } : {}),
         shapes: shapes.map((x, k) => `#${k + 1} ${x.name || x.kind} (${x.kind})`),
-        ...report(fp, model),
+        ...(await report(fp, model)),
         ...(await saved(ctx, lib, id)),
       };
     },

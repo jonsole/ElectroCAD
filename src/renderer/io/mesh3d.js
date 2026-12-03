@@ -10,6 +10,7 @@
 import { unzip } from '../core/zip.js';
 import { parseXml } from './xml.js';
 import { readDabble } from './dabble.js';
+import { loadHoleKernel } from '../library/holes.js';
 
 const GREY = '#8a8f98';
 export const MODEL_EXTENSIONS = ['dabble', '3mf', 'glb', 'stl'];
@@ -19,7 +20,11 @@ export async function readModelFile(name, bytes) {
   const ext = String(name).split('.').pop().toLowerCase();
   const base = String(name).replace(/\.[^.]+$/, '');
   let r;
-  if (ext === 'dabble') r = readDabble(new TextDecoder().decode(bytes));
+  if (ext === 'dabble') {
+    const text = new TextDecoder().decode(bytes);
+    if (/"hole"\s*:\s*true/.test(text)) await loadHoleKernel(); // it has holes to cut
+    r = readDabble(text);
+  }
   else if (ext === '3mf') r = await read3mf(bytes);
   else if (ext === 'glb') r = readGlb(bytes);
   else if (ext === 'stl') r = readStl(bytes);

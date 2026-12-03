@@ -18,6 +18,7 @@ import { readExcellon, drillShapes } from '../core/gerber/excellon.js';
 import { boardArea } from '../core/zones.js';
 import { bfFootprint, bfRef } from '../core/footprint.js';
 import { modelMesh, placeholderMesh, isMetal, materialColor } from '../library/models.js';
+import { holeKernel } from '../library/holes.js';
 
 const CL = ClipperLib;
 const MM = 1e6;
@@ -130,7 +131,7 @@ let nextFill = 1;
 export function boardSignature(project, fills = new Map()) {
   const { schematic: _s, ...rest } = project;
   const f = [...fills].map(([id, fill]) => { if (fill && typeof fill === 'object' && !fillIds.has(fill)) fillIds.set(fill, nextFill++); return `${id}:${fill && typeof fill === 'object' ? fillIds.get(fill) : ''}`; });
-  return JSON.stringify(rest) + '|' + f.join(',');
+  return JSON.stringify(rest) + '|' + f.join(',') + (holeKernel() ? '|holes' : ''); // holes cut once their kernel is in
 }
 
 /**
