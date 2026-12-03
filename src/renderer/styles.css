@@ -1148,6 +1148,8 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .ai-input:focus { outline: none; border-color: var(--accent); }
 .ai-compose-btns { display: flex; gap: calc(4px * var(--d)); }
 .ai-compose-btns .btn { height: calc(34px * var(--dh)); min-width: calc(34px * var(--dh)); padding: 0 calc(8px * var(--d)); }
+.ai-pending { display: flex; align-items: center; gap: calc(6px * var(--d)); padding: calc(4px * var(--d)) calc(10px * var(--d)); border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); }
+.ai-pending span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-attach.active { color: var(--accent); background: var(--accent-soft); }
 .ai-send.disabled { opacity: .4; pointer-events: none; }
 .ai-panel { flex: 1; overflow-y: auto; padding: calc(10px * var(--d)); display: flex; flex-direction: column; gap: calc(8px * var(--d)); font-size: 13px; }

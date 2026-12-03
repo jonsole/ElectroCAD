@@ -151,7 +151,7 @@ function safeLookup(host, opts, cb) {
   });
 }
 
-function getOnce(url, signal) {
+function getOnce(url, signal, { binary = false, max = MAX_BYTES } = {}) {
   return new Promise((resolve, reject) => {
     const u = new URL(url);
     if (!/^https?:$/.test(u.protocol)) return reject(new Error('Only http and https pages can be fetched.'));
@@ -161,7 +161,7 @@ function getOnce(url, signal) {
     const mod = u.protocol === 'https:' ? https : http;
     const req = mod.get(u, {
       ...(testing ? {} : { lookup: safeLookup }), signal, timeout: 15000,
-      headers: { 'user-agent': 'Mozilla/5.0 (ElectroCAD AI page reader)', accept: 'text/html,application/xhtml+xml,text/plain,application/json;q=0.9,*/*;q=0.5', 'accept-encoding': 'gzip, deflate, br' },
+      headers: { 'user-agent': 'Mozilla/5.0 (ElectroCAD AI page reader)', accept: binary ? 'application/pdf,*/*;q=0.5' : 'text/html,application/xhtml+xml,text/plain,application/json;q=0.9,*/*;q=0.5', 'accept-encoding': 'gzip, deflate, br' },
     }, (res) => {
       if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
         res.resume();
@@ -174,10 +174,10 @@ function getOnce(url, signal) {
       stream.on('data', (c) => {
         if (cut) return;
         size += c.length;
-        if (size > MAX_BYTES) { cut = true; chunks.push(c.subarray(0, c.length - (size - MAX_BYTES))); req.destroy(); stream.emit('end'); return; }
+        if (size > max) { cut = true; chunks.push(c.subarray(0, c.length - (size - max))); req.destroy(); stream.emit('end'); return; }
         chunks.push(c);
       });
-      stream.on('end', () => resolve({ status: res.statusCode, contentType: res.headers['content-type'] || '', body: Buffer.concat(chunks).toString('utf8'), truncated: cut, url: u.toString() }));
+      stream.on('end', () => { const all = Buffer.concat(chunks); resolve({ status: res.statusCode, contentType: res.headers['content-type'] || '', ...(binary ? { bytes: new Uint8Array(all.buffer, all.byteOffset, all.length) } : { body: all.toString('utf8') }), truncated: cut, url: u.toString() }); });
       stream.on('error', (e) => { if (!cut) reject(e); });
     });
     req.on('timeout', () => req.destroy(new Error('The page took too long to answer.')));
@@ -185,10 +185,10 @@ function getOnce(url, signal) {
   });
 }
 
-async function fetchPage(url, signal) {
+async function fetchPage(url, signal, opts) {
   let at = url;
   for (let hop = 0; hop < 6; hop++) {
-    const r = await getOnce(at, signal);
+    const r = await getOnce(at, signal, opts);
     if (!r.redirect) return r;
     at = r.redirect;
   }
@@ -202,6 +202,16 @@ function registerWebFetch(ipcMain) {
     try {
       const r = await fetchPage(String(url), ac.signal);
       return r;
+    } catch (err) {
+      return { error: (err && err.message) || String(err) };
+    } finally { clearTimeout(t); }
+  });
+  // a file as bytes (a datasheet PDF for read_pdf_pages, #151): the same rules, up to 40 MB
+  ipcMain.handle('ai:web-fetch-bytes', async (_e, url) => {
+    const ac = new AbortController();
+    const t = setTimeout(() => ac.abort(), 60000);
+    try {
+      return await fetchPage(String(url), ac.signal, { binary: true, max: 40 * 1024 * 1024 });
     } catch (err) {
       return { error: (err && err.message) || String(err) };
     } finally { clearTimeout(t); }

@@ -9,6 +9,7 @@
 
 import { AGENT_TOOLS, runTool, toolByName, projectSummary } from '../agent/index.js';
 import { FETCH_PAGE, pageFetchAvailable } from './webtool.js';
+import { makePdfTool } from './pdftool.js';
 import { AiError, addUsage } from './providers.js';
 import { BUILTIN_LIBRARIES } from '../library/starter.js';
 
@@ -35,6 +36,7 @@ How to work:
 - 3D models: a footprint you make gets a generated model; check it with get_footprint_model and, from the datasheet's package drawing, change its numbers or build it from shapes with set_footprint_model (body, leads onto their pads, pin-1 mark, lens…); change a few shapes by name with edit_model_shapes (move, resize, add, remove; snap a lead onto the body). Look at what you built with render_footprint_model (xray shows leads inside a body) and fix what's wrong before you say it's done. Then update_from_library so placed components show it.
 - Keep replies short and plain: say what you found or what you changed, with references and values. Don't repeat the summary back.
 - If you have web tools (web_search and web_fetch, or fetch_page), use them for facts you need, such as a part's pinout, package or ratings from its datasheet. Say where the numbers came from.
+- For a footprint's or a model's sizes, read the datasheet's drawing with read_pdf_pages (the PDF's address, or a PDF the user attached): list its pages first, then look at the package drawing and land pattern pages. Don't guess a size the drawing gives.
 - You can't order parts, send files to a manufacturer or change the user's settings.`;
 
 const MAX_STEPS = 30;
@@ -108,6 +110,23 @@ export class ChatSession {
     this.listeners = new Set();
     this.busy = false;
     this.abort = null;
+    this.files = new Map(); // PDFs attached in this chat: name -> { name, bytes } (not saved with it)
+    const native = typeof window !== 'undefined' ? window.electroNative || null : null;
+    this.pdfTool = makePdfTool({
+      open: async (bytes) => (await import('./pdfdoc.js')).openPdf(bytes),
+      fetchBytes: native?.aiWebFetchBytes ? (url) => native.aiWebFetchBytes(url) : null,
+      files: () => this.files,
+    });
+  }
+
+  /** Keep a PDF for read_pdf_pages: its name in this chat (made unique). */
+  attachFile(name, bytes) {
+    const same = [...this.files.values()].find((f) => f.bytes === bytes);
+    if (same) return same.name; // sent again (Retry)
+    let n = name, k = 1;
+    while ([...this.files.keys()].some((x) => x.toLowerCase() === n.toLowerCase())) n = name.replace(/(\.pdf)?$/i, ` (${++k})$1`);
+    this.files.set(n, { name: n, bytes });
+    return n;
   }
 
   on(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
@@ -117,6 +136,7 @@ export class ChatSession {
     this.stop();
     this.messages = [];
     this.turns = [];
+    this.files = new Map();
   }
 
   /** Carry on a saved chat (history.js): its conversation, and its turns to show (they can't be undone). */
@@ -133,16 +153,19 @@ export class ChatSession {
   }
 
   /** Send a user message (text, optional image { mediaType, data }). Resolves when the reply is finished. */
-  async send(text, { image } = {}) {
+  async send(text, { image, pdf } = {}) {
     if (this.busy) throw new Error('Wait for the current reply (or press Stop).');
     const scope = this.getScope();
     this.scope = scope;
     const userMsg = { role: 'user', content: [{ type: 'text', text }] };
     if (image) userMsg.content.push({ type: 'image', mediaType: image.mediaType, data: image.data });
+    // a PDF goes to read_pdf_pages, not into the message: the AI picks the pages it needs
+    const file = pdf ? this.attachFile(pdf.name, pdf.bytes) : null;
+    if (file) userMsg.content.push({ type: 'text', text: `[The user attached a PDF, "${file}" (${Math.max(1, Math.round(pdf.bytes.length / 1024))} KB). Read it with read_pdf_pages, file "${file}".]` });
     // the Project as it is now goes after the user's words (after the cache breakpoint)
     userMsg.content.push({ type: 'text', text: `<project_summary>\n${JSON.stringify(scope.summary())}\n</project_summary>` });
-    this.turns.push({ kind: 'user', text, image: !!image });
-    this.emit({ type: 'user', msg: { text, image } });
+    this.turns.push({ kind: 'user', text, image: !!image, ...(file ? { file } : {}) });
+    this.emit({ type: 'user', msg: { text, image, file } });
 
     const reply = {
       id: Math.random().toString(36).slice(2),
@@ -158,7 +181,7 @@ export class ChatSession {
     try {
       const provider = await this.getProvider();
       // fetch_page for models without their own web tools (desktop only)
-      this.extra = pageFetchAvailable && !provider.web ? [FETCH_PAGE] : [];
+      this.extra = [...(pageFetchAvailable && !provider.web ? [FETCH_PAGE] : []), this.pdfTool];
       this.tools = [...scope.tools, ...this.extra];
       for (let step = 0; step < MAX_STEPS; step++) {
         if (this.abort.signal.aborted) throw new AiError('cancelled', 'Stopped.');

@@ -25,7 +25,7 @@ const clip = (v) => {
 
 /** A turn as it is kept: plain data, no undo history. */
 function keepTurn(t) {
-  if (t.kind === 'user') return { kind: 'user', text: t.text, ...(t.image ? { image: true } : {}) };
+  if (t.kind === 'user') return { kind: 'user', text: t.text, ...(t.image ? { image: true } : {}), ...(t.file ? { file: t.file } : {}) };
   return {
     kind: 'reply', text: t.text || '',
     chips: (t.chips || []).map((c) => ({ id: c.id, name: c.name, input: c.input ?? {}, status: c.status === 'running' || c.status === 'waiting' ? 'skipped' : c.status, result: clip(c.result), ...(c.web ? { web: true } : {}) })),
