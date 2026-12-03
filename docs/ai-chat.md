@@ -39,6 +39,15 @@ Settings → AI:
 
 ## What it can do
 
+- **Datasheets (#151):** the AI can read a datasheet's drawings, such as package dimensions and the
+  recommended land pattern, instead of guessing sizes. Attach a PDF with the **PDF** button beside the
+  camera (it goes with your next message), or, in the desktop app, the AI downloads one from the web
+  (public addresses only, up to 40 MB). It first gets the page list with each page's text, with the
+  drawing pages marked, then asks for the pages it needs: up to 4 at a time, each sent as a picture
+  (about 1,500 pixels; a region of one page can be drawn bigger for small print) beside its text.
+  Only the pages it asks for are sent, which keeps the cost down. pdf.js is loaded only when a PDF is
+  opened. A saved chat keeps a note that a PDF was attached, not the PDF: attach it again to read it.
+
 - **Read:** a summary of the project, components, nets, the parts and footprints in your libraries
   (search with wildcards, `74HC*`), ERC and DRC, and the board.
 - **Schematic:** place parts (in free space on the page, clear of the title block, when no position
@@ -128,7 +137,7 @@ Settings → AI:
   `models.js` (3D models), `board.js`, `copper.js` (pads, tracks, vias, zones), `notes.js`, `undo.js`, `schema.js` (input checks).
 - `src/renderer/ai/`: `chat.js` (the loop and the system prompt), `history.js` (saved chats), `providers.js` (Anthropic and
   OpenAI-compatible adapters), `config.js` (settings, keys, the desktop request bridge), `window.js`,
-  `settings.js`, `webtool.js` (`fetch_page`).
+  `settings.js`, `webtool.js` (`fetch_page`), `pdftool.js` (`read_pdf_pages`) and `pdfdoc.js` (pdf.js).
 - `electron/ai.js`: keys and requests on the desktop; `electron/main.js` keeps saved chats in
   `<userData>/chats/`.
 - Tests: `test/agent*.test.js`, `test/ai-chat.test.js`, `test/ai-providers.test.js`, and

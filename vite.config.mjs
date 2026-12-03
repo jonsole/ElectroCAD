@@ -23,5 +23,6 @@ export default defineConfig({
   base: './',
   define: { __APP_VERSION__: JSON.stringify(version), __APP_BUILD__: JSON.stringify(build) },
   build: { outDir: path.join(here, 'dist'), emptyOutDir: true, target: 'chrome120' },
-  server: { port: 5190, strictPort: true },
+  // the dev server may serve files from the whole project: pdf.js's worker (#151) is in its node_modules
+  server: { port: 5190, strictPort: true, fs: { allow: [here] } },
 });

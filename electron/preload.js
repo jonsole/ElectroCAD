@@ -34,6 +34,7 @@ contextBridge.exposeInMainWorld('electroNative', {
   aiFetch: call('ai:fetch'),
   aiCancel: call('ai:cancel'),
   aiWebFetch: call('ai:web-fetch'),
+  aiWebFetchBytes: call('ai:web-fetch-bytes'),
   onAiEvent: (fn) => { const h = (_e, ev) => fn(ev); ipcRenderer.on('ai:event', h); return () => ipcRenderer.removeListener('ai:event', h); },
   smokeShot: call('smoke:shot'),
   smokeDialog: call('smoke:dialog'),

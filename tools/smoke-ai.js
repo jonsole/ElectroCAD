@@ -142,6 +142,31 @@ document.querySelector('.modal-backdrop .modal-head .btn')?.click();
 await tick();
 app.ai.newChat();
 
+// the AI reads a datasheet's drawing (#151): page 2 of a PDF on the web (fetched by the desktop app,
+// opened with pdf.js), then of a PDF attached in the chat, comes back to the model as a picture
+app.ai.input.value = 'Read the datasheet drawing';
+await app.ai.sendFromInput();
+const read = [...app.ai.replyEls.values()].at(-1);
+check('pdf from the web: picture', /I saw a picture \(\d+ characters\)/.test(read?.el.textContent || ''), read?.el.textContent.slice(0, 400));
+check('pdf chip', /read pdf pages/.test(read?.el.querySelector('.ai-chip summary')?.textContent || '') && !!read.el.querySelector('.ai-chip img.ai-tool-pic'));
+check('pdf text', /Package Dimensions: SOT-23-5/.test(read?.el.querySelector('.ai-chip pre:last-of-type')?.textContent || read?.el.textContent || ''));
+app.ai.newChat();
+const pdfBytes = new Uint8Array(await (await fetch(`${fakeUrl}/datasheet.pdf`)).arrayBuffer());
+await app.ai.attachPdf('TST1234.pdf', pdfBytes);
+check('pdf pending', /TST1234\.pdf \(2 KB\)/.test(win.querySelector('.ai-pending')?.textContent || ''), win.querySelector('.ai-pending')?.textContent);
+app.ai.input.value = 'Here is the datasheet';
+await app.ai.sendFromInput();
+const att = [...app.ai.replyEls.values()].at(-1);
+check('attached pdf: picture', /I saw a picture/.test(att?.el.textContent || '') && win.querySelector('.ai-pending').style.display === 'none', att?.el.textContent.slice(0, 400));
+check('attached pdf shown', [...win.querySelectorAll('.ai-user')].some((m) => /PDF: TST1234\.pdf/.test(m.textContent)));
+await native.smokeShot('/tmp/electrocad-ai-pdf.png');
+{ // the page as the AI saw it, to look at (the save adds .ecad)
+  const src = att?.el.querySelector('.ai-chip img.ai-tool-pic')?.src || '', bin = atob(src.slice(src.indexOf(',') + 1)), b = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
+  await native.smokeDialog('/tmp/electrocad-ai-pdf-page.jpg.ecad'); await native.exportFile('page.jpg', b, 'project');
+}
+app.ai.newChat();
+
 // a reply's usage shows under it: requests, tokens, the share from the cache, and the cost at list prices
 {
   const r = { id: 'usage1', kind: 'reply', text: 'Done.', chips: [], cards: [], sources: [], error: null, refusal: null, done: true, edits: 0, restored: true,

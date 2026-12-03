@@ -120,6 +120,11 @@ export class AiWindow {
     });
     this.input.addEventListener('keyup', (e) => e.stopPropagation());
     this.attachBtn = button({ icon: 'attach', title: 'Attach a picture of the view to the next message', size: 16, cls: 'ai-attach', onClick: () => this.setAttach(!this.attach) });
+    // a PDF (a datasheet) for the AI to read with read_pdf_pages (#151)
+    this.pdfIn = h('input', { type: 'file', accept: 'application/pdf,.pdf', style: { display: 'none' } });
+    this.pdfIn.addEventListener('change', async () => { const f = this.pdfIn.files?.[0]; this.pdfIn.value = ''; if (f) await this.attachPdf(f.name, new Uint8Array(await f.arrayBuffer())); });
+    this.pdfBtn = button({ icon: 'pdf', title: 'Attach a PDF (a datasheet) to the next message', size: 16, cls: 'ai-attach ai-pdf', onClick: () => this.pdfIn.click() });
+    this.pdfEl = h('div', { class: 'ai-pending', style: { display: 'none' } });
     this.sendBtn = button({ icon: 'send', title: 'Send (Enter)', size: 16, cls: 'btn-primary ai-send', onClick: () => this.sendFromInput() });
     this.stopBtn = button({ icon: 'stop', label: 'Stop', size: 14, cls: 'btn-outline ai-stop', onClick: () => this.session.stop() });
     this.stopBtn.style.display = 'none';
@@ -127,7 +132,8 @@ export class AiWindow {
     const grip = h('div', { class: 'ai-grip', title: 'Resize' });
     this.el = h('div', { class: 'ai-win', role: 'dialog', 'aria-label': 'AI chat' },
       this.head, this.list, this.panelEl,
-      h('div', { class: 'ai-compose' }, this.input, h('div', { class: 'ai-compose-btns' }, this.attachBtn, this.stopBtn, this.sendBtn)),
+      this.pdfEl,
+      h('div', { class: 'ai-compose' }, this.input, h('div', { class: 'ai-compose-btns' }, this.pdfBtn, this.attachBtn, this.stopBtn, this.sendBtn), this.pdfIn),
       this.footer, grip);
     this.el.style.display = 'none';
     document.body.append(this.el);
@@ -296,7 +302,7 @@ export class AiWindow {
     this.showPanel(null);
     this.session.turns.forEach((t, i) => {
       if (t.kind === 'user') {
-        this.list.append(h('div', { class: 'ai-msg ai-user' }, t.image ? h('div', { class: 'ai-dim' }, '(A picture of the view was attached)') : null, h('div', { class: 'ai-text' }, t.text)));
+        this.list.append(h('div', { class: 'ai-msg ai-user' }, t.image ? h('div', { class: 'ai-dim' }, '(A picture of the view was attached)') : null, t.file ? h('div', { class: 'ai-dim' }, `(PDF attached: ${t.file}; attach it again to read it in this chat)`) : null, h('div', { class: 'ai-text' }, t.text)));
         return;
       }
       t.id ||= `saved-${i}`;
@@ -390,14 +396,26 @@ export class AiWindow {
     let image = null;
     if (this.attach) { try { image = this.snapshot(); } catch (e) { toast(`Couldn't capture the view: ${e.message}`, 'error'); } }
     this.setAttach(false);
-    await this.send(text, image);
+    const pdf = this.pendingPdf;
+    this.attachPdf(null);
+    await this.send(text, image, pdf);
   }
 
-  async send(text, image) {
+  /** Hold a PDF to go with the next message (null: none), shown above the input. */
+  async attachPdf(name, bytes) {
+    if (name && !new TextDecoder().decode(bytes.subarray(0, 1024)).includes('%PDF-')) { toast(`${name} isn't a PDF.`, 'error'); return; }
+    this.pendingPdf = name ? { name, bytes } : null;
+    clear(this.pdfEl);
+    this.pdfEl.style.display = name ? '' : 'none';
+    this.pdfBtn.classList.toggle('active', !!name);
+    if (name) this.pdfEl.append(h('span', {}, `PDF: ${name} (${Math.max(1, Math.round(bytes.length / 1024))} KB) goes with your next message`), button({ icon: 'close', title: 'Don\'t attach it', size: 12, cls: 'btn-ghost', onClick: () => this.attachPdf(null) }));
+  }
+
+  async send(text, image, pdf) {
     if (this.panel) this.showPanel(null);
     if (this.chat && this.chat.projectId !== this.app.project.id) this.projectChanged();
-    this.lastSent = { text, image };
-    await this.session.send(text, image ? { image } : {});
+    this.lastSent = { text, image, pdf };
+    await this.session.send(text, { ...(image ? { image } : {}), ...(pdf ? { pdf } : {}) });
   }
 
   // ------------------------------------------------------------------ session events
@@ -411,7 +429,7 @@ export class AiWindow {
       this._ensureChat();
       this._saveSoon();
       if (this.setupEl) { this.setupEl.remove(); this.setupEl = null; }
-      const m = h('div', { class: 'ai-msg ai-user' }, ev.msg.image ? h('img', { class: 'ai-shot', src: ev.msg.image.url, alt: 'Picture of the view' }) : null, h('div', { class: 'ai-text' }, ev.msg.text));
+      const m = h('div', { class: 'ai-msg ai-user' }, ev.msg.image ? h('img', { class: 'ai-shot', src: ev.msg.image.url, alt: 'Picture of the view' }) : null, ev.msg.file ? h('div', { class: 'ai-dim' }, `PDF: ${ev.msg.file}`) : null, h('div', { class: 'ai-text' }, ev.msg.text));
       this.list.append(m);
       this._scroll();
       return;
@@ -536,7 +554,7 @@ export class AiWindow {
       if (prev.length) prev[prev.length - 1].remove();
       const lastUser = this.session.turns.map((t) => t.kind).lastIndexOf('user');
       if (lastUser >= 0) this.session.turns.splice(lastUser, 1);
-      return this.send(this.lastSent.text, this.lastSent.image);
+      return this.send(this.lastSent.text, this.lastSent.image, this.lastSent.pdf);
     }
   }
 
