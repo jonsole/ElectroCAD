@@ -106,10 +106,13 @@ export class Viewer3D {
     return b.isEmpty() ? null : { min: b.min.toArray(), max: b.max.toArray() };
   }
 
-  /** Look at what's shown from a preset direction ('iso', 'top', 'bottom', 'front', 'side'), framing it. */
-  view(preset = 'iso') {
-    const b = this.bounds() || { min: [-5, -5, 0], max: [5, 5, 2] };
-    const c = b.min.map((v, i) => (v + b.max[i]) / 2), size = Math.max(...b.max.map((v, i) => v - b.min[i]), 1);
+  /**
+   * Look at what's shown from a preset direction ('iso', 'top', 'bottom', 'front', 'side'), framing it,
+   * or framing `box` ({ min, max }, mm) when given.
+   */
+  view(preset = 'iso', box = null) {
+    const b = box || this.bounds() || { min: [-5, -5, 0], max: [5, 5, 2] };
+    const c = b.min.map((v, i) => (v + b.max[i]) / 2), size = Math.max(...b.max.map((v, i) => v - b.min[i]), box ? 0.05 : 1);
     const dir = { iso: [0.9, -1.2, 1.0], top: [0, -0.0001, 1], bottom: [0, 0.0001, -1], front: [0, -1, 0.0001], side: [1, 0, 0.0001] }[preset] || [0.9, -1.2, 1];
     const l = Math.hypot(...dir), dist = (size * 0.8) / Math.tan((this.camera.fov * Math.PI) / 360);
     this.camera.position.set(c[0] + (dir[0] / l) * dist, c[1] + (dir[1] / l) * dist, c[2] + (dir[2] / l) * dist);

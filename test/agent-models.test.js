@@ -93,11 +93,22 @@ test('render_footprint_model: the picture comes from the app\'s renderer, with t
   const ctx2 = { ...f.ctx, renderModel: async (fp, o) => { asked.push([fp.name, o]); return { mediaType: 'image/jpeg', data: 'QQ==', width: 800, height: 800, views: o.views.map((id) => ({ id, label: id })) }; } };
   const r = await runTool(ctx2, 'render_footprint_model', { footprint: 'SOIC-8_3.9x4.9mm_P1.27mm', views: ['top', 'side'], xray: true }, AGENT_TOOLS);
   assert.ok(r.ok, r.error);
-  assert.deepEqual(asked, [['SOIC-8_3.9x4.9mm_P1.27mm', { views: ['top', 'side'], xray: true }]]);
+  assert.deepEqual(asked, [['SOIC-8_3.9x4.9mm_P1.27mm', { views: ['top', 'side'], xray: true, frame: null, zoom: 1, size: 400 }]]);
   assert.deepEqual(r.result.images, [{ mediaType: 'image/jpeg', data: 'QQ==' }]);
   assert.deepEqual(r.result.views, ['top', 'side']);
   assert.deepEqual(r.result.problems, []);
   assert.ok(r.result.height > 1.4);
+  // a close-up (#157): the box round lead 1 and its pad, with a margin; unknown names are listed
+  asked.length = 0;
+  const c = await runTool(ctx2, 'render_footprint_model', { footprint: 'SOIC-8_3.9x4.9mm_P1.27mm', views: ['top'], frame: ['lead 1', 'pad:1'], zoom: 2, size: 800 }, AGENT_TOOLS);
+  assert.ok(c.ok, c.error);
+  const o = asked[0][1], fr = o.frame;
+  assert.equal(o.zoom, 2); assert.equal(o.size, 800);
+  assert.ok(fr.min[0] < -3.4 && fr.max[0] > -2 && fr.max[0] < -1, `x ${fr.min[0]}..${fr.max[0]}: round the lead and pad 1 (x -3.45..-1.95)`);
+  assert.ok(fr.max[1] - fr.min[1] < 1.6, 'only pin 1\'s row');
+  const no = await runTool(ctx2, 'render_footprint_model', { footprint: 'SOIC-8_3.9x4.9mm_P1.27mm', frame: ['Tab'] }, AGENT_TOOLS);
+  assert.match(no.error, /no shape Tab\. The model's shapes: Body, Lead 1, .*Pin 1 mark\. Pads go as pad:1/);
+  assert.match((await runTool(ctx2, 'render_footprint_model', { footprint: 'SOIC-8_3.9x4.9mm_P1.27mm', frame: ['pad:9'] }, AGENT_TOOLS)).error, /has no pad 9\. Its pads: 1, 2/);
 });
 
 test('a shell drawn over the leads: each lead is reported hidden inside it', async () => {

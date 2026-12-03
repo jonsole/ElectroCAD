@@ -149,6 +149,38 @@ async function saved(ctx, lib, id) {
   return { usedBy: users.map((u) => u.name), ...(placed ? { next: 'Components in this project use it: run update_from_library to show the new model on the board.' } : {}), note: NOT_UNDONE };
 }
 
+/**
+ * The box (mesh frame, mm) round the shapes named and pads (pad:3) in `refs`, with a margin, for a
+ * close-up (#157). An unknown name is refused with the names there are.
+ */
+function frameBox(fp, m, refs) {
+  const parts = m ? modelMesh(fp, m) : [];
+  const named = m && m.source !== 'mesh' ? new Map(modelShapes(fp, m).map((x) => [x.id, x.name || x.kind])) : null;
+  const nameOf = (p) => (named ? named.get(p.shapeId) : p.name) || '';
+  const pick = [];
+  for (const ref of refs) {
+    const pn = /^pad\s*:?\s*(.+)$/i.exec(String(ref).trim());
+    if (pn) {
+      const pads = (fp.pads || []).filter((p) => String(p.number) === pn[1].trim());
+      if (!pads.length) throw new ToolError(`frame: ${fp.name} has no pad ${pn[1].trim()}. Its pads: ${[...new Set((fp.pads || []).map((p) => p.number).filter(Boolean))].join(', ')}.`);
+      for (const p of pads) {
+        const turned = Math.abs((((p.rot || 0) % 180) + 180) % 180 - 90) < 1, [w, h] = (turned ? [p.size[1], p.size[0]] : p.size).map((v) => v / 2e6);
+        pick.push({ positions: [p.at[0] / 1e6 - w, -p.at[1] / 1e6 - h, -0.05, p.at[0] / 1e6 + w, -p.at[1] / 1e6 + h, 0.05] });
+      }
+      continue;
+    }
+    const hit = parts.filter((p) => low(nameOf(p)) === low(ref));
+    if (!hit.length) {
+      const names = [...new Set(parts.map(nameOf).filter(Boolean))];
+      throw new ToolError(`frame: there's no shape ${ref}.${names.length ? ` The model's shapes: ${names.join(', ')}.` : ' The model has no named shapes.'} Pads go as pad:1.`);
+    }
+    pick.push(...hit);
+  }
+  const b = meshBounds(pick);
+  const ext = Math.max(...b.max.map((v, k) => v - b.min[k])), e = Math.max(0.25, 0.15 * ext);
+  return { min: b.min.map((v) => v - e), max: b.max.map((v) => v + e) };
+}
+
 /** Fit the shape called `name` to the fab outline (#155); `find` picks it (default: by name). */
 function fitBody(fp, shapes, name, find) {
   const s = find ? find(name) : shapes.find((x) => low(x.name) === low(name));
@@ -216,25 +248,31 @@ export const MODEL_TOOLS = [
   },
   {
     name: 'render_footprint_model', kind: 'read',
-    description: 'Look at a footprint\'s 3D model: a picture of it on a piece of board with its pads, from several sides in one image (iso, and square-on top, front and side views with rulers in the footprint\'s mm: x right, y down, z up from the board\'s top). Use it after building or changing a model, to see that the body, leads and marks are where they should be; xray makes the body and every other shape but the leads see-through, to show leads inside a body or shell. Also gives the model\'s problems.',
+    description: 'Look at a footprint\'s 3D model: a picture of it on a piece of board with its pads, from several sides in one image (iso, and square-on top, front and side views with rulers in the footprint\'s mm: x right, y down, z up from the board\'s top). Use it after building or changing a model, to see that the body, leads and marks are where they should be; xray makes the body and every other shape but the leads see-through, to show leads inside a body or shell. For small details, a close-up: frame shapes by name or pads (pad:3), and zoom. Also gives the model\'s problems.',
     inputSchema: {
       type: 'object', additionalProperties: false,
       properties: {
         ref: str('A component, e.g. U1: the footprint it has'), footprint: str('A footprint name (from list_footprints)'), library: str('Library id, when the name is in more than one'),
         views: { type: 'array', items: { type: 'string', enum: ['iso', 'top', 'front', 'side', 'bottom'] }, minItems: 1, maxItems: 5, description: 'Which views (default iso, top, front, side)' },
         xray: { type: 'boolean', description: 'Everything but the leads see-through, to show leads inside a body or shell' },
+        frame: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 50, description: 'A close-up: the views frame just these shapes (by name) and pads (pad:3), with a margin; the rest stays drawn round them, and the rulers cover the close-up' },
+        zoom: { type: 'number', minimum: 1, maximum: 50, description: 'Closer in on the centre of what\'s framed (default 1)' },
+        size: { type: 'integer', minimum: 200, maximum: 800, description: 'Each view\'s size in pixels (default 400; up to 800 for one view, 500 for more)' },
       },
     },
     async run(ctx, i) {
       if (!ctx.renderModel) throw new ToolError('Pictures can\'t be made here (there\'s no 3D renderer). Use get_footprint_model\'s extent and problems instead.');
       const { fp, where } = findFootprint(ctx, i);
       const m = fp.model || null;
+      const frame = i.frame ? frameBox(fp, m, i.frame) : null;
       let pic;
-      try { pic = await ctx.renderModel(fp, { views: i.views || ['iso', 'top', 'front', 'side'], xray: !!i.xray }); } catch (e) { throw new ToolError(`The picture couldn't be made: ${e?.message || e}`); }
+      try { pic = await ctx.renderModel(fp, { views: i.views || ['iso', 'top', 'front', 'side'], xray: !!i.xray, frame, zoom: i.zoom || 1, size: i.size || 400 }); } catch (e) { throw new ToolError(`The picture couldn't be made: ${e?.message || e}`); }
+      const rg = pic.region;
       return {
         footprint: fp.name, in: where,
         model: m ? m.source : 'none (shown as a grey box the size of its courtyard)',
         views: pic.views.map((v) => v.label), ...(i.xray ? { xray: 'everything but the leads is drawn see-through' } : {}),
+        ...((frame || i.zoom > 1) && rg ? { closeUp: { x: [r3(rg.min[0]), r3(rg.max[0])], y: [r3(-rg.max[1]), r3(-rg.min[1])], z: [r3(rg.min[2]), r3(rg.max[2])] } } : {}),
         ...(m && m.source !== 'mesh' ? report(fp, m) : {}),
         picture: `${pic.width}×${pic.height}, attached. The board is green, pads and metal are silver. Rulers: the footprint's coordinates in mm.`,
         images: [{ mediaType: pic.mediaType, data: pic.data }],

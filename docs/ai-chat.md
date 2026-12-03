@@ -80,7 +80,10 @@ Settings → AI:
   of it on a piece of board with its pads, from the front left (iso) and square-on from the top,
   front and side, with rulers in the footprint's mm. **X-ray** makes everything but the leads
   see-through, to show leads under a body or shell. The picture shows in the tool's box in the chat
-  (click it to see it bigger); saved chats don't keep it. The model's problems now include a lead
+  (click it to see it bigger); saved chats don't keep it. For small details it takes a **close-up**
+  (#157): the views frame just the shapes it names and pads (pad:3), with the rest of the model drawn
+  round them and the rulers covering only that region; it can zoom in further and make one view up
+  to 800 pixels. The model's problems now include a lead
   hidden inside a body or shell, and a pad a body sits on with no lead or terminal on it; and (#155) a
   shape that floats with nothing joining it to the board, a lead that doesn't start on a body, and a
   model more than 0.2 mm off the footprint's body outline on a side.
