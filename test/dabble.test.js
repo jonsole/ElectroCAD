@@ -51,8 +51,12 @@ test('reading a design: groups and colours as DabbleCAD draws them; what it can\
   assert.deepEqual(readDabble(design([{ type: 'group', mode: 'bundle', multicolor: true, color: '#00ff00', matrix: null, children: [box('#ff0000', 0), box('#0000ff', 30)] }])).parts.map((p) => p.color), ['#ff0000', '#0000ff']);
   // a bundle's parts carry its name (a board's parts are groups named by Reference)
   assert.deepEqual(readDabble(design([{ type: 'group', mode: 'bundle', name: 'R1', multicolor: true, matrix: null, children: [{ ...box('#ff0000', 0), name: 'Body' }] }])).parts.map((p) => p.name), ['R1: Body']);
-  assert.match(readDabble(design([box('#ff0000', 0, { params: { radius: 2 } })])).notes.join(), /square corners/);
-  assert.throws(() => readDabble(design([box('#ff0000', 0), { type: 'shape', kind: 'cone', matrix: null }, box('#ff0000', 0, { hole: true })])), /uses cones, holes, which only DabbleCAD can build.*export it as 3MF/);
+  // a rounded box comes in rounded (#149): still its box, more triangles; a hole on its own cuts nothing
+  const round = readDabble(design([box('#ff0000', 0, { params: { radius: 2 } })]));
+  assert.deepEqual(round.notes, []);
+  assert.ok(near(bounds(round.parts[0].positions), { min: [-10, -10, 0], max: [10, 10, 10] }) && round.parts[0].positions.length > 36 * 3);
+  assert.match(readDabble(design([box('#ff0000', 0), box('#ff0000', 0, { hole: true })])).notes.join(), /holes not in a group/);
+  assert.throws(() => readDabble(design([box('#ff0000', 0), { type: 'shape', kind: 'cone', matrix: null }])), /uses cones, which only DabbleCAD can build.*export it as 3MF/);
   assert.throws(() => readDabble('{"app":"Other"}'), /isn't a DabbleCAD design/);
   assert.throws(() => readDabble(design([box('#ff0000', 0, { hidden: true })])), /nothing to import/);
 });

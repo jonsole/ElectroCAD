@@ -11,6 +11,7 @@ import { symbolUsers } from '../core/library.js';
 import { drawFootprintPreview, unitThumbnail } from '../schematic/render.js';
 import { createViewer3d } from '../view/viewer3d.js';
 import { modelMesh, placeholderMesh, footprintBoardMesh, isMetal } from '../library/models.js';
+import { holeKernel, onHoleKernel } from '../library/holes.js';
 import { searchMatcher, SEARCH_TIP } from '../core/search.js';
 
 const VIEW_KEY = 'electrocad.fpPicker.view';
@@ -180,6 +181,7 @@ function footprintPreview(app) {
       }
       if (!sel) { viewer.setParts([]); return; }
       const fp = sel.item, parts = fp.model ? modelMesh(fp, fp.model) : [placeholderMesh(fp)];
+      if (!holeKernel()) onHoleKernel(show3d); // its holes are cut once the kernel is in
       viewer.setParts([...footprintBoardMesh(fp), ...parts.map((p) => ({ key: null, positions: p.positions, normals: p.normals, color: p.color, clear: p.clear, metal: isMetal(p.material) }))]);
       viewer.view('iso');
     };

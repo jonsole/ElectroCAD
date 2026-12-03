@@ -935,7 +935,7 @@
         "material"
       ],
       "additionalProperties": false,
-      "description": "One shape of a shapes model. box: at (the centre of its base), size [x, y, z], rot. cylinder: at (the centre of its base), r, h, axis. extrude: outline, at[2] its base height, h. lead: a lead from `from` (where it leaves the body) to pad `pad`, in a style, w wide and t thick.",
+      "description": "One shape of a shapes model. box: at (the centre of its base), size [x, y, z], rot, radius (its upright edges rounded), edgeRadius (all its edges rounded). cylinder: at (the centre of its base), r, h, axis. extrude: outline, raised by h along axis (default z) from at on that axis; for axis x its points are [y, z], for y [x, z]. hole: true makes the shape a cut-out, taken away from the shapes it overlaps. lead: a lead from `from` (where it leaves the body) to pad `pad`, in a style, w wide and t thick.",
       "properties": {
         "id": {
           "type": "string"
@@ -1012,7 +1012,22 @@
             "x",
             "y",
             "z"
-          ]
+          ],
+          "description": "cylinder: the way it points. extrude: the way it is raised (default z)."
+        },
+        "radius": {
+          "type": "number",
+          "minimum": 0,
+          "description": "box: its upright edges rounded to this radius (nm)."
+        },
+        "edgeRadius": {
+          "type": "number",
+          "minimum": 0,
+          "description": "box: all its edges rounded to this radius (nm)."
+        },
+        "hole": {
+          "type": "boolean",
+          "description": "A cut-out: taken away from the shapes it overlaps, not drawn itself."
         },
         "outline": {
           "type": "object",

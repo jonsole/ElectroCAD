@@ -10,6 +10,7 @@
 import { arcCircle } from '../core/geom.js';
 import { padShape } from '../core/collision.js';
 import { strokeText } from '../core/strokefont.js';
+import { cutHoles, holeKernel, loadHoleKernel } from './holes.js';
 
 const MM = 1e6;
 export const BOARD_THICKNESS = 1.6 * MM;
@@ -895,6 +896,72 @@ function sweep(out, nrm, path, w, t, round) {
   }
 }
 
+/**
+ * A box with rounded edges, in its own frame (mm, base centre at the origin): half sizes hx, hy, height
+ * h; its upright edges rounded to `rv` and, with `re`, all its edges to `re` (#149). Pushes the corners
+ * of its triangles through `at` (which places them) to `out`.
+ */
+function roundedBox(out, hx, hy, h, rv, re, at) {
+  const e = Math.max(0, Math.min(re || 0, hx, hy, h / 2)), R = Math.max(e, Math.min(rv || 0, hx, hy));
+  const nc = R > 0 ? 8 : 1;
+  // a ring at inset d: the plan shrunk by d, its corners rounded to R - d (anticlockwise from above)
+  const ring = (d, z) => {
+    const r = Math.max(0, R - d), pts = [];
+    for (const [k, sx, sy] of [[0, 1, 1], [1, -1, 1], [2, -1, -1], [3, 1, -1]]) {
+      const cx = sx * (hx - R), cy = sy * (hy - R);
+      for (let i = 0; i < nc; i++) { const a = ((k + (nc > 1 ? i / (nc - 1) : 0.5)) * Math.PI) / 2; pts.push(at([cx + r * Math.cos(a), cy + r * Math.sin(a), z])); }
+    }
+    return pts;
+  };
+  const layers = [];
+  if (e > 0) {
+    const m = 6;
+    for (let i = 0; i <= m; i++) { const t = (-Math.PI / 2) * (1 - i / m); layers.push(ring(e * (1 - Math.cos(t)), e + e * Math.sin(t))); }
+    for (let i = 0; i <= m; i++) { const t = (Math.PI / 2) * (i / m); layers.push(ring(e * (1 - Math.cos(t)), h - e + e * Math.sin(t))); }
+  } else layers.push(ring(0, 0), ring(0, h));
+  const same = (a, b) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+  const t3 = (a, b, c) => { if (!same(a, b) && !same(b, c) && !same(a, c)) tri(out, a, b, c); };
+  const n = layers[0].length;
+  for (let j = 1; j < layers.length; j++) {
+    const A = layers[j - 1], B = layers[j];
+    for (let i = 0; i < n; i++) { const i2 = (i + 1) % n; t3(A[i], A[i2], B[i2]); t3(A[i], B[i2], B[i]); }
+  }
+  const centre = (L) => L.reduce((m, q) => add(m, mul(q, 1 / L.length)), [0, 0, 0]);
+  const bot = layers[0], top = layers[layers.length - 1], cb = centre(bot), ct = centre(top);
+  for (let i = 0; i < n; i++) { const i2 = (i + 1) % n; t3(cb, bot[i2], bot[i]); t3(ct, top[i], top[i2]); }
+}
+
+/** A rounded box as triangles (mm): base centre at the origin, half sizes hx, hy, height h (as roundedBox). */
+export function roundedBoxMesh(hx, hy, h, rv, re) {
+  const out = [];
+  roundedBox(out, hx, hy, h, rv, re, (v) => v);
+  return out;
+}
+
+/** For an extrusion along `axis`: its outline's two coordinates and the one it rises along (indices into [x, y, z]). */
+export const extrudeAxes = (axis) => (axis === 'x' ? [1, 2, 0] : axis === 'y' ? [0, 2, 1] : [0, 1, 2]);
+
+/**
+ * An outline preset (#149): a rectangle `size` [w, h] centred on `centre` with its corners rounded to
+ * `r` (nm, clamped to half the shorter side), as { start, steps } with arcs. A stadium is r = half the
+ * shorter side.
+ */
+export function roundedOutline(centre, size, r = 0) {
+  const [cx, cy] = centre, [w, h] = size, x0 = cx - w / 2, x1 = cx + w / 2, y0 = cy - h / 2, y1 = cy + h / 2;
+  const k = Math.max(0, Math.min(r, w / 2, h / 2)), q = k * Math.SQRT1_2, R = (v) => Math.round(v);
+  if (!k) return { start: [R(x0), R(y0)], steps: [[x1, y0], [x1, y1], [x0, y1], [x0, y0]].map((p) => ({ to: p.map(R) })) };
+  const pts = [], arc = (to, mid) => pts.push({ to: to.map(R), mid: mid.map(R) });
+  const line = (to) => { const last = pts.length ? pts[pts.length - 1].to : null; if (!last || last[0] !== R(to[0]) || last[1] !== R(to[1])) pts.push({ to: to.map(R) }); };
+  const start = [x0 + k, y0];
+  line([x1 - k, y0]); arc([x1, y0 + k], [x1 - k + q, y0 + k - q]);
+  line([x1, y1 - k]); arc([x1 - k, y1], [x1 - k + q, y1 - k + q]);
+  line([x0 + k, y1]); arc([x0, y1 - k], [x0 + k - q, y1 - k + q]);
+  line([x0, y0 + k]); arc([x0 + k, y0], [x0 + k - q, y0 + k - q]);
+  const st = start.map(R);
+  return { start: st, steps: pts.filter((x, i) => i > 0 || x.to[0] !== st[0] || x.to[1] !== st[1]) };
+}
+export const stadiumOutline = (centre, size) => roundedOutline(centre, size, Math.min(size[0], size[1]) / 2);
+
 /** One shape as a mesh part: { shapeId, material, color, positions ([x, y, z, …] mm, triangles) }. */
 export function shapeMesh(fp, s) {
   const out = [];
@@ -902,7 +969,8 @@ export function shapeMesh(fp, s) {
     const [x, y, z] = s.at || [0, 0, 0], [sx, sy, sz] = (s.size || [MM, MM, MM]).map((v) => v / MM);
     const o = P(x, y, z), hx = sx / 2, hy = sy / 2;
     const corner = (dx, dy, dz) => rotate([o[0] + dx, o[1] + dy, o[2] + dz], o, s.rot);
-    cuboid(out, [corner(-hx, -hy, 0), corner(hx, -hy, 0), corner(hx, hy, 0), corner(-hx, hy, 0)], [corner(-hx, -hy, sz), corner(hx, -hy, sz), corner(hx, hy, sz), corner(-hx, hy, sz)]);
+    if (s.radius > 0 || s.edgeRadius > 0) roundedBox(out, hx, hy, sz, (s.radius || 0) / MM, (s.edgeRadius || 0) / MM, ([dx, dy, dz]) => corner(dx, dy, dz));
+    else cuboid(out, [corner(-hx, -hy, 0), corner(hx, -hy, 0), corner(hx, hy, 0), corner(-hx, hy, 0)], [corner(-hx, -hy, sz), corner(hx, -hy, sz), corner(hx, hy, sz), corner(-hx, hy, sz)]);
   } else if (s.kind === 'cylinder') {
     const [x, y, z] = s.at || [0, 0, 0], o = P(x, y, z), r = (s.r || MM) / MM, h = (s.h || MM) / MM, n = 32;
     const ring = Array.from({ length: n }, (_, i) => [r * Math.cos((2 * Math.PI * i) / n), r * Math.sin((2 * Math.PI * i) / n)]);
@@ -918,8 +986,14 @@ export function shapeMesh(fp, s) {
     }
   } else if (s.kind === 'extrude') {
     if (s.outline) {
-      const z0 = (s.at?.[2] || 0) / MM;
-      prism(out, outlinePoly(s.outline), z0, z0 + (s.h || MM) / MM);
+      // built in the outline's plane, rising along +w, then laid along its axis (#149)
+      const [iu, iv, iw] = extrudeAxes(s.axis), w0 = (s.at?.[iw] || 0) / MM, local = [];
+      prism(local, outlinePoly(s.outline).map(([u, v]) => [u, -v]), w0, w0 + (s.h || MM) / MM);
+      const put = ([u, v, w]) => { const f = [0, 0, 0]; f[iu] = u; f[iv] = v; f[iw] = w; return [f[0], -f[1], f[2]]; };
+      // the footprint frame is left-handed (y down) and an axis may turn it again: keep the faces outward
+      const det = [[1, 0, 0], [0, -1, 0], [0, 0, 1]], m = [0, 1, 2].map((r) => [iu, iv, iw].map((c) => det[r][c]));
+      const flip = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]) < 0;
+      for (let i = 0; i < local.length; i += 9) for (const k of flip ? [0, 2, 1] : [0, 1, 2]) out.push(...put(local.slice(i + 3 * k, i + 3 * k + 3)));
     }
   } else if (s.kind === 'lead') {
     const path = leadPath(fp, s), normals = [];
@@ -938,12 +1012,26 @@ function placeFn(pl) {
 
 /** The model as mesh parts (its placement applied). A Footprint with no model: [] (the viewer shows its box). */
 export function modelMesh(fp, model) {
-  const parts = model?.source === 'mesh' ? meshParts(model) : modelShapes(fp, model).map((s) => shapeMesh(fp, s));
+  let parts;
+  if (model?.source === 'mesh') parts = meshParts(model);
+  else {
+    // holes are cut from the shapes they overlap, once the kernel has loaded (holes.js)
+    const shapes = modelShapes(fp, model), holes = shapes.filter((s) => s.hole);
+    parts = shapes.filter((s) => !s.hole).map((s) => shapeMesh(fp, s));
+    if (holes.length && !holeKernel()) loadHoleKernel(); // the views draw again when it's in (onHoleKernel)
+    if (holes.length) parts = cutHoles(parts, holes.map((s) => shapeMesh(fp, s).positions));
+  }
   const f = placeFn(model?.placement);
   if (f) for (const p of parts) for (let i = 0; i < p.positions.length; i += 3) { const v = f([p.positions[i], p.positions[i + 1], p.positions[i + 2]]); p.positions[i] = v[0]; p.positions[i + 1] = v[1]; p.positions[i + 2] = v[2]; }
   const rot = model?.placement?.rotate;
   if (f && rot) for (const p of parts) if (p.normals) for (let i = 0; i < p.normals.length; i += 3) { const v = rotate([p.normals[i], p.normals[i + 1], p.normals[i + 2]], [0, 0, 0], rot); p.normals[i] = v[0]; p.normals[i + 1] = v[1]; p.normals[i + 2] = v[2]; }
   return parts;
+}
+
+/** A model's holes as see-through parts, to show and pick them in the Model card (#149). */
+export function holeMeshes(fp, model) {
+  if (!model || model.source === 'mesh') return [];
+  return modelShapes(fp, model).filter((s) => s.hole).map((s) => ({ ...shapeMesh(fp, s), color: '#9fb4d8', clear: true, hole: true }));
 }
 
 /** The grey stand-in for a Footprint with no model: its courtyard (else body) as a box, 1 mm high. */
@@ -970,7 +1058,7 @@ export function checkModel(fp, model) {
   const out = [];
   if (!model || model.source === 'mesh') return out;
   const court = courtyardBox(fp);
-  for (const s of modelShapes(fp, model)) {
+  for (const s of modelShapes(fp, model).filter((x) => !x.hole)) {
     const name = s.name || s.kind;
     if (s.kind === 'lead') {
       const pads = padsOf(fp).filter((p) => p.number === String(s.pad));
@@ -1013,7 +1101,7 @@ const touch = (a, b) => boxesMeet(a.box, b.box, NEAR) && (a.pts.some((p) => near
  * biggest shape seen from above) more than 0.2 mm off the fab outline on a side.
  */
 function joinProblems(fp, model) {
-  const out = [], shapes = modelShapes(fp, model);
+  const out = [], shapes = modelShapes(fp, model).filter((x) => !x.hole);
   const bodies = shapes.filter((s) => s.kind !== 'lead').map((s) => { const m = shapeMesh(fp, s); return { s, tris: m.positions, box: meshBounds([m]) }; }).filter((x) => x.box);
   for (const o of bodies) o.pts = facePoints(o.tris);
   const leads = shapes.filter((s) => s.kind === 'lead').map((s) => ({ s, path: leadPath(fp, s) })).filter((x) => x.path);
@@ -1095,7 +1183,7 @@ function along(path) {
  * shell drawn over the leads), and an SMD pad a body sits on with no lead or metal terminal on it.
  */
 function hiddenProblems(fp, model) {
-  const out = [], shapes = modelShapes(fp, model);
+  const out = [], shapes = modelShapes(fp, model).filter((x) => !x.hole);
   const all = shapes.filter((s) => s.kind !== 'lead').map((s) => { const m = shapeMesh(fp, s); return { s, tris: m.positions, box: meshBounds([m]), metal: isMetal(s.material) }; }).filter((x) => x.box);
   const solids = all.filter((x) => x.box.max[2] - x.box.min[2] > 0.05); // a printed mark or a flat terminal isn't a body
   const within = (x, p) => boxContains(x.box, p) && inside(x.tris, p);

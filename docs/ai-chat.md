@@ -103,6 +103,13 @@ Settings → AI:
   nearest body: on its side over the pad, a third of the way up, or from where it was given (out to
   the side facing its pad when that's inside the body). Boxes and cylinders snap to their box, and
   extrusions to their outline's box. The result lists the shapes and the model's problems.
+- **Holes, axes and rounded shapes (#149):** any shape the AI builds can be a **hole**, cut out of the
+  shapes it overlaps (a USB-C shell's opening, a recess). An extrusion can run along x or y as well as
+  up (its outline is then [x, z] seen from the front, or [y, z] from the side), so a connector's shell
+  is its front outline run back along y. A box can have its upright edges rounded (`radius`) or all
+  its edges (`edgeRadius`). An outline can have arcs (a point [a, b, through a, through b] curves to
+  [a, b]), or be a ready-made **profile**: a stadium (a USB-C opening), a rounded rectangle or a
+  rectangle, by its size and centre. get_footprint_model gives the same fields back.
   **fit_body** fits a box to the body outline on the fab layer, its size and centre seen from above
   (#155): the fix for a model that reaches past, or stops short of, the outline. If the
   footprint is open in the Footprint editor, the change shows there and Undo there takes it back.

@@ -5,6 +5,7 @@
 
 import { createViewer3d, loadThree } from './viewer3d.js';
 import { modelMesh, modelShapes, placeholderMesh, footprintBoardMesh, isMetal, meshBounds } from '../library/models.js';
+import { loadHoleKernel } from '../library/holes.js';
 
 export const RENDER_VIEWS = {
   iso: 'Iso: from the front left, above',
@@ -53,6 +54,7 @@ export async function renderFootprint(fp, { model = fp.model, views = ['iso', 't
   const list0 = views.filter((id) => RENDER_VIEWS[id]);
   const T = Math.round(Math.max(100, Math.min(size, list0.length === 1 ? MAX_TILE : MAX_TILES)));
   const v = await viewer(T);
+  if (model && model.source !== 'mesh' && modelShapes(fp, model).some((x) => x.hole)) await loadHoleKernel(); // cut its holes (#149)
   const parts = model ? modelMesh(fp, model) : [placeholderMesh(fp)];
   const board = footprintBoardMesh(fp);
   // xray: everything but the leads see-through (a metal shell hides leads as well as plastic does)

@@ -30,3 +30,8 @@ Clipper 6.4.2), bundled into the app and its zone worker:
 The 3D views use three.js (https://threejs.org), bundled into the app:
   Copyright 2010-2024 three.js authors
   Licensed under the MIT License.
+
+Holes in 3D models are cut with Manifold (manifold-3d, https://github.com/elalish/manifold),
+bundled into the app as WebAssembly and loaded only when a model has a hole:
+  Copyright 2020 The Manifold Authors
+  Licensed under the Apache License, Version 2.0.

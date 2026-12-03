@@ -11,7 +11,8 @@ import { readModelFile } from '../io/mesh3d.js';
 import { footprintDabble } from '../io/dabble.js';
 import { mm } from '../core/units.js';
 import { createViewer3d } from '../view/viewer3d.js';
-import { GENERATORS3D, MATERIALS, fitFamilies, generatedModel, modelShapes, toShapesModel, newShape, modelMesh, meshBounds, placeholderMesh, footprintBoardMesh, checkModel, isMetal, leadSection, meshModel, meshStats, courtyardBox, padsBox } from '../library/models.js';
+import { GENERATORS3D, MATERIALS, fitFamilies, generatedModel, modelShapes, toShapesModel, newShape, modelMesh, meshBounds, placeholderMesh, footprintBoardMesh, checkModel, isMetal, leadSection, meshModel, meshStats, courtyardBox, padsBox, holeMeshes, extrudeAxes, roundedOutline } from '../library/models.js';
+import { holeKernel, onHoleKernel } from '../library/holes.js';
 import { stripLabel, stripSep, stripButton } from '../ui/contextStrip.js';
 
 const fmt = (nm) => String(+((nm || 0) / 1e6).toFixed(4));
@@ -72,8 +73,10 @@ export class FootprintModel {
     v.setBackground(this._bg());
     if (!d) { v.setParts([]); return; }
     if (this.sel && !modelShapes(d, this.model).some((s) => s.id === this.sel)) this.sel = null;
-    const parts = this.model ? modelMesh(d, this.model) : [placeholderMesh(d)];
-    v.setParts([...footprintBoardMesh(d), ...parts.map((p) => ({ key: p.shapeId ? `shape:${p.shapeId}` : null, positions: p.positions, normals: p.normals, color: p.color, clear: p.clear, metal: isMetal(p.material), opacity: p.shapeId ? undefined : 0.6 }))]);
+    // holes show as see-through ghosts, to see and pick them (#149); they cut once the kernel is in
+    const parts = this.model ? [...modelMesh(d, this.model), ...holeMeshes(d, this.model)] : [placeholderMesh(d)];
+    if (!holeKernel() && parts.some((p) => p.hole)) this._holes ||= onHoleKernel(() => this.update());
+    v.setParts([...footprintBoardMesh(d), ...parts.map((p) => ({ key: p.shapeId ? `shape:${p.shapeId}` : null, positions: p.positions, normals: p.normals, color: p.color, clear: p.clear, metal: isMetal(p.material), opacity: p.hole ? 0.25 : p.shapeId ? undefined : 0.6 }))]);
     v.setHighlight(this.sel ? `shape:${this.sel}` : null);
     if (!this._framed) { this._framed = true; v.view('iso'); this.ed._updateStrip(); }
   }
@@ -214,7 +217,7 @@ export class FootprintModel {
     const list = h('div', { class: 'model-shapes', role: 'listbox', 'aria-label': 'Shapes' }, ...m.shapes.map((s) => h('button', {
       class: 'lib-row lib-part-row model-shape' + (s.id === this.sel ? ' on' : ''), type: 'button', role: 'option', 'aria-selected': String(s.id === this.sel), dataset: { shape: s.id },
       onClick: () => this.select(s.id === this.sel ? null : s.id),
-    }, h('span', { class: 'swatch', style: { background: MATERIALS.find((x) => x[0] === s.material)?.[2] || '#888' } }), h('span', { class: 'lib-part-name' }, s.name || KIND_NAME[s.kind]), h('span', { class: 'lib-ver' }, KIND_NAME[s.kind]))));
+    }, h('span', { class: 'swatch', style: { background: MATERIALS.find((x) => x[0] === s.material)?.[2] || '#888' } }), h('span', { class: 'lib-part-name' }, s.name || KIND_NAME[s.kind]), h('span', { class: 'lib-ver' }, s.hole ? `${KIND_NAME[s.kind]}, hole` : KIND_NAME[s.kind]))));
     const add = button({ label: 'Add', icon: 'plus', cls: 'btn-outline btn-xs', title: 'Add a box, cylinder, extrusion or lead', onClick: (e) => popupMenu(KINDS.map(([k, t, ic]) => ({ label: t, icon: ic, onClick: () => this.addShape(k) })), e.currentTarget) });
     const s = m.shapes.find((x) => x.id === this.sel);
     const out = [list, h('div', { class: 'model-actions' }, add,
@@ -234,13 +237,28 @@ export class FootprintModel {
     const rows = [h('div', { class: 'prop-title' }, KIND_NAME[s.kind]), h('label', { class: 'le-row' }, h('span', {}, 'Name'), name, h('em', {}, '')),
       select('Material', s.material, MATERIALS.map(([id, t]) => [id, t]), (v) => set('Shape material', (x) => { x.material = v; if (v === 'led') x.color ||= '#ff3030'; else delete x.color; }))];
     if (s.material === 'led') rows.push(colorRow('Colour', s.color || '#ff3030', (v) => set('Shape colour', (x) => { x.color = v; })));
+    if (s.kind !== 'lead') rows.push(select('Makes', s.hole ? 'hole' : 'solid', [['solid', 'A solid'], ['hole', 'A hole (cut out of what it overlaps)']], (v) => set(v === 'hole' ? 'Make a hole' : 'Make a solid', (x) => { if (v === 'hole') x.hole = true; else delete x.hole; })));
     const rot = (axes = [0, 1, 2]) => axes.map((i) => num(`Turn ${'XYZ'[i]}`, String(s.rot?.[i] || 0), (v) => set('Turn shape', (x) => { const a = [...(x.rot || [0, 0, 0])]; a[i] = v; x.rot = a; if (!a.some(Boolean)) delete x.rot; }), '°', '1'));
-    if (s.kind === 'box') rows.push(...xyz('', 'at'), ...['Width', 'Length', 'Height'].map((n, i) => num(n, fmt(s.size[i]), (v) => set('Shape size', (x) => { x.size = x.size.map((w, j) => (j === i ? mm(Math.max(0.01, v)) : w)); }))), ...rot());
+    if (s.kind === 'box') rows.push(...xyz('', 'at'), ...['Width', 'Length', 'Height'].map((n, i) => num(n, fmt(s.size[i]), (v) => set('Shape size', (x) => { x.size = x.size.map((w, j) => (j === i ? mm(Math.max(0.01, v)) : w)); }))),
+      num('Corner radius', fmt(s.radius || 0), (v) => set('Box corner radius', (x) => { if (v > 0) x.radius = mm(v); else delete x.radius; })),
+      num('Edge radius', fmt(s.edgeRadius || 0), (v) => set('Box edge radius', (x) => { if (v > 0) x.edgeRadius = mm(v); else delete x.edgeRadius; })), ...rot());
     if (s.kind === 'cylinder') rows.push(...xyz('', 'at'), num('Radius', fmt(s.r), (v) => set('Cylinder radius', (x) => { x.r = mm(Math.max(0.01, v)); })), num('Height', fmt(s.h), (v) => set('Cylinder height', (x) => { x.h = mm(Math.max(0.01, v)); })),
       select('Axis', s.axis || 'z', [['z', 'Up (Z)'], ['x', 'Along X'], ['y', 'Along Y']], (v) => set('Cylinder axis', (x) => { x.axis = v; })), ...rot());
-    if (s.kind === 'extrude') rows.push(num('Bottom', fmt(s.at?.[2]), (v) => set('Extrusion bottom', (x) => { x.at = [0, 0, mm(v)]; })), num('Height', fmt(s.h), (v) => set('Extrusion height', (x) => { x.h = mm(Math.max(0.01, v)); })),
-      h('p', { class: 'side-note' }, `Outline: ${s.outline?.steps?.length || 0} sides.`),
-      button({ label: 'Outline from the courtyard', icon: 'lrect', cls: 'btn-outline btn-xs', title: 'Make the outline the courtyard\'s rectangle', onClick: () => set('Extrusion outline', (x) => { x.outline = newShape(d, 'extrude').outline; }) }));
+    if (s.kind === 'extrude') {
+      const k = extrudeAxes(s.axis)[2], plane = { z: 'X and Y', y: 'X and Z (seen from the front)', x: 'Y and Z (seen from the side)' }[s.axis || 'z'];
+      // the outline's box, for the presets (#149)
+      const pts = [s.outline?.start, ...(s.outline?.steps || []).map((x) => x.to)].filter(Boolean);
+      const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+      const box = pts.length ? { c: [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2], s: [Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)] } : null;
+      const preset = (label, r) => set(`Extrusion outline: ${label}`, (x) => { x.outline = roundedOutline(box.c.map(Math.round), box.s, r(box.s)); });
+      rows.push(select('Axis', s.axis || 'z', [['z', 'Up (Z)'], ['x', 'Along X'], ['y', 'Along Y']], (v) => set('Extrusion axis', (x) => { const old = x.at?.[extrudeAxes(x.axis)[2]] || 0; if (v === 'z') delete x.axis; else x.axis = v; x.at = [0, 0, 0]; x.at[extrudeAxes(v)[2]] = old; })),
+        num(k === 2 ? 'Bottom' : `Start ${'XYZ'[k]}`, fmt(s.at?.[k]), (v) => set('Extrusion start', (x) => { x.at = [0, 0, 0]; x.at[k] = mm(v); })), num(k === 2 ? 'Height' : 'Length', fmt(s.h), (v) => set('Extrusion height', (x) => { x.h = mm(Math.max(0.01, v)); })),
+        h('p', { class: 'side-note' }, `Outline: ${s.outline?.steps?.length || 0} sides, in ${plane}.`),
+        h('div', { class: 'model-actions' },
+          button({ label: 'Courtyard', icon: 'lrect', cls: 'btn-outline btn-xs', title: 'Make the outline the courtyard\'s rectangle', onClick: () => set('Extrusion outline', (x) => { x.outline = newShape(d, 'extrude').outline; }) }),
+          box ? button({ label: 'Rounded', cls: 'btn-outline btn-xs', title: 'Make the outline a rectangle the size of this one with rounded corners (a quarter of its shorter side)', onClick: () => preset('rounded rectangle', (z) => Math.min(...z) / 4) }) : null,
+          box ? button({ label: 'Stadium', cls: 'btn-outline btn-xs', title: 'Make the outline a stadium the size of this one: straight sides and round ends, as a USB-C opening', onClick: () => preset('stadium', (z) => Math.min(...z) / 2) }) : null));
+    }
     if (s.kind === 'lead') {
       const pads = [...new Set((d.pads || []).map((p) => p.number).filter((n) => n !== ''))];
       rows.push(select('Pad', String(s.pad), pads.map((n) => [n, `Pad ${n}`]), (v) => set('Lead pad', (x) => { x.pad = v; })),

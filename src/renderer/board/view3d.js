@@ -9,6 +9,7 @@ import { boardDabble } from '../io/dabble.js';
 import { fabBaseName } from '../core/fab.js';
 import { createViewer3d } from '../view/viewer3d.js';
 import { boardMesh, boardSignature } from '../view/board3d.js';
+import { holeKernel, onHoleKernel } from '../library/holes.js';
 import { stripLabel, stripSep, stripButton } from '../ui/contextStrip.js';
 import { bfRef } from '../core/footprint.js';
 
@@ -70,6 +71,7 @@ export class BoardView3d {
       this.sig = sig;
       let m;
       try { m = boardMesh(this.ed.project, { fills }); } catch (e) { console.error('3D preview', e); m = { parts: [], outline: false, thickness: 0 }; }
+      if (!holeKernel()) this._holes ||= onHoleKernel(() => this.changed()); // a model with holes: drawn again, cut
       v.setParts(m.parts);
       this.info = { outline: m.outline, thickness: m.thickness, bodies: new Set(m.parts.filter((p) => p.key?.startsWith('fp:')).map((p) => p.key)).size };
       if (!this._framed) { this._framed = true; v.view('iso'); }
